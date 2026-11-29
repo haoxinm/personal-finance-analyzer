@@ -11,9 +11,11 @@ imports `ingest.pipeline` directly (see that module's docstring).
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
@@ -40,17 +42,18 @@ from personal_finance_analyzer.ingest.pages import load_pages, parse_page_spec, 
 router = APIRouter(tags=["statements"])
 
 
-def _attention(
+def _attention_flags(
     statement: Statement,
     *,
     reconciliation_delta: int | None,
     pdf_missing: bool,
     manual_count: int = 0,
-) -> list[schemas.StatementAttention]:
-    """What a *parsed* statement needs a second look for (empty for any other status)."""
+) -> dict[str, str]:
+    """What a *parsed* statement needs a second look for (empty for any other status), each flag
+    with a fingerprint of its value: a dismissal holds only while the fingerprint is unchanged."""
     if statement.status != "parsed":
-        return []
-    notes: list[schemas.StatementAttention] = []
+        return {}
+    flags: dict[str, str] = {}
     if statement.parsed_row_count == 0 or (
         statement.parsed_row_count is None and not statement.txn_count
     ):
@@ -58,16 +61,42 @@ def _attention(
         # found nothing or only duplicates is unknown, but either way it has no transactions.)
         # Someone who typed the rows in by hand is not nagged about it.
         if not manual_count:
-            notes.append("no_transactions")
+            flags["no_transactions"] = ""
     elif statement.parsed_row_count is not None and not statement.txn_count:
-        notes.append("all_duplicates")
+        flags["all_duplicates"] = str(statement.parsed_row_count)
     if reconciliation_delta:
-        notes.append("reconciliation_mismatch")
+        flags["reconciliation_mismatch"] = str(reconciliation_delta)
     if statement.shape_warnings:
-        notes.append("layout_drift")
+        flags["layout_drift"] = hashlib.sha256(statement.shape_warnings.encode()).hexdigest()[:16]
     if pdf_missing:
-        notes.append("pdf_missing")
-    return notes
+        flags["pdf_missing"] = ""
+    return flags
+
+
+def _load_dismissed(statement: Statement) -> dict[str, str]:
+    if not statement.attention_dismissed:
+        return {}
+    try:
+        raw = json.loads(statement.attention_dismissed)
+    except ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items()}
+
+
+def _split_attention(
+    statement: Statement, flags: dict[str, str]
+) -> tuple[list[schemas.StatementAttention], list[schemas.StatementAttention]]:
+    """(active, dismissed): a flag is dismissed only if its fingerprint still matches."""
+    dismissed = _load_dismissed(statement)
+    active: list[schemas.StatementAttention] = []
+    hidden: list[schemas.StatementAttention] = []
+    for code, fingerprint in flags.items():
+        # (`flags` only ever holds the codes `_attention_flags` sets, all `StatementAttention`s.)
+        target = hidden if dismissed.get(code) == fingerprint else active
+        target.append(cast(schemas.StatementAttention, code))
+    return active, hidden
 
 
 def _statement_response(
@@ -90,6 +119,15 @@ def _statement_response(
         and found.total_minor == -found.expected_minor
     )
     pdf_missing = crud.statement_pdf_missing(statement, search=False)
+    active, hidden = _split_attention(
+        statement,
+        _attention_flags(
+            statement,
+            reconciliation_delta=delta,
+            pdf_missing=pdf_missing,
+            manual_count=row_stats.manual_count,
+        ),
+    )
     return schemas.Statement(
         id=statement.id,
         user_id=crud.statement_user_id(session, statement),
@@ -123,12 +161,8 @@ def _statement_response(
         has_pdf=statement.stored_path is not None,
         pdf_in_place=statement.pdf_in_place,
         parsed_row_count=statement.parsed_row_count,
-        attention=_attention(
-            statement,
-            reconciliation_delta=delta,
-            pdf_missing=pdf_missing,
-            manual_count=row_stats.manual_count,
-        ),
+        attention=active,
+        attention_dismissed=hidden,
         currency=account.currency if account is not None else None,
         pdf_missing=pdf_missing,
     )
@@ -186,6 +220,71 @@ def get_statement(statement_id: int, session: SessionDep) -> schemas.Statement:
     if statement is None:
         raise HTTPException(status_code=404, detail="statement not found")
     return _statement_response(session, statement)
+
+
+def _current_flags(session: Session, statement: Statement) -> dict[str, str]:
+    row_stats = crud.statement_row_stats(session, [statement.id]).get(
+        statement.id, crud.StatementRowStats()
+    )
+    found = crud.reconciliation(session, statement, row_stats.adjustment_minor)
+    return _attention_flags(
+        statement,
+        reconciliation_delta=found.delta_minor if found is not None else None,
+        pdf_missing=crud.statement_pdf_missing(statement, search=False),
+        manual_count=row_stats.manual_count,
+    )
+
+
+def _store_dismissed(
+    session: Session, statement: Statement, dismissed: dict[str, str]
+) -> schemas.Statement:
+    statement.attention_dismissed = json.dumps(dismissed, sort_keys=True) if dismissed else None
+    session.commit()
+    return _statement_response(session, statement)
+
+
+@router.post("/statements/{statement_id}/attention-dismissals", response_model=schemas.Statement)
+def dismiss_attention(
+    statement_id: int, body: schemas.AttentionDismissal, session: SessionDep
+) -> schemas.Statement:
+    """Dismiss one "needs attention" flag (`code`), or all that are showing (`code` omitted).
+
+    The dismissal is remembered with the flag's current value, so it holds only until that value
+    changes (another reconciliation delta, other layout warnings). Dismissed flags move to
+    `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
+    that is not imported, 400 for a flag the statement is not showing."""
+    statement = crud.get_statement(session, statement_id)
+    if statement is None:
+        raise HTTPException(status_code=404, detail="statement not found")
+    if statement.status != "parsed":
+        raise HTTPException(status_code=409, detail="only imported statements have flags")
+    flags = _current_flags(session, statement)
+    dismissed = {c: f for c, f in _load_dismissed(statement).items() if flags.get(c) == f}
+    if body.code is None:
+        dismissed.update(flags)
+    elif body.code in flags:
+        dismissed[body.code] = flags[body.code]
+    else:
+        raise HTTPException(status_code=400, detail="that flag is not showing on this statement")
+    return _store_dismissed(session, statement, dismissed)
+
+
+@router.delete("/statements/{statement_id}/attention-dismissals", response_model=schemas.Statement)
+def restore_attention(
+    statement_id: int,
+    session: SessionDep,
+    code: schemas.StatementAttention | None = None,
+) -> schemas.Statement:
+    """Undo a dismissal: of `code`, or of every dismissed flag when `code` is omitted."""
+    statement = crud.get_statement(session, statement_id)
+    if statement is None:
+        raise HTTPException(status_code=404, detail="statement not found")
+    dismissed = _load_dismissed(statement)
+    if code is None:
+        dismissed = {}
+    else:
+        dismissed.pop(code, None)
+    return _store_dismissed(session, statement, dismissed)
 
 
 #: Longest statement period a user may set (a quarterly statement is ~92 days; this leaves room

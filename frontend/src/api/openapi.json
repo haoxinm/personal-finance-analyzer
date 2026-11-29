@@ -627,6 +627,123 @@
         }
       }
     },
+    "/statements/{statement_id}/attention-dismissals": {
+      "post": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Dismiss Attention",
+        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is not imported, 400 for a flag the statement is not showing.",
+        "operationId": "dismiss_attention_api_statements__statement_id__attention_dismissals_post",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionDismissal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statement"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Restore Attention",
+        "description": "Undo a dismissal: of `code`, or of every dismissed flag when `code` is omitted.",
+        "operationId": "restore_attention_api_statements__statement_id__attention_dismissals_delete",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "no_transactions",
+                    "all_duplicates",
+                    "reconciliation_mismatch",
+                    "layout_drift",
+                    "pdf_missing"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statement"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/statements/{statement_id}/preview": {
       "get": {
         "tags": [
@@ -7893,6 +8010,31 @@
         "title": "ApiKeyPut",
         "description": "`PUT /api/settings/api-key` body (I7: the key is written straight to the OS keychain via\n`config.set_api_key` \u2014 never to `config.toml`, the database, a response, or a log line).\nThe key is stored for `base_url`'s host (default: the saved `[llm] base_url`), so it is only\never sent to that host."
       },
+      "AttentionDismissal": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_transactions",
+                  "all_duplicates",
+                  "reconciliation_mismatch",
+                  "layout_drift",
+                  "pdf_missing"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "title": "AttentionDismissal",
+        "description": "`POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the\nstatement currently shows when `code` is omitted."
+      },
       "BackupExportRequest": {
         "properties": {
           "passphrase": {
@@ -11974,6 +12116,20 @@
             "type": "array",
             "title": "Attention"
           },
+          "attention_dismissed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_transactions",
+                "all_duplicates",
+                "reconciliation_mismatch",
+                "layout_drift",
+                "pdf_missing"
+              ]
+            },
+            "type": "array",
+            "title": "Attention Dismissed"
+          },
           "currency": {
             "anyOf": [
               {
@@ -12379,6 +12535,20 @@
             },
             "type": "array",
             "title": "Attention"
+          },
+          "attention_dismissed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_transactions",
+                "all_duplicates",
+                "reconciliation_mismatch",
+                "layout_drift",
+                "pdf_missing"
+              ]
+            },
+            "type": "array",
+            "title": "Attention Dismissed"
           },
           "currency": {
             "anyOf": [

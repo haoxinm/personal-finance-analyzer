@@ -9,7 +9,7 @@ from alembic import command
 
 from personal_finance_analyzer.db.migrate import build_alembic_config
 
-_PREVIOUS = "0016_manual_rows_statement_fixes"
+_PREVIOUS = "0017_attention_dismissals"
 
 
 def _columns(db: Path) -> list[str]:

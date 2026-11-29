@@ -177,6 +177,10 @@ class Statement(Base):
     )
     orig_period_start: Mapped[str | None] = mapped_column(Text, nullable=True)
     orig_period_end: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: JSON object ``{flag code: fingerprint}`` of the attention flags the user dismissed. A flag
+    #: stays dismissed only while its current fingerprint (its value, e.g. the reconciliation
+    #: delta) still equals the stored one, so a materially different flag shows again.
+    attention_dismissed: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Sum of the parsed rows as extracted (written only by the pipeline's persist step).
     parsed_total_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stated_total_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)

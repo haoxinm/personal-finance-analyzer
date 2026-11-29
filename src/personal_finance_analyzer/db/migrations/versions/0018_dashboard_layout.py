@@ -1,7 +1,7 @@
 """Per-user Overview dashboard layout
 
 Revision ID: 0018_dashboard_layout
-Revises: 0016_manual_rows_statement_fixes
+Revises: 0017_attention_dismissals
 Create Date: 2026-11-29 12:00:00
 
 `users.dashboard_layout`: nullable JSON text holding the user's saved Overview panel layout
@@ -19,8 +19,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "0018_dashboard_layout"
-# NOTE: 0017 is being added on another branch; the chain is re-pointed at merge time.
-down_revision: str | None = "0016_manual_rows_statement_fixes"
+down_revision: str | None = "0017_attention_dismissals"
 branch_labels: Sequence[str] | None = None
 depends_on: Sequence[str] | None = None
 

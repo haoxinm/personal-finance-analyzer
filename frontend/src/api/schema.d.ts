@@ -155,6 +155,35 @@ export interface paths {
         patch: operations["patch_statement_api_statements__statement_id__patch"];
         trace?: never;
     };
+    "/statements/{statement_id}/attention-dismissals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Attention
+         * @description Dismiss one "needs attention" flag (`code`), or all that are showing (`code` omitted).
+         *
+         *     The dismissal is remembered with the flag's current value, so it holds only until that value
+         *     changes (another reconciliation delta, other layout warnings). Dismissed flags move to
+         *     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
+         *     that is not imported, 400 for a flag the statement is not showing.
+         */
+        post: operations["dismiss_attention_api_statements__statement_id__attention_dismissals_post"];
+        /**
+         * Restore Attention
+         * @description Undo a dismissal: of `code`, or of every dismissed flag when `code` is omitted.
+         */
+        delete: operations["restore_attention_api_statements__statement_id__attention_dismissals_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}/preview": {
         parameters: {
             query?: never;
@@ -2010,6 +2039,15 @@ export interface components {
             base_url: string;
         };
         /**
+         * AttentionDismissal
+         * @description `POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
+         *     statement currently shows when `code` is omitted.
+         */
+        AttentionDismissal: {
+            /** Code */
+            code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing") | null;
+        };
+        /**
          * BackupExportRequest
          * @description `passphrase` encrypts the archive (at least 8 characters). Sending no passphrase is only
          *     accepted with an explicit `encrypt: false`.
@@ -3449,6 +3487,8 @@ export interface components {
             parsed_row_count?: number | null;
             /** Attention */
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            /** Attention Dismissed */
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -3580,6 +3620,8 @@ export interface components {
             parsed_row_count?: number | null;
             /** Attention */
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            /** Attention Dismissed */
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -5486,6 +5528,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementPatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_attention_api_statements__statement_id__attention_dismissals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                statement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttentionDismissal"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statement"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_attention_api_statements__statement_id__attention_dismissals_delete: {
+        parameters: {
+            query?: {
+                code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing") | null;
+            };
+            header?: never;
+            path: {
+                statement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statement"];
                 };
             };
             /** @description Validation Error */
