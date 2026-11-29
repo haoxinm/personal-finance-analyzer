@@ -56,6 +56,7 @@ import {
   type DashboardFilters,
   useAccounts,
   useCategoryBreakdown,
+  useDismissAllAttention,
   useImportAttention,
   useTopMerchants,
   useTrend,
@@ -131,6 +132,7 @@ export default function DashboardScreen() {
   const ready = !sel.isLoading;
 
   const importAttention = useImportAttention(sel.selectedUserId ?? undefined, ready);
+  const dismissAllAttention = useDismissAllAttention(sel.selectedUserId ?? undefined);
   const categoryQuery = useCategoryBreakdown(filters, granularity, ready, splitActive);
   const trendQuery = useTrend(filters, granularity, ready, splitActive);
   const topMerchantsQuery = useTopMerchants(filters, splitActive ? (splitUsers.length > 2 ? 3 : 5) : 8, ready, splitActive);
@@ -621,7 +623,16 @@ export default function DashboardScreen() {
       />
 
       <CurrencyBanner currencies={otherCurrencies} selectedCurrency={currency} />
-      <AttentionHint attention={importAttention} />
+      <AttentionHint
+        attention={importAttention}
+        onDismissAll={() =>
+          dismissAllAttention.mutate(undefined, {
+            onError: (error) =>
+              toast({ title: "Could not dismiss", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" }),
+          })
+        }
+        dismissing={dismissAllAttention.isPending}
+      />
 
       <div ref={gridRef}>
       {anyError ? (

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useStatements } from "@/api/hooks";
 import { apiClient, throwIfError } from "@/api/client";
@@ -202,7 +202,9 @@ export function useImportAttention(userId?: number, enabled = true) {
   const attention: ImportAttention = React.useMemo(() => {
     const pairs: string[] = [];
     for (const statement of statements.data ?? []) {
-      if (STUCK_STATUSES.has(statement.status)) pairs.push(`${statement.id}:${statement.status}`);
+      if (STUCK_STATUSES.has(statement.status)) {
+        if (!statement.stuck_dismissed) pairs.push(`${statement.id}:${statement.status}`);
+      }
       else if (statement.status === "parsed") {
         for (const code of statement.attention ?? []) {
           if (ACTIONABLE_CODES.has(code)) pairs.push(`${statement.id}:${code}`);
@@ -219,4 +221,31 @@ export function useImportAttention(userId?: number, enabled = true) {
     };
   }, [statements.data, problems.data]);
   return { ...attention, isLoading: statements.isLoading || problems.isLoading };
+}
+
+/**
+ * "Dismiss all" on the Overview's attention hint: dismisses every flag on the imported statements
+ * (`POST /statements/attention-dismissals`) and every folder-import problem
+ * (`POST /watch/files/dismiss-all`), then refreshes what the hint reads. Both run even if one
+ * fails; the failure is thrown afterwards so the caller can say so.
+ */
+export function useDismissAllAttention(userId?: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const [statements, folder] = await Promise.all([
+        apiClient.POST("/statements/attention-dismissals", {
+          params: { query: { user_id: userId } },
+        }),
+        apiClient.POST("/watch/files/dismiss-all"),
+      ]);
+      throwIfError(statements.error);
+      throwIfError(folder.error);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["statements"] });
+      void queryClient.invalidateQueries({ queryKey: ["watch"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "watch-problems"] });
+    },
+  });
 }

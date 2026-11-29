@@ -183,6 +183,8 @@ class Statement(_Model):
     attention: list[StatementAttention] = Field(default_factory=list)
     #: Flags the user dismissed (still true, hidden from `attention` until their value changes).
     attention_dismissed: list[StatementAttention] = Field(default_factory=list)
+    #: A stuck statement (error, unsupported layout, ...) whose problem the user dismissed.
+    stuck_dismissed: bool = False
     #: The account's currency (`None` until imported).
     currency: str | None = None
     #: A PDF copy was recorded but is no longer in the documents folder (re-import is impossible
@@ -207,6 +209,12 @@ class AttentionDismissal(_Model):
     statement currently shows when `code` is omitted."""
 
     code: StatementAttention | None = None
+
+
+class AttentionDismissAllResponse(_Model):
+    """`POST /api/statements/attention-dismissals`: statements that had something to dismiss."""
+
+    dismissed: int
 
 
 class StatementPatchResult(Statement):

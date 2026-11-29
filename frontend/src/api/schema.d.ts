@@ -155,6 +155,28 @@ export interface paths {
         patch: operations["patch_statement_api_statements__statement_id__patch"];
         trace?: never;
     };
+    "/statements/attention-dismissals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss All Attention
+         * @description Dismiss every "needs attention" flag showing on any statement (of `user_id` when given),
+         *     stuck statements included. Each holds only until its value changes. Returns how many
+         *     statements had something to dismiss.
+         */
+        post: operations["dismiss_all_attention_api_statements_attention_dismissals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}/attention-dismissals": {
         parameters: {
             query?: never;
@@ -172,7 +194,7 @@ export interface paths {
          *     changes (another reconciliation delta, other layout warnings, other totals behind a suggested
          *     sign flip). Dismissed flags move to
          *     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
-         *     that is not imported, 400 for a flag the statement is not showing.
+         *     that is neither imported nor stuck, 400 for a flag the statement is not showing.
          */
         post: operations["dismiss_attention_api_statements__statement_id__attention_dismissals_post"];
         /**
@@ -2128,6 +2150,14 @@ export interface components {
             base_url: string;
         };
         /**
+         * AttentionDismissAllResponse
+         * @description `POST /api/statements/attention-dismissals`: statements that had something to dismiss.
+         */
+        AttentionDismissAllResponse: {
+            /** Dismissed */
+            dismissed: number;
+        };
+        /**
          * AttentionDismissal
          * @description `POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
          *     statement currently shows when `code` is omitted.
@@ -3739,6 +3769,11 @@ export interface components {
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
             attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /**
+             * Stuck Dismissed
+             * @default false
+             */
+            stuck_dismissed: boolean;
             /** Currency */
             currency?: string | null;
             /**
@@ -3885,6 +3920,11 @@ export interface components {
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
             attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /**
+             * Stuck Dismissed
+             * @default false
+             */
+            stuck_dismissed: boolean;
             /** Currency */
             currency?: string | null;
             /**
@@ -5793,6 +5833,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementPatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_all_attention_api_statements_attention_dismissals_post: {
+        parameters: {
+            query?: {
+                user_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionDismissAllResponse"];
                 };
             };
             /** @description Validation Error */
