@@ -301,6 +301,31 @@ describe("CustomPanel in By user mode", () => {
     expect(lists).toHaveTextContent("Grocery");
   });
 
+  it("partitions a single non-time group without top per user, so no user's rows are cut by the shared limit", async () => {
+    post.mockResolvedValue(
+      userRows(
+        [
+          { keys: ["acme", "1"], labels: ["Acme", "Alex"], value: 500 },
+          { keys: ["bodega", "2"], labels: ["Bodega", "Sam"], value: 300 },
+        ],
+        ["merchant", "user"],
+      ),
+    );
+    wrap(
+      <CustomPanel
+        config={{ v: 1, title: "Merchants", expr: "sum(spend) by merchant", viz: "bar", options: {} }}
+        scope={scope}
+        splitUsers={users}
+      />,
+    );
+    const lists = await screen.findByTestId("custom-toplist-by-user");
+    const body = bodyOf(0).query as unknown as { group_by: string[]; top?: number; partition_by?: string };
+    expect(body).toMatchObject({ group_by: ["merchant", "user"], partition_by: "user" });
+    expect(body.top ?? null).toBeNull();
+    expect(lists).toHaveTextContent("Acme");
+    expect(lists).toHaveTextContent("Bodega");
+  });
+
   it("keeps the query as is, and says so, when it already groups by two things", async () => {
     post.mockResolvedValue(
       userRows([{ keys: ["restaurant"], labels: ["Restaurant"], value: 500 }], ["category"]),

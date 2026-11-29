@@ -11,10 +11,11 @@ import type { SplitUser } from "../split";
 export type SplitPlan =
   /** The query already groups by user: nothing to add, the series just take user colours. */
   | { kind: "already" }
-  /** Evaluate with `withUserGroup(ast)`. */
+  /** No group or a time bucket only: evaluate with `withUserGroup(ast)`. */
   | { kind: "implicit" }
-  /** A single non-time group with `top` / `rollup`: evaluate with `withUserGroup(ast)` and
-   * `partition_by: "user"`, so the ranking happens within each user. */
+  /** A single non-time group (with or without `top` / `rollup`): evaluate with `withUserGroup(ast)`
+   * and `partition_by: "user"`, so the server limits and ranks within each user. Without it the
+   * default row limit would apply across all (group, user) pairs and could drop a user's rows. */
   | { kind: "partitioned" }
   /** Not possible: show the combined result with this note. */
   | { kind: "impossible"; reason: string };
@@ -28,7 +29,9 @@ export function planSplit(ast: QueryAst): SplitPlan {
   if (groups.length >= 2) {
     return { kind: "impossible", reason: "this query already groups by two things, so there is no room to split by user" };
   }
-  if (groups.some((g) => !isTime(g)) && (ast.top != null || ast.rollup)) return { kind: "partitioned" };
+  if (groups.some((g) => !isTime(g))) return { kind: "partitioned" };
+  // No group, or a time bucket only: the limit applies to the user series themselves, never
+  // to the (period, user) pairs, so nothing is dropped.
   return { kind: "implicit" };
 }
 

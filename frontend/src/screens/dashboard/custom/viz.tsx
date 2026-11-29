@@ -55,7 +55,7 @@ export interface VizProps {
   /** "By user" mode: the result was grouped by an extra, last `user` group (see `planSplit`); these
    * are the users to show, drawn as one series / list / pie per user. */
   splitUsers?: readonly SplitUser[];
-  /** The groups were ranked within each user (`top` / `rollup` with `partition_by: "user"`), so
+  /** The groups were limited and ranked within each user (`partition_by: "user"`, a single non-time group), so
    * each user has their own ranking and a shared axis would mix different groups: drawn as one
    * ranked list (or pie) per user whatever the chart type. */
   partitioned?: boolean;
