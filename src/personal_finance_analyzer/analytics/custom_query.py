@@ -63,6 +63,8 @@ MAX_TEXT_LENGTH = 100
 MAX_LEAVES = 8
 MAX_GROUPS_PER_LEAF = 5000
 MAX_TOP = 100
+#: Rows a `partition_by` result may hold in all (top N per user, summed over users).
+MAX_PARTITIONED_ROWS = 1000
 #: Rows kept when a single non-time grouping has no `top`.
 DEFAULT_TOP_ONE_KEY = 50
 #: Series kept when a time grouping is split by one more key and has no `top`.
@@ -139,6 +141,9 @@ class CustomQuery:
     where: tuple[Cond, ...] = ()
     top: int | None = None
     rollup: bool = False
+    #: `"user"`: the query groups by one non-time group plus `user`, and `top` / `rollup` rank that
+    #: group within each user instead of across all of them (the Overview's By user mode).
+    partition_by: Literal["user"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +281,11 @@ def validate(query: CustomQuery) -> None:
     if sum(1 for g in query.group_by if g in _TIME_BUCKETS) > 1:
         raise CustomQueryError("group by only one time bucket (day, week, month, quarter or year)")
     non_time = [g for g in query.group_by if g not in _TIME_BUCKETS]
+    if query.partition_by is not None:
+        if "user" not in query.group_by or len(query.group_by) != 2:
+            raise CustomQueryError("partition_by user needs exactly one group plus `by user`")
+        if query.group_by[0] in _TIME_BUCKETS or query.group_by[1] in _TIME_BUCKETS:
+            raise CustomQueryError("partition_by user ranks a non-time group, not a time bucket")
     if query.top is not None:
         if not 1 <= query.top <= MAX_TOP:
             raise CustomQueryError(f"top must be between 1 and {MAX_TOP}")
@@ -284,7 +294,7 @@ def validate(query: CustomQuery) -> None:
     if query.rollup:
         if query.top is None:
             raise CustomQueryError("rollup needs top, e.g. top 5 rollup")
-        if len(non_time) == 2:
+        if len(non_time) == 2 and query.partition_by is None:
             raise CustomQueryError("rollup works with one non-time group")
 
 
@@ -595,7 +605,9 @@ def evaluate(
     truncated = False
     other: tuple[list[_Key], list[float | None]] | None = None
     keep: list[_Key]
-    if not non_time_idx:
+    if query.partition_by is not None:
+        keep, other, truncated = _rank_per_user(query, leaves, all_keys, values)
+    elif not non_time_idx:
         keep = sorted(values, key=lambda k: tuple("" if x is None else x for x in k))
     else:
         limit = query.top
@@ -646,12 +658,58 @@ def _rank(value: float | None) -> float:
     return float("-inf") if value is None else value
 
 
+def _rank_per_user(
+    query: CustomQuery,
+    leaves: dict[Agg, dict[_Key, _Totals]],
+    all_keys: Sequence[_Key],
+    values: dict[_Key, float | None],
+) -> tuple[list[_Key], tuple[list[_Key], list[float | None]] | None, bool]:
+    """`top` / `rollup` applied to each user's groups separately (`partition_by: "user"`).
+
+    Returns the kept keys (users in id order, each user's groups largest first), the per-user
+    "Other" rows (or `None`) and whether any group was dropped without a rollup. The total number of
+    rows is bounded by `MAX_PARTITIONED_ROWS`.
+    """
+    user_idx = query.group_by.index("user")
+    idx = 1 - user_idx
+    limit = query.top if query.top is not None else DEFAULT_TOP_ONE_KEY
+    per_user: dict[str | None, dict[str | None, float]] = {}
+    for k, v in values.items():
+        series = per_user.setdefault(k[user_idx], {})
+        series[k[idx]] = series.get(k[idx], 0.0) + (v or 0.0)
+    keep: list[_Key] = []
+    other_keys: list[_Key] = []
+    other_values: list[float | None] = []
+    truncated = False
+    for user in sorted(per_user, key=lambda u: (u is None, int(u) if u is not None else 0)):
+        series = per_user[user]
+        ranked = sorted(series, key=lambda s: (-series[s], "" if s is None else s))
+        dropped = ranked[limit:]
+        truncated = truncated or (bool(dropped) and not query.rollup)
+        for group in ranked[:limit]:
+            key_list: list[str | None] = [None, None]
+            key_list[idx], key_list[user_idx] = group, user
+            keep.append(tuple(key_list))
+        if dropped and query.rollup:
+            keys, vals = _rollup(
+                query, leaves, all_keys, set(dropped), idx, partition=(user_idx, user)
+            )
+            other_keys += keys
+            other_values += vals
+    if len(keep) + len(other_keys) > MAX_PARTITIONED_ROWS:
+        raise CustomQueryLimitError(
+            f"more than {MAX_PARTITIONED_ROWS} rows across users; lower top or select fewer users"
+        )
+    return keep, (other_keys, other_values) if other_keys else None, truncated
+
+
 def _rollup(
     query: CustomQuery,
     leaves: dict[Agg, dict[_Key, _Totals]],
     all_keys: Sequence[_Key],
     dropped: set[str | None],
     idx: int,
+    partition: tuple[int, str | None] | None = None,
 ) -> tuple[list[_Key], list[float | None]]:
     """The dropped series merged into one "Other" series, with the expression re-evaluated over
     the summed aggregates (a ratio of sums, not a sum of ratios)."""
@@ -668,7 +726,11 @@ def _rollup(
         for agg, data in leaves.items():
             merged = _Totals()
             for k, t in data.items():
-                if k[idx] in dropped and (time_idx is None or k[time_idx] == bucket):
+                if (
+                    k[idx] in dropped
+                    and (time_idx is None or k[time_idx] == bucket)
+                    and (partition is None or k[partition[0]] == partition[1])
+                ):
                     merged.total += t.total
                     merged.count += t.count
             override[agg] = merged
@@ -676,6 +738,8 @@ def _rollup(
             continue
         key_list: list[str | None] = [None] * len(query.group_by)
         key_list[idx] = OTHER_KEY
+        if partition is not None:
+            key_list[partition[0]] = partition[1]
         if time_idx is not None:
             key_list[time_idx] = bucket
         out_keys.append(tuple(key_list))

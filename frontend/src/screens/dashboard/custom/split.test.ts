@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CustomQueryResult } from "./format";
 import { parseQuery } from "./lang";
-import { planSplit, rowsByUser, valuesByUser, withUserGroup } from "./split";
+import { isContentSized, planSplit, rowsByUser, splitQuery, valuesByUser, withUserGroup } from "./split";
 
 function ast(text: string) {
   const parsed = parseQuery(text);
@@ -17,13 +17,33 @@ describe("planSplit", () => {
     expect(withUserGroup(ast("sum(spend) by month")).group_by).toEqual(["month", "user"]);
     expect(withUserGroup(ast("sum(spend)")).group_by).toEqual(["user"]);
   });
-  it("splits a plain category grouping but not a ranked or rolled-up one", () => {
+  it("splits a plain category grouping, and ranks a top / rollup one within each user", () => {
     expect(planSplit(ast("sum(spend) by category")).kind).toBe("implicit");
-    expect(planSplit(ast("sum(spend) by category top 5")).kind).toBe("impossible");
-    expect(planSplit(ast("sum(spend) by category top 5 rollup")).kind).toBe("impossible");
+    expect(planSplit(ast("sum(spend) by category top 5")).kind).toBe("partitioned");
+    expect(planSplit(ast("sum(spend) by category top 5 rollup")).kind).toBe("partitioned");
+    expect(planSplit(ast("count(txns) by merchant top 10")).kind).toBe("partitioned");
+  });
+  it("asks the server to rank per user only for a partitioned plan", () => {
+    const ranked = ast("sum(spend) by merchant top 3 rollup");
+    const q = splitQuery(ranked, planSplit(ranked));
+    expect(q).toMatchObject({ group_by: ["merchant", "user"], top: 3, rollup: true, partition_by: "user" });
+    const plain = ast("sum(spend) by month");
+    expect(splitQuery(plain, planSplit(plain)).partition_by).toBeUndefined();
+    const two = ast("sum(spend) by month, category top 3");
+    expect(splitQuery(two, planSplit(two))).toBe(two);
+  });
+  it("knows which results are lists with a height of their own", () => {
+    const ranked = planSplit(ast("sum(spend) by merchant top 3"));
+    const series = planSplit(ast("sum(spend) by month"));
+    expect(isContentSized("table", null)).toBe(true);
+    expect(isContentSized("line", ranked)).toBe(true);
+    expect(isContentSized("line", series)).toBe(false);
+    expect(isContentSized("stat", planSplit(ast("sum(spend)")))).toBe(true);
+    expect(isContentSized("stat", null)).toBe(false);
   });
   it("has no room for a third group, and leaves a query that already groups by user alone", () => {
     expect(planSplit(ast("sum(spend) by month, category")).kind).toBe("impossible");
+    expect(planSplit(ast("sum(spend) by month, category top 3 rollup")).kind).toBe("impossible");
     expect(planSplit(ast("sum(spend) by user")).kind).toBe("already");
     expect(planSplit(ast("sum(spend) by month, user")).kind).toBe("already");
   });
@@ -66,5 +86,17 @@ describe("rowsByUser", () => {
     expect(out[0]!.rows.map((r) => r.keys[0])).toEqual(["fuel", "food"]);
     expect(out[1]!.rows).toHaveLength(1);
     expect(out[2]!.rows).toEqual([]);
+  });
+});
+
+describe("rowsByUser with a rolled-up Other", () => {
+  it("keeps Other last even when it is the biggest", () => {
+    const rows = [
+      { keys: ["__other__", "1"], labels: ["Other", "Alex"], value: 900 },
+      { keys: ["a", "1"], labels: ["A", "Alex"], value: 50 },
+      { keys: ["b", "1"], labels: ["B", "Alex"], value: 70 },
+    ];
+    const got = rowsByUser(result({ rows, group_by: ["merchant", "user"] }), [ALEX]);
+    expect(got[0]!.rows.map((r) => r.keys[0])).toEqual(["b", "a", "__other__"]);
   });
 });

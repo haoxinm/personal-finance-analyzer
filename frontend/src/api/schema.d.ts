@@ -2385,6 +2385,8 @@ export interface components {
              * @default false
              */
             rollup: boolean;
+            /** Partition By */
+            partition_by?: "user" | null;
         };
         /** CustomQueryRequest */
         CustomQueryRequest: {

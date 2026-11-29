@@ -3,8 +3,9 @@
  * request returns every user's figures), when the query has room for it. The result is then drawn
  * with one series per user, or as a per-user list for a single number.
  */
-import { TIME_GROUPS, type QueryAst } from "./lang";
+import { TIME_GROUPS, type QueryAst, type VizType } from "./lang";
 import type { CustomQueryResult, CustomQueryRow } from "./format";
+import { OTHER_KEY } from "../logic";
 import type { SplitUser } from "../split";
 
 export type SplitPlan =
@@ -12,6 +13,9 @@ export type SplitPlan =
   | { kind: "already" }
   /** Evaluate with `withUserGroup(ast)`. */
   | { kind: "implicit" }
+  /** A single non-time group with `top` / `rollup`: evaluate with `withUserGroup(ast)` and
+   * `partition_by: "user"`, so the ranking happens within each user. */
+  | { kind: "partitioned" }
   /** Not possible: show the combined result with this note. */
   | { kind: "impossible"; reason: string };
 
@@ -24,10 +28,23 @@ export function planSplit(ast: QueryAst): SplitPlan {
   if (groups.length >= 2) {
     return { kind: "impossible", reason: "this query already groups by two things, so there is no room to split by user" };
   }
-  if (groups.some((g) => !isTime(g)) && (ast.top != null || ast.rollup)) {
-    return { kind: "impossible", reason: "a top / rollup query ranks its groups across all users, so it can't be split by user" };
-  }
+  if (groups.some((g) => !isTime(g)) && (ast.top != null || ast.rollup)) return { kind: "partitioned" };
   return { kind: "implicit" };
+}
+
+/** The query to run for a split plan: the user group added, and ranking per user when planned. */
+export function splitQuery(ast: QueryAst, plan: SplitPlan): QueryAst {
+  if (plan.kind === "implicit") return withUserGroup(ast);
+  if (plan.kind === "partitioned") return { ...withUserGroup(ast), partition_by: "user" };
+  return ast;
+}
+
+/** Whether a panel's result is drawn as lists / tables / figures with a height of their own (so the
+ * grid can grow the panel to fit) rather than a chart that fills its box. */
+export function isContentSized(viz: VizType, plan: SplitPlan | null): boolean {
+  if (viz === "table" || viz === "toplist") return true;
+  if (plan?.kind === "partitioned") return true;
+  return plan?.kind === "implicit" && (viz === "stat" || viz === "pie");
 }
 
 /** The query with `user` added as its last group. */
@@ -60,13 +77,17 @@ export interface UserGroupRows {
 }
 
 /** The rows of a result whose last group is `user`, partitioned per included user (users with no
- * rows get an empty list) and ranked by value, largest first. */
+ * rows get an empty list) and ranked by value, largest first, a rolled-up "Other" last. */
 export function rowsByUser(result: CustomQueryResult, users: readonly SplitUser[]): UserGroupRows[] {
   return users.map((user) => ({
     user,
     rows: result.rows
       .filter((r) => r.keys[r.keys.length - 1] === String(user.id))
-      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)),
+      .sort(
+        (a, b) =>
+          Number(a.keys[0] === OTHER_KEY) - Number(b.keys[0] === OTHER_KEY) ||
+          (b.value ?? -Infinity) - (a.value ?? -Infinity),
+      ),
   }));
 }
 

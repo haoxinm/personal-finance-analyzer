@@ -12,6 +12,11 @@ import {
   splitUserIds,
   trendByUser,
   userKey,
+  DENSE_BUCKETS,
+  isDenseSplitSeries,
+  maxTicksForWidth,
+  splitSeriesKind,
+  xTickInterval,
 } from "./split";
 
 const ALEX = { id: 1, name: "Alex" };
@@ -153,5 +158,33 @@ describe("merchantsByUser", () => {
     expect(out[0]!.rows.map((r) => r.merchant)).toEqual(["b", "c"]);
     expect(out[1]!.rows.map((r) => r.merchant)).toEqual(["d"]);
     expect(out[2]!.rows).toEqual([]);
+  });
+});
+
+describe("dense series rule", () => {
+  it("is dense only with many periods and at least three users", () => {
+    expect(isDenseSplitSeries(DENSE_BUCKETS, 4)).toBe(false);
+    expect(isDenseSplitSeries(DENSE_BUCKETS + 1, 4)).toBe(true);
+    expect(isDenseSplitSeries(DENSE_BUCKETS + 1, 3)).toBe(true);
+    expect(isDenseSplitSeries(40, 2)).toBe(false);
+  });
+  it("turns grouped bars into lines when dense, and leaves everything else alone", () => {
+    expect(splitSeriesKind("bar", 31, 4)).toBe("line");
+    expect(splitSeriesKind("bar", 12, 4)).toBe("bar");
+    expect(splitSeriesKind("bar", 31, 2)).toBe("bar");
+    expect(splitSeriesKind("line", 31, 4)).toBe("line");
+    expect(splitSeriesKind("stacked", 31, 4)).toBe("stacked");
+  });
+  it("thins x-axis labels to at most maxTicks", () => {
+    expect(xTickInterval(8)).toBe(0);
+    expect(xTickInterval(31, 8)).toBe(3); // every 4th label: 8 shown
+    expect(Math.ceil(31 / (xTickInterval(31, 6) + 1))).toBeLessThanOrEqual(6);
+    expect(Math.ceil(100 / (xTickInterval(100, 5) + 1))).toBeLessThanOrEqual(5);
+  });
+  it("fits labels to the width", () => {
+    expect(maxTicksForWidth(0)).toBe(8);
+    expect(maxTicksForWidth(1000)).toBe(8);
+    expect(maxTicksForWidth(300)).toBe(3);
+    expect(maxTicksForWidth(50)).toBe(2);
   });
 });

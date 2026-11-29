@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { cn } from "@/utils";
 
+import { PanelMeasureContext } from "./panel-measure";
 import { useContainerWidth } from "./use-container-width";
 
 import {
@@ -9,6 +10,7 @@ import {
   GRID_GAP,
   ROW_HEIGHT,
   columnWidth,
+  growToContent,
   layoutRows,
   moveItem,
   resizeItem,
@@ -77,6 +79,20 @@ function defaultStackedMinHeight(item: LayoutItem): number {
  * that spot instead, so the title is never drawn twice. The header keeps its space. */
 const HIDE_CARD_HEADER = "[&>*>:first-child]:invisible";
 
+/** Gives one panel's `NaturalHeight` content a way to report to the grid. */
+function MeasureProvider({
+  id,
+  onReport,
+  children,
+}: {
+  id: string;
+  onReport: (id: string, px: number | null) => void;
+  children: React.ReactNode;
+}) {
+  const value = React.useMemo(() => ({ report: (px: number | null) => onReport(id, px) }), [id, onReport]);
+  return <PanelMeasureContext.Provider value={value}>{children}</PanelMeasureContext.Provider>;
+}
+
 export function DashboardGrid({
   items,
   editing,
@@ -98,6 +114,19 @@ export function DashboardGrid({
   const [interaction, setInteraction] = React.useState<Interaction | null>(null);
   const [announcement, setAnnouncement] = React.useState("");
   const canEdit = editing && !stacked;
+  // Heights panels say their content needs, by id. Used only to display (never saved), and not while
+  // editing, so dragging and resizing work on the saved sizes.
+  const [natural, setNatural] = React.useState<Record<string, number>>({});
+  const reportNatural = React.useCallback((id: string, px: number | null) => {
+    setNatural((prev) => {
+      if (px === null) {
+        if (!(id in prev)) return prev;
+        const { [id]: _gone, ...rest } = prev;
+        return rest;
+      }
+      return prev[id] === px ? prev : { ...prev, [id]: px };
+    });
+  }, []);
 
   if (stacked) {
     const ordered = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
@@ -121,7 +150,7 @@ export function DashboardGrid({
     );
   }
 
-  const shown = interaction?.preview ?? items;
+  const shown = interaction?.preview ?? (canEdit ? items : growToContent(items, natural));
   const rows = Math.max(layoutRows(shown), 1) + (canEdit ? SPARE_ROWS : 0);
   const rect = (item: Pick<LayoutItem, "x" | "y" | "w" | "h">) => ({
     left: item.x * pitchX,
@@ -270,7 +299,9 @@ export function DashboardGrid({
                 className={cn("h-full", canEdit && HIDE_CARD_HEADER)}
                 {...(canEdit ? { inert: "", "aria-hidden": true } : {})}
               >
-                {renderPanel(item)}
+                <MeasureProvider id={item.id} onReport={reportNatural}>
+                  {renderPanel(item)}
+                </MeasureProvider>
               </div>
               {canEdit ? (
                 <div

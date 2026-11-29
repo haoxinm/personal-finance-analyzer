@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiClient } from "@/api/client";
 
-import { MonthOverMonth } from "./month-over-month";
+import { MonthOverMonth, UserDeltaTable } from "./month-over-month";
 
 vi.mock("@/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/api/client")>("@/api/client");
@@ -103,5 +103,42 @@ describe("MonthOverMonth", () => {
     mockTotals({});
     renderPanel();
     expect(await screen.findByText("No spending in either period")).toBeInTheDocument();
+  });
+});
+
+describe("UserDeltaTable on a narrow box", () => {
+  const user = (id: number, name: string) => ({ id, name });
+  const row = (id: number, name: string, cur: number, prev: number) => ({
+    user: user(id, name),
+    currentMinor: cur,
+    previousMinor: prev,
+    deltaMinor: cur - prev,
+    deltaPct: prev === 0 ? null : (cur - prev) / prev,
+  });
+  const data = {
+    rows: [row(1, "Alex", 140000, 150000), row(2, "Sam", 61000, 0)],
+    total: { user: null, currentMinor: 201000, previousMinor: 150000, deltaMinor: 51000, deltaPct: 0.34 },
+  };
+
+  it("stacks into one card per user with the change visible, no table to scroll", () => {
+    render(<UserDeltaTable data={data} currency="USD" totalLabel="Total" compact />);
+    const box = screen.getByTestId("month-over-month-by-user");
+    expect(box).toHaveAttribute("data-layout", "cards");
+    expect(screen.queryByRole("table")).toBeNull();
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent("Alex");
+    expect(items[0]).toHaveTextContent("-$100.00");
+    expect(items[0]).toHaveTextContent("-6.7%");
+    expect(items[0]).toHaveTextContent("This period $1,400.00");
+    expect(items[0]).toHaveTextContent("Previous $1,500.00");
+    expect(items[1]).toHaveTextContent("no prior");
+    expect(items[2]).toHaveTextContent("Total");
+  });
+
+  it("keeps the four-column table when there is room", () => {
+    render(<UserDeltaTable data={data} currency="USD" totalLabel="Total" compact={false} />);
+    expect(screen.getByTestId("month-over-month-by-user")).toHaveAttribute("data-layout", "table");
+    expect(screen.getByRole("columnheader", { name: "Change" })).toBeInTheDocument();
   });
 });

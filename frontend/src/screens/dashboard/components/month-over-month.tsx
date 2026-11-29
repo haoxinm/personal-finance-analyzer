@@ -1,3 +1,4 @@
+import * as React from "react";
 import type { ReactNode } from "react";
 
 import { Money } from "@/components/primitives/money";
@@ -5,6 +6,8 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/primitives/st
 import { UserChip } from "@/components/primitives/user-chip";
 import { usePersistentChoice } from "@/hooks/use-persistent-choice";
 import { cn } from "@/utils";
+
+import { useContainerWidth } from "../layout/use-container-width";
 
 import { type DashboardFilters, useRangeTotal } from "../hooks";
 import { computePeriodDelta, sumTotals } from "../logic";
@@ -158,15 +161,75 @@ function DeltaCell({ row, currency }: { row: UserPeriodDelta; currency: string }
         {unchanged ? "→" : increased ? "▲" : "▼"}
       </span>
       <Money minorUnits={row.deltaMinor} currency={currency} className="font-medium" />
-      <span className="w-14 text-right text-xs text-muted-foreground">
+      <span className="min-w-14 text-right text-xs text-muted-foreground">
         {row.deltaPct === null ? "no prior" : `${(row.deltaPct * 100).toFixed(1)}%`}
       </span>
     </span>
   );
 }
 
-/** One row per user plus a total: this period, the baseline period and the change between them. */
-function UserDeltaTable({
+/** Below this width (px) the per-user table becomes one card per user: four columns do not fit. */
+export const COMPACT_TABLE_WIDTH = 440;
+
+/** One row per user plus a total: this period, the baseline period and the change between them. On a
+ * narrow box (`compact`, or measured under `COMPACT_TABLE_WIDTH`) each user is a small card with
+ * the change beside their name and the two periods below, so nothing is clipped or scrolled. */
+export function UserDeltaTable({
+  data,
+  currency,
+  totalLabel,
+  compact,
+}: {
+  data: { rows: UserPeriodDelta[]; total: UserPeriodDelta };
+  currency: string;
+  totalLabel: string;
+  /** Force the layout (tests); by default it follows the measured width. */
+  compact?: boolean;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const width = useContainerWidth(ref);
+  const narrow = compact ?? (width > 0 && width < COMPACT_TABLE_WIDTH);
+  return (
+    <div ref={ref} data-testid="month-over-month-by-user" data-layout={narrow ? "cards" : "table"}>
+      {narrow ? <UserDeltaCards data={data} currency={currency} totalLabel={totalLabel} /> : <UserDeltaGrid data={data} currency={currency} totalLabel={totalLabel} />}
+    </div>
+  );
+}
+
+function UserDeltaCards({
+  data,
+  currency,
+  totalLabel,
+}: {
+  data: { rows: UserPeriodDelta[]; total: UserPeriodDelta };
+  currency: string;
+  totalLabel: string;
+}) {
+  const card = (row: UserPeriodDelta, key: string, label: ReactNode, total = false) => (
+    <li key={key} className={cn("flex flex-col gap-1 py-2", total ? "border-t-2 border-border font-semibold" : "border-t border-border first:border-t-0")}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="min-w-0">{label}</span>
+        <DeltaCell row={row} currency={currency} />
+      </div>
+      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <span>
+          This period <Money tone="neutral" minorUnits={row.currentMinor} currency={currency} className="text-foreground" />
+        </span>
+        <span>
+          Previous <Money tone="neutral" minorUnits={row.previousMinor} currency={currency} className="text-foreground" />
+        </span>
+      </p>
+    </li>
+  );
+  return (
+    <ul className="flex flex-col" aria-label="Change by user">
+      {data.rows.map((row) => card(row, String(row.user!.id), <UserChip userId={row.user!.id} name={row.user!.name} size="sm" />))}
+      {card(data.total, "total", totalLabel, true)}
+    </ul>
+  );
+}
+
+function UserDeltaGrid({
   data,
   currency,
   totalLabel,
@@ -176,8 +239,8 @@ function UserDeltaTable({
   totalLabel: string;
 }) {
   return (
-    <div className="overflow-x-auto" data-testid="month-over-month-by-user">
-      <table className="w-full min-w-[26rem] text-sm">
+    <div>
+      <table className="w-full text-sm">
         <thead className="text-left text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="py-1.5 pr-2 font-medium">

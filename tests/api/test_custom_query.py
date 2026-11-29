@@ -42,6 +42,7 @@ def run(
     where: list[dict[str, Any]] | None = None,
     top: int | None = None,
     rollup: bool = False,
+    partition_by: str | None = None,
     scope: dict[str, Any] | None = None,
 ) -> Any:
     return client.post(
@@ -53,6 +54,7 @@ def run(
                 "where": where or [],
                 "top": top,
                 "rollup": rollup,
+                "partition_by": partition_by,
             },
             "scope": scope or {},
         },
@@ -320,6 +322,97 @@ def test_rollup_is_a_ratio_of_sums(client: TestClient, seeded: dict[str, int]) -
     other = next(r for r in body["rows"] if r["keys"] == [cq.OTHER_KEY])
     # Restaurant (16500) + uncategorised (700): amounts over $40 are 5000 + 6000.
     assert other["value"] == pytest.approx(11000 / (16500 + 700) * 100)
+
+
+# --- Ranking within each user (partition_by) ----------------------------------------------------
+
+
+def _per_user(body: dict[str, Any]) -> dict[str, list[tuple[Any, float | None]]]:
+    """rows of a `[group, user]` result keyed by user id, in the order returned."""
+    out: dict[str, list[tuple[Any, float | None]]] = {}
+    for r in body["rows"]:
+        out.setdefault(r["keys"][1], []).append((r["keys"][0], r["value"]))
+    return out
+
+
+@pytest.mark.parametrize("group", ["merchant", "category"])
+@pytest.mark.parametrize("rollup", [False, True])
+def test_partitioned_top_matches_per_user_queries(
+    client: TestClient, seeded: dict[str, int], group: str, rollup: bool
+) -> None:
+    body = run(
+        client, SUM_SPEND, group_by=[group, "user"], top=2, rollup=rollup, partition_by="user"
+    )
+    assert body.status_code == 200, body.text
+    result = body.json()
+    assert result["group_by"] == [group, "user"]
+    got = _per_user(result)
+    assert set(got) == {str(seeded["alex"]), str(seeded["sam"])}
+    for user_id in ("alex", "sam"):
+        single = run(
+            client,
+            SUM_SPEND,
+            group_by=[group],
+            top=2,
+            rollup=rollup,
+            scope={"user_ids": [seeded[user_id]]},
+        ).json()
+        expected = [(r["keys"][0], r["value"]) for r in single["rows"]]
+        assert got[str(seeded[user_id])] == expected
+    # Each user keeps at most 2 groups (+ Other); Alex has more than 2 merchants/categories, so
+    # without a rollup the result says it dropped some.
+    assert result["truncated"] is (not rollup)
+    if rollup:
+        assert sum(r["value"] for r in result["rows"]) == TOTAL
+
+
+def test_partitioned_ranking_differs_from_global_ranking(
+    client: TestClient, seeded: dict[str, int]
+) -> None:
+    # Across everyone Alex dominates, so a global `top 2 by merchant, user` would drop Sam's
+    # only merchant; ranked per user, Sam keeps hers.
+    result = run(
+        client, SUM_SPEND, group_by=["merchant", "user"], top=1, partition_by="user"
+    ).json()
+    got = _per_user(result)
+    assert got[str(seeded["sam"])] == [("chipotle", 6000)]
+    assert len(got[str(seeded["alex"])]) == 1
+
+
+def test_partitioned_user_first_group_order(client: TestClient, seeded: dict[str, int]) -> None:
+    result = run(
+        client, SUM_SPEND, group_by=["user", "category"], top=1, rollup=True, partition_by="user"
+    ).json()
+    assert result["group_by"] == ["user", "category"]
+    sam = [r for r in result["rows"] if r["keys"][0] == str(seeded["sam"])]
+    assert [r["keys"][1] for r in sam] == ["restaurant"]
+
+
+@pytest.mark.parametrize(
+    "group_by",
+    [["user"], ["category"], ["month", "user"], ["category", "merchant"]],
+)
+def test_partition_by_needs_one_group_plus_user(
+    client: TestClient, seeded: dict[str, int], group_by: list[str]
+) -> None:
+    response = run(client, SUM_SPEND, group_by=group_by, top=1, partition_by="user")
+    assert response.status_code == 400
+
+
+def test_partitioned_default_cap_and_row_limits(
+    client: TestClient, seeded: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cq, "DEFAULT_TOP_ONE_KEY", 1)
+    body = run(client, SUM_SPEND, group_by=["merchant", "user"], partition_by="user").json()
+    assert all(len(v) == 1 for v in _per_user(body).values()) and body["truncated"] is True
+    monkeypatch.setattr(cq, "MAX_PARTITIONED_ROWS", 3)
+    response = run(client, SUM_SPEND, group_by=["merchant", "user"], top=5, partition_by="user")
+    assert response.status_code == 422 and "rows" in response.json()["detail"]
+
+
+def test_partition_top_is_still_capped(client: TestClient, seeded: dict[str, int]) -> None:
+    response = run(client, SUM_SPEND, group_by=["merchant", "user"], top=101, partition_by="user")
+    assert response.status_code == 422
 
 
 # --- Validation and limits ---------------------------------------------------------------------

@@ -65,6 +65,20 @@ a true percentage). Without `top`, a single group shows the 50 biggest, and a se
 count is money. You cannot add money and a count or multiply two amounts. A bare number next to
 money is in whole currency units (`1000 - sum(spend)`). Division by zero shows "—".
 
+### By user mode
+
+With two or more users in scope, the Overview's **By user** view runs every panel once per user.
+For a custom panel this adds `by user` to the query. A query with one non-time group and `top` /
+`rollup` (`sum(spend) by merchant top 5 rollup`) is **ranked within each user** (each person's own
+top 5, with their own Other) and drawn as one ranked list (or pie) per user, whatever the chart type;
+the request carries `partition_by: "user"` (top at most 100 per user, at most 1,000 rows in all).
+A query that already groups by two things has no room for a user group and is shown combined, with
+a note. A weekly or daily line or bar series with more than 16 periods for three or more users is
+drawn as lines (grouped bars would be slivers), with fewer x-axis labels. Panels grow to fit lists,
+tables and per-user figures instead of scrolling (the saved layout is not changed, and panels are
+never made smaller than their saved size; while editing the layout the saved sizes are shown). On
+narrow screens the per-user "This period vs. last" table becomes one card per user.
+
 ### Visualizations
 
 | Query shape | Choices (first is the default) |
@@ -90,5 +104,5 @@ The editor parses the text into a small JSON tree and the panel's `config`
 tree plus the dashboard filters to `POST /api/analytics/query`, which validates it again, resolves
 names, and runs one `SpendQuery` per distinct aggregate, so no SQL is built from user text and all
 values are bound parameters. Limits: 64 terms, 8 levels, 8 distinct aggregates, 16 filters per
-scope, 50 values per filter, 5,000 groups per aggregate, `top` at most 100, and a 5 second deadline
+scope, 50 values per filter, 5,000 groups per aggregate, `top` at most 100 (per user with `partition_by`, 1,000 rows in all), and a 5 second deadline
 per request.

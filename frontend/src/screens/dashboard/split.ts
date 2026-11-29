@@ -90,6 +90,39 @@ export function trendByUser(rows: readonly AnalyticsRow[], users: readonly Split
     });
 }
 
+// --- Dense time series ---------------------------------------------------------------------------
+
+/** More periods than this, for at least `DENSE_MIN_USERS` users, is too many grouped bars to read. */
+export const DENSE_BUCKETS = 16;
+export const DENSE_MIN_USERS = 3;
+/** Most x-axis labels shown on a dense series. */
+export const DENSE_MAX_TICKS = 8;
+
+/** Whether `buckets` periods x `users` series would draw as unreadably thin grouped bars. */
+export function isDenseSplitSeries(buckets: number, users: number): boolean {
+  return buckets > DENSE_BUCKETS && users >= DENSE_MIN_USERS;
+}
+
+/** The chart kind to draw: grouped bars become lines when the series is dense (lines stay lines,
+ * and stacked bars, which do not get thinner per user, are left alone). */
+export function splitSeriesKind<K extends string>(requested: K, buckets: number, users: number): K | "line" {
+  return requested === "bar" && isDenseSplitSeries(buckets, users) ? "line" : requested;
+}
+
+/** How many x-axis labels fit in `widthPx` (about 84px each, such as "2026-W18"), at least 2 and
+ * at most `DENSE_MAX_TICKS`; `DENSE_MAX_TICKS` while the width is not known. */
+export function maxTicksForWidth(widthPx: number): number {
+  if (!(widthPx > 0)) return DENSE_MAX_TICKS;
+  return Math.max(2, Math.min(DENSE_MAX_TICKS, Math.floor(widthPx / 84)));
+}
+
+/** Recharts `interval` for an x axis of `buckets` labels: 0 (all) normally, else every n-th label so
+ * at most `maxTicks` are drawn. */
+export function xTickInterval(buckets: number, maxTicks = DENSE_MAX_TICKS): number {
+  if (buckets <= maxTicks) return 0;
+  return Math.ceil(buckets / maxTicks) - 1;
+}
+
 // --- Categories ----------------------------------------------------------------------------------
 
 function userRows(rows: readonly AnalyticsRow[], userId: number): AnalyticsRow[] {

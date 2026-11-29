@@ -13,6 +13,11 @@ import {
   MAX_CONFIG_CHARS,
   defaultLayout,
   duplicateItem,
+  growToContent,
+  rowsForHeight,
+  MAX_GROWN_ROWS,
+  ROW_HEIGHT,
+  GRID_GAP,
   setItemConfig,
   hasOverlap,
   layoutsEqual,
@@ -272,5 +277,43 @@ describe("custom panel helpers", () => {
     expect(byId.c2!.config).toBeUndefined();
     expect(byId.c3!.config).toBeUndefined();
     expect(byId.c4!.config).toBeUndefined();
+  });
+});
+
+describe("growToContent", () => {
+  const base = [item("a", 0, 0, 6, 4), item("b", 6, 0, 6, 4), item("c", 0, 4, 12, 3)];
+  it("converts a content height to the rows that show it", () => {
+    expect(rowsForHeight(0)).toBe(0);
+    expect(rowsForHeight(spanPx(4, ROW_HEIGHT))).toBe(4);
+    expect(rowsForHeight(spanPx(4, ROW_HEIGHT) + 1)).toBe(5);
+    expect(rowsForHeight(ROW_HEIGHT + GRID_GAP)).toBe(2);
+    expect(rowsForHeight(Number.NaN)).toBe(0);
+  });
+  it("grows a panel to fit and pushes the panels below it down", () => {
+    const out = growToContent(base, { a: spanPx(7, ROW_HEIGHT) });
+    expect(pos(out, "a")).toEqual([0, 0, 6, 7]);
+    expect(pos(out, "b")).toEqual([6, 0, 6, 4]);
+    expect(pos(out, "c")[1]).toBe(7);
+    expect(hasOverlap(out)).toBe(false);
+  });
+  it("lets a panel beside a taller one move up again (re-compacts)", () => {
+    const out = growToContent([item("a", 0, 0, 6, 4), item("b", 6, 0, 6, 4), item("d", 6, 4, 6, 2)], { a: spanPx(8, ROW_HEIGHT) });
+    expect(pos(out, "d")[1]).toBe(4);
+  });
+  it("never shrinks below the saved height, and ignores panels that report nothing", () => {
+    const out = growToContent(base, { a: 10, b: spanPx(4, ROW_HEIGHT) });
+    expect(out.map((i) => i.h).sort()).toEqual([3, 4, 4]);
+    expect(growToContent(base, {})).toEqual(base);
+  });
+  it("does not mutate the saved layout and is stable once grown", () => {
+    const saved = base.map((i) => ({ ...i }));
+    const first = growToContent(saved, { a: spanPx(9, ROW_HEIGHT) });
+    expect(saved).toEqual(base);
+    // Feeding the same measurement again (after the panel grew) changes nothing: no feedback loop.
+    expect(growToContent(saved, { a: spanPx(9, ROW_HEIGHT) })).toEqual(first);
+  });
+  it("caps how far a panel may grow", () => {
+    const out = growToContent(base, { a: 1_000_000 });
+    expect(pos(out, "a")[3]).toBe(MAX_GROWN_ROWS);
   });
 });
