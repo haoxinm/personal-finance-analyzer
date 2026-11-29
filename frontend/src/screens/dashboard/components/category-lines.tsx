@@ -65,7 +65,7 @@ export function CategoryLines({
 
   return (
     <div
-      className="h-72 w-full"
+      className="h-full min-h-48 w-full"
       data-testid="category-lines"
       role="img"
       aria-label={`Line chart of spending by category over time: ${points.length} ${

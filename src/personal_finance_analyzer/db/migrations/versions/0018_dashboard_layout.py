@@ -26,7 +26,9 @@ depends_on: Sequence[str] | None = None
 
 
 def _has_column() -> bool:
-    return any(c["name"] == "dashboard_layout" for c in sa.inspect(op.get_bind()).get_columns("users"))
+    return any(
+        c["name"] == "dashboard_layout" for c in sa.inspect(op.get_bind()).get_columns("users")
+    )
 
 
 def upgrade() -> None:

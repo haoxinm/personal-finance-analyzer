@@ -47,7 +47,7 @@ export function TrendLine({ rows, currency }: TrendLineProps) {
 
   return (
     <div
-      className="h-56 w-full"
+      className="h-full min-h-40 w-full"
       data-testid="trend-line"
       role="img"
       aria-label={`Total spending trend: ${points.length} ${points.length === 1 ? "period" : "periods"}`}
