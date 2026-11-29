@@ -690,6 +690,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/analytics/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analytics Query
+         * @description Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is
+         *     untrusted: it is validated again here and bounded in size, groups and time. Every aggregate
+         *     runs through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound.
+         */
+        post: operations["analytics_query_api_analytics_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/taxonomy": {
         parameters: {
             query?: never;
@@ -2243,6 +2265,71 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** CustomQueryBody */
+        CustomQueryBody: {
+            /** Expr */
+            expr: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+            /** Group By */
+            group_by?: ("category" | "subcategory" | "merchant" | "user" | "account" | "day" | "week" | "month" | "quarter" | "year")[];
+            /** Where */
+            where?: components["schemas"]["QueryCond"][];
+            /** Top */
+            top?: number | null;
+            /**
+             * Rollup
+             * @default false
+             */
+            rollup: boolean;
+        };
+        /** CustomQueryRequest */
+        CustomQueryRequest: {
+            query: components["schemas"]["CustomQueryBody"];
+            scope?: components["schemas"]["CustomQueryScope"];
+        };
+        /** CustomQueryResult */
+        CustomQueryResult: {
+            /** Group By */
+            group_by: string[];
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "money" | "count" | "ratio" | "percent" | "number";
+            /** Currency */
+            currency: string;
+            /** Rows */
+            rows: components["schemas"]["CustomQueryRow"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** CustomQueryRow */
+        CustomQueryRow: {
+            /** Keys */
+            keys: (string | null)[];
+            /** Labels */
+            labels: string[];
+            /** Value */
+            value: number | null;
+        };
+        /**
+         * CustomQueryScope
+         * @description The dashboard's own filters; they bound every aggregate in the expression.
+         */
+        CustomQueryScope: {
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /** User Ids */
+            user_ids?: number[] | null;
+            /** Account Ids */
+            account_ids?: number[] | null;
+            /** Date From */
+            date_from?: string | null;
+            /** Date To */
+            date_to?: string | null;
+        };
         /**
          * DashboardLayout
          * @description A user's saved Overview layout. `layout` is opaque to the backend (the frontend owns its
@@ -3118,6 +3205,72 @@ export interface components {
             store_extract_cache: boolean;
             /** Pii Terms */
             pii_terms: string[];
+        };
+        /** QueryAgg */
+        QueryAgg: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agg";
+            /**
+             * Fn
+             * @enum {string}
+             */
+            fn: "sum" | "avg" | "count";
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "spend" | "refunds" | "txns";
+            /** Where */
+            where?: components["schemas"]["QueryCond"][];
+        };
+        /** QueryBin */
+        QueryBin: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "bin";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "+" | "-" | "*" | "/";
+            /** Left */
+            left: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+            /** Right */
+            right: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+        };
+        /**
+         * QueryCond
+         * @description `field op values`. Names (categories, users, accounts) are resolved by the server;
+         *     `amount` takes numbers in major units.
+         */
+        QueryCond: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "category" | "subcategory" | "merchant" | "user" | "account" | "amount";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "eq" | "ne" | "in" | "not_in" | "contains" | "not_contains" | "gt" | "gte" | "lt" | "lte";
+            /** Values */
+            values: (string | number)[];
+        };
+        /** QueryNum */
+        QueryNum: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "num";
+            /** Value */
+            value: number;
         };
         /**
          * ReparseRequest
@@ -6452,6 +6605,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TopMerchantRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analytics_query_api_analytics_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomQueryResult"];
                 };
             };
             /** @description Validation Error */
