@@ -17,8 +17,9 @@ describe("planSplit", () => {
     expect(withUserGroup(ast("sum(spend) by month")).group_by).toEqual(["month", "user"]);
     expect(withUserGroup(ast("sum(spend)")).group_by).toEqual(["user"]);
   });
-  it("splits a plain category grouping, and ranks a top / rollup one within each user", () => {
-    expect(planSplit(ast("sum(spend) by category")).kind).toBe("implicit");
+  it("partitions any single non-time group per user, ranked or not", () => {
+    expect(planSplit(ast("sum(spend) by category")).kind).toBe("partitioned");
+    expect(planSplit(ast("sum(spend) by merchant")).kind).toBe("partitioned");
     expect(planSplit(ast("sum(spend) by category top 5")).kind).toBe("partitioned");
     expect(planSplit(ast("sum(spend) by category top 5 rollup")).kind).toBe("partitioned");
     expect(planSplit(ast("count(txns) by merchant top 10")).kind).toBe("partitioned");
@@ -29,6 +30,11 @@ describe("planSplit", () => {
     expect(q).toMatchObject({ group_by: ["merchant", "user"], top: 3, rollup: true, partition_by: "user" });
     const plain = ast("sum(spend) by month");
     expect(splitQuery(plain, planSplit(plain)).partition_by).toBeUndefined();
+    // Regression: a bare single key used to be "implicit", so the server's default limit of 50
+    // applied across all (merchant, user) pairs and silently dropped one user's rows.
+    const bare = ast("sum(spend) by merchant");
+    expect(splitQuery(bare, planSplit(bare))).toMatchObject({ group_by: ["merchant", "user"], partition_by: "user" });
+    expect(splitQuery(bare, planSplit(bare)).top ?? null).toBeNull();
     const two = ast("sum(spend) by month, category top 3");
     expect(splitQuery(two, planSplit(two))).toBe(two);
   });

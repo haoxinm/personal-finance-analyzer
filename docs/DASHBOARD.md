@@ -68,10 +68,12 @@ money is in whole currency units (`1000 - sum(spend)`). Division by zero shows "
 ### By user mode
 
 With two or more users in scope, the Overview's **By user** view runs every panel once per user.
-For a custom panel this adds `by user` to the query. A query with one non-time group and `top` /
-`rollup` (`sum(spend) by merchant top 5 rollup`) is **ranked within each user** (each person's own
-top 5, with their own Other) and drawn as one ranked list (or pie) per user, whatever the chart type;
-the request carries `partition_by: "user"` (top at most 100 per user, at most 1,000 rows in all).
+For a custom panel this adds `by user` to the query. A query with one non-time group
+(`sum(spend) by merchant`, with or without `top` / `rollup`) is **limited and ranked within each
+user** (each person's own top 5 and their own Other, or their own first 50 groups when there is no
+`top`) and drawn as one ranked list (or pie) per user, whatever the chart type; the request carries
+`partition_by: "user"` (top at most 100 per user, at most 1,000 rows in all). A plain number or a
+time series (`by month`) just gets the user group, as there are no groups to cut off.
 A query that already groups by two things has no room for a user group and is shown combined, with
 a note. A weekly or daily line or bar series with more than 16 periods for three or more users is
 drawn as lines (grouped bars would be slivers), with fewer x-axis labels. Panels grow to fit lists,
