@@ -101,6 +101,26 @@ to reset). The display name is shown wherever a template is named, with the id k
 it is stored locally (`template_names`) and is never sent to an LLM. Layout specs already carry a
 name of their own.
 
+## Auto-detect and which extractor is used
+
+Every extractor id is accepted wherever one can be chosen (import, re-import, an issuer's default):
+a built-in template id, `generic_table` (the fallback, selectable explicitly), a layout spec, `llm`,
+and the pseudo-extractor **`auto`** ("Auto-detect (best template)"). `auto` is resolved on the
+actual document and the statement always records the *real* winning parser, never `auto`.
+
+Precedence when a statement is uploaded or re-proposed:
+
+1. **The issuer's remembered choice** (a spec, a template, or `llm`) wins, if it is confident
+   (score >= 0.8) for this document. Remembering `auto` means "no fixed choice": normal scoring.
+2. The configured LLM default, if set.
+3. **Template-first scoring.** Built-in templates are scored first. If the best one scores >= 0.8
+   it is used and the issuer's layout specs are not consulted: a spec's `detect()` score is a
+   constant set by hand, so it must not outvote a template that really matches. Only when no
+   template is confident are the issuer's approved specs scored too, and the best overall wins (a
+   template wins ties). Below 0.5 the generic parser runs.
+
+To force a spec over a matching template, choose it explicitly or remember it for the issuer.
+
 ## Anything else: the generic parser and layout specs
 
 A statement that doesn't confidently match one of the layouts above runs through the **generic

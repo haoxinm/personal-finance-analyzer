@@ -9222,6 +9222,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "auto",
               "parser",
               "spec",
               "llm"
@@ -9282,7 +9283,7 @@
           "label"
         ],
         "title": "ExtractorCandidate",
-        "description": "`GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported\nwith. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request."
+        "description": "`GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported\nwith. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request. The first\nrow is always the `\"auto\"` pseudo-extractor (`kind=\"auto\"`, `parser_id=\"auto\"`); its `label`\nnames what it would pick for this document and `score` is that pick's score."
       },
       "ExtractorProposal": {
         "properties": {
@@ -10547,6 +10548,17 @@
               }
             ],
             "title": "Default Spec Id"
+          },
+          "default_parser_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Parser Id"
           }
         },
         "type": "object",
@@ -11687,6 +11699,11 @@
               }
             ],
             "title": "Display Name"
+          },
+          "is_fallback": {
+            "type": "boolean",
+            "title": "Is Fallback",
+            "default": false
           }
         },
         "type": "object",

@@ -87,7 +87,7 @@ def empty(
     client: TestClient, session: Session, alex: User, bank: Issuer, scan: Callable[[], None]
 ) -> int:
     """A parsed statement that has no transactions (the wrong spec was proposed and used)."""
-    add_layout_b_spec(session, bank, wrong=True, name="Wrong B")
+    add_layout_b_spec(session, bank, wrong=True, name="Wrong B", remembered=True)
     put_layout_b(REL)
     scan()
     statement = session.scalars(select(Statement)).one()
@@ -252,8 +252,10 @@ def test_the_extractor_list_offers_every_choice_scored(
     response = client.get(f"/api/statements/{empty}/extractors")
     assert response.status_code == 200, response.text
     candidates = response.json()
+    assert candidates[0]["kind"] == "auto"  # the auto-detect entry always leads
+    candidates = candidates[1:]
     first = candidates[0]
-    assert (first["kind"], first["recorded"]) == ("spec", True)  # the recorded one is first
+    assert (first["kind"], first["recorded"]) == ("spec", True)  # then the recorded one
     assert first["label"] == "Wrong B (v1)" and first["layout_spec_id"] is not None
     builtin = next(c for c in candidates if c["parser_id"] == "layout_b_credit")
     assert builtin["kind"] == "parser" and builtin["score"] > 0.8 and builtin["recorded"] is False
@@ -590,6 +592,7 @@ def test_the_issuer_default_spec_must_be_an_approved_spec_of_that_issuer(
 def test_remembering_a_spec_of_another_issuer_or_an_unapproved_one_is_400(
     client: TestClient, session: Session, alex: User, bank: Issuer, empty: int
 ) -> None:
+    bank.default_spec_id = None  # the `empty` fixture remembered its wrong spec
     other = Issuer(name="Other Bank", slug="other-bank", match_terms="[]")
     session.add(other)
     session.commit()

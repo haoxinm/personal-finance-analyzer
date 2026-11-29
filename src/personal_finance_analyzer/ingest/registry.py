@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from importlib.metadata import entry_points
 
 from personal_finance_analyzer.core.logging import get_logger
@@ -49,7 +49,17 @@ DEFAULT_LABELS: dict[str, str] = {
     "layout_i_credit": "Credit card, category column, 2-digit-year dates",
     "generic_table": "Generic table (auto-detect)",
     "llm": "LLM",
+    "auto": "Auto-detect (best template)",
 }
+
+#: Pseudo extractor id meaning "pick the best built-in template for this document". It is accepted
+#: wherever an extractor id is (confirm, extract, re-import, an issuer's default) but is resolved to
+#: the real winning parser before anything is recorded on a statement.
+AUTO_EXTRACTOR_ID = "auto"
+
+#: A template scoring at least this is trusted outright: user layout specs are not even consulted.
+#: (Same value as `pipeline.CONFIDENT_SCORE_THRESHOLD`, the §3.12a confidence bar.)
+TEMPLATE_CONFIDENT_SCORE = 0.8
 
 
 def default_label(parser_id: str) -> str:
@@ -178,6 +188,37 @@ def select(doc: ExtractedDoc, parsers: Sequence[StatementParser] | None = None) 
         if best is None or score > best_score:
             best, best_score = parser, score
 
+    if best is not None and best_score > DETECT_THRESHOLD:
+        return best
+    return generic_table
+
+
+def select_template_first(
+    doc: ExtractedDoc,
+    templates: Sequence[StatementParser],
+    specs: Callable[[], Sequence[StatementParser]],
+) -> StatementParser:
+    """Auto-detect policy: built-in templates first, user layout specs only as a backstop.
+
+    A spec's `detect()` is a hand-set constant (often 0.9-0.99), so pooling it with the templates
+    lets it outvote a template that actually matches the document. Instead the templates are
+    scored first; when the best one scores at least `TEMPLATE_CONFIDENT_SCORE` it wins and
+    ``specs`` (a lazy factory, so no spec is built) is never called. Otherwise the specs are
+    scored too and the best overall wins, a template winning ties. Anything at or below
+    `DETECT_THRESHOLD` yields the generic fallback.
+    """
+    best: StatementParser | None = None
+    best_score = 0.0
+    for parser in templates:
+        score = _safe_detect(parser, doc)
+        if best is None or score > best_score:
+            best, best_score = parser, score
+    if best is not None and best_score >= TEMPLATE_CONFIDENT_SCORE:
+        return best
+    for parser in specs():
+        score = _safe_detect(parser, doc)
+        if best is None or score > best_score:  # strict: a template wins ties
+            best, best_score = parser, score
     if best is not None and best_score > DETECT_THRESHOLD:
         return best
     return generic_table

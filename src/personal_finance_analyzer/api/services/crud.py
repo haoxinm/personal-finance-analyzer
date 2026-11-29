@@ -860,6 +860,7 @@ def update_issuer(
     name: str | None,
     match_terms: list[str] | None,
     default_spec_id: int | None,
+    default_parser_id: str | None = None,
 ) -> Issuer:
     if name is not None and name != issuer.name:
         conflict = session.execute(
@@ -873,6 +874,9 @@ def update_issuer(
     if default_spec_id is not None:
         issuer.default_spec_id = default_spec_id
         issuer.default_parser_id = None  # the remembered extractor is one or the other
+    elif default_parser_id is not None:
+        issuer.default_parser_id = default_parser_id
+        issuer.default_spec_id = None
     session.flush()
     return issuer
 

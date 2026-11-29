@@ -2474,14 +2474,16 @@ export interface components {
         /**
          * ExtractorCandidate
          * @description `GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported
-         *     with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request.
+         *     with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request. The first
+         *     row is always the `"auto"` pseudo-extractor (`kind="auto"`, `parser_id="auto"`); its `label`
+         *     names what it would pick for this document and `score` is that pick's score.
          */
         ExtractorCandidate: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "parser" | "spec" | "llm";
+            kind: "auto" | "parser" | "spec" | "llm";
             /** Parser Id */
             parser_id?: string | null;
             /** Layout Spec Id */
@@ -2873,6 +2875,8 @@ export interface components {
             match_terms?: string[] | null;
             /** Default Spec Id */
             default_spec_id?: number | null;
+            /** Default Parser Id */
+            default_parser_id?: string | null;
         };
         /** Job */
         Job: {
@@ -3312,6 +3316,11 @@ export interface components {
             default_label: string;
             /** Display Name */
             display_name?: string | null;
+            /**
+             * Is Fallback
+             * @default false
+             */
+            is_fallback: boolean;
         };
         /**
          * PiiTestRequest

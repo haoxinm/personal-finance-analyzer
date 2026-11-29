@@ -78,12 +78,25 @@ def test_a_remembered_spec_wins_over_a_better_scoring_builtin(session: Session, 
     assert row is not None and row.layout_spec_id == spec.id and row.parser_id == spec.parser_id
 
 
-def test_a_remembered_builtin_wins_over_a_better_scoring_spec(session: Session, user: User) -> None:
+def test_a_remembered_spec_wins_over_a_confident_template(session: Session, user: User) -> None:
     issuer = add_layout_b_bank(session)
-    spec = add_layout_b_spec(session, issuer, score=0.99)  # beats the built-in (0.95)
+    spec = add_layout_b_spec(session, issuer, score=0.99)
+    first = _propose(session, user, _FIRST)
+    assert first.layout_spec_id is None  # template-first: no spec is proposed on its own
+    issuer.default_spec_id = spec.id
+    session.commit()
+    again = pipeline.repropose(session, first.statement_id)
+    assert (again.layout_spec_id, again.remembered) == (spec.id, True)
+
+
+def test_a_remembered_builtin_stays_remembered_next_to_a_high_scoring_spec(
+    session: Session, user: User
+) -> None:
+    issuer = add_layout_b_bank(session)
+    add_layout_b_spec(session, issuer, score=0.99)
     first = _propose(session, user, _FIRST)
     second = _propose(session, user, _SECOND)
-    assert first.layout_spec_id == spec.id
+    assert first.layout_spec_id is None and first.parser_id == "layout_b_credit"
 
     _confirm(session, first, issuer=issuer, parser_id="layout_b_credit", layout_spec_id=None)
     session.refresh(issuer)
@@ -340,3 +353,31 @@ def test_repropose_refuses_a_parsed_statement(session: Session, user: User) -> N
     _confirm(session, first, issuer=issuer, parser_id="layout_b_credit", layout_spec_id=None)
     with pytest.raises(pipeline.PfaError, match="cannot be re-proposed"):
         pipeline.repropose(session, first.statement_id)
+
+
+def test_a_remembered_auto_means_template_first_scoring(session: Session, user: User) -> None:
+    issuer = add_layout_b_bank(session)
+    add_layout_b_spec(session, issuer, score=0.99)
+    first = _propose(session, user, _FIRST)
+    issuer.default_parser_id = "auto"
+    session.commit()
+    again = pipeline.repropose(session, first.statement_id)
+    assert (again.parser_id, again.layout_spec_id, again.remembered) == (
+        "layout_b_credit",
+        None,
+        False,
+    )
+
+
+def test_confirm_with_auto_records_the_real_parser_and_remembers_auto(
+    session: Session, user: User
+) -> None:
+    issuer = add_layout_b_bank(session)
+    first = _propose(session, user, _FIRST)
+    result = _confirm(session, first, issuer=issuer, parser_id="auto", layout_spec_id=None)
+    assert result.remembered is True
+    statement = session.get(Statement, first.statement_id)
+    assert statement is not None and statement.parser_id == "layout_b_credit"
+    assert statement.layout_spec_id is None
+    session.refresh(issuer)
+    assert (issuer.default_parser_id, issuer.default_spec_id) == ("auto", None)

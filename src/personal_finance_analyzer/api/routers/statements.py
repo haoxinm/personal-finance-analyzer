@@ -712,6 +712,10 @@ def extract_statement(
         problem = crud.remembered_spec_problem(session, body.issuer_id, body.layout_spec_id)
         if problem is not None:
             raise HTTPException(status_code=400, detail=problem)
+    if body.parser_id is not None and not gateway.extractor_exists(
+        session, parser_id=body.parser_id, layout_spec_id=None
+    ):
+        raise HTTPException(status_code=400, detail=f"unknown extractor {body.parser_id!r}")
 
     job_id = enqueue_import_then_classify(
         runner,

@@ -134,10 +134,12 @@ def add_layout_b_spec(
     approved: bool = True,
     name: str = "Spec B",
     score: float = 0.99,
+    remembered: bool = False,
 ) -> LayoutSpec:
     """A layout spec for the Layout B fixture. ``wrong`` moves the date column off the page, so it
     "parses" the fixture cleanly but finds no rows. Its detect score (default 0.99) beats the
-    built-in Layout B parser, so it is what gets proposed."""
+    built-in Layout B parser, but auto-detect is template-first, so the spec is only proposed when
+    ``remembered`` (the issuer's explicit default) says so."""
     text = _LAYOUT_B_SPEC.read_text().replace("score: 0.85", f"score: {score}")
     if wrong:
         text = text.replace("x0: 45, x1: 165", "x0: 600, x1: 700")
@@ -154,6 +156,9 @@ def add_layout_b_spec(
     )
     session.add(row)
     session.commit()
+    if remembered:
+        issuer.default_spec_id = row.id
+        session.commit()
     return row
 
 
