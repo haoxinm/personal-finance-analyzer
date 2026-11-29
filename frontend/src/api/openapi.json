@@ -8935,6 +8935,18 @@
             "type": "boolean",
             "title": "Rollup",
             "default": false
+          },
+          "partition_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "user"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition By"
           }
         },
         "additionalProperties": false,

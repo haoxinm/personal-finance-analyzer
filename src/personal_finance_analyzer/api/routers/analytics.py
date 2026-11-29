@@ -238,6 +238,7 @@ def analytics_query(
         where=_conds(body.query.where),
         top=body.query.top,
         rollup=body.query.rollup,
+        partition_by=body.query.partition_by,
     )
     scope = custom_query.Scope(
         currency=body.scope.currency,

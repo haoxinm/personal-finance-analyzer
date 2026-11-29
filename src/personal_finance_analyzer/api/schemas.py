@@ -789,6 +789,9 @@ class CustomQueryBody(_StrictModel):
     where: list[QueryCond] = Field(default_factory=list, max_length=16)
     top: int | None = Field(default=None, ge=1, le=100)
     rollup: bool = False
+    #: `"user"`: rank the one non-time group within each user (needs `group_by` of that group plus
+    #: `"user"`), so `top` / `rollup` apply per user instead of across everyone.
+    partition_by: Literal["user"] | None = None
 
 
 class CustomQueryScope(_StrictModel):
