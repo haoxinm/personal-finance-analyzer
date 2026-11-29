@@ -804,9 +804,35 @@ class CustomQueryScope(_StrictModel):
     date_to: date | None = None
 
 
+def _check_expr_size(raw: object) -> None:
+    """Walk the raw (unvalidated) expression tree iteratively and bail out past `MAX_NODES`, so a
+    huge tree is rejected before pydantic builds a model for every node of it."""
+    from personal_finance_analyzer.analytics.custom_query import MAX_NODES
+
+    if not isinstance(raw, dict):
+        return
+    query = raw.get("query")
+    stack: list[object] = [query.get("expr")] if isinstance(query, dict) else []
+    count = 0
+    while stack:
+        node = stack.pop()
+        count += 1
+        if count > MAX_NODES:
+            raise ValueError(f"expression too large (max {MAX_NODES} terms)")
+        if isinstance(node, dict) and node.get("type") == "bin":
+            stack.append(node.get("left"))
+            stack.append(node.get("right"))
+
+
 class CustomQueryRequest(_StrictModel):
     query: CustomQueryBody
     scope: CustomQueryScope = Field(default_factory=CustomQueryScope)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bounded_expression(cls, data: Any) -> Any:
+        _check_expr_size(data)
+        return data
 
 
 class CustomQueryRow(_Model):

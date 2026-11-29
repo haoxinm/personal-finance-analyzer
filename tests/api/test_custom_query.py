@@ -71,7 +71,7 @@ def seeded(session: Session) -> dict[str, int]:
     row and a EUR row, plus an uncategorised purchase."""
     alex = User(name="Alex", is_default=True)
     sam = User(name="Sam")
-    issuer = Issuer(name="Chase", slug="chase", match_terms="[]")
+    issuer = Issuer(name="Examplebank", slug="examplebank", match_terms="[]")
     session.add_all([alex, sam, issuer])
     session.flush()
     accounts = [
@@ -527,3 +527,132 @@ def test_requires_the_api_token(app_instance: Any) -> None:
             json={"query": {"expr": SUM_SPEND}, "scope": {}},
         )
     assert response.status_code in (401, 403)
+
+
+# --- Review fixes -------------------------------------------------------------------------------
+
+MAJOR_100 = TOTAL - 10000  # `sum(spend) - 100` in major units
+
+
+@pytest.mark.parametrize(
+    ("op", "literal", "expected"),
+    [
+        ("-", num(100), TOTAL - 10000),
+        ("-", binop("+", num(50), num(50)), TOTAL - 10000),
+        ("-", binop("*", num(2), num(50)), TOTAL - 10000),
+        ("-", binop("/", num(200), num(2)), TOTAL - 10000),
+        ("-", binop("-", num(150), num(50)), TOTAL - 10000),
+        ("-", binop("*", binop("+", num(1), num(1)), binop("+", num(25), num(25))), TOTAL - 10000),
+        ("+", binop("+", num(50), num(50)), TOTAL + 10000),
+        ("+", binop("*", num(2), num(50)), TOTAL + 10000),
+    ],
+)
+def test_all_literal_subtrees_next_to_money_are_major_units(
+    client: TestClient, seeded: dict[str, int], op: str, literal: dict[str, Any], expected: int
+) -> None:
+    assert run(client, binop(op, SUM_SPEND, literal)).json()["rows"][0]["value"] == expected
+    if op == "+":  # literal on the left too
+        assert run(client, binop(op, literal, SUM_SPEND)).json()["rows"][0]["value"] == expected
+    else:
+        flipped = run(client, binop("-", literal, SUM_SPEND)).json()["rows"][0]["value"]
+        assert flipped == 10000 - TOTAL
+
+
+def test_literal_scaling_leaves_ratios_and_multiplication_alone(
+    client: TestClient, seeded: dict[str, int]
+) -> None:
+    dining = agg("sum", "spend", cond("category", "eq", "restaurant"))
+    percent = run(client, binop("*", binop("/", dining, SUM_SPEND), num(100))).json()
+    assert percent["unit"] == "percent"
+    assert percent["rows"][0]["value"] == pytest.approx(16500 / TOTAL * 100)
+    double = run(client, binop("*", SUM_SPEND, binop("+", num(1), num(1)))).json()
+    assert double["rows"][0]["value"] == TOTAL * 2
+    half = run(client, binop("/", SUM_SPEND, binop("*", num(2), num(1)))).json()
+    assert half["rows"][0]["value"] == TOTAL / 2
+
+
+def test_one_group_plus_user_is_ranked_per_user_without_partition_by(
+    client: TestClient, session: Session
+) -> None:
+    alex, sam = User(name="A1"), User(name="S1")
+    issuer = Issuer(name="Examplebank", slug="examplebank", match_terms="[]")
+    session.add_all([alex, sam, issuer])
+    session.flush()
+    accounts = [
+        Account(user_id=u.id, issuer_id=issuer.id, account_type="credit", display_name=n, mask=n)
+        for u, n in ((alex, "1"), (sam, "2"))
+    ]
+    session.add_all(accounts)
+    session.flush()
+    statement = Statement(
+        account_id=accounts[0].id,
+        file_sha256="e" * 64,
+        original_name="s.pdf",
+        status="parsed",
+        ingested_at=utcnow_iso(),
+    )
+    session.add(statement)
+    session.flush()
+    i = 0
+    for user, account, scale in ((alex, accounts[0], 1000), (sam, accounts[1], 1)):
+        for m in range(30):
+            txn = add_txn(
+                session,
+                (user, [account], statement),
+                i,
+                amount_minor=scale * (m + 1),
+                category=("restaurant", "dine_in"),
+                merchant_key=f"m{m:02d}",
+            )
+            txn.account_id = account.id
+            i += 1
+    session.commit()
+    for group_by in (["merchant", "user"], ["user", "merchant"]):
+        body = run(client, SUM_SPEND, group_by=group_by).json()
+        user_pos = group_by.index("user")
+        per_user: dict[str, int] = {}
+        for r in body["rows"]:
+            per_user[r["keys"][user_pos]] = per_user.get(r["keys"][user_pos], 0) + 1
+        assert len(body["rows"]) == 60 and set(per_user.values()) == {30}
+        assert body["truncated"] is False
+    # An explicit top still applies per user.
+    body = run(client, SUM_SPEND, group_by=["merchant", "user"], top=5).json()
+    assert len(body["rows"]) == 10 and body["truncated"] is True
+
+
+def test_oversized_body_is_413(client: TestClient) -> None:
+    body = b'{"query": {"expr": ' + b" " * (cq.QUERY_MAX_BODY_BYTES + 10) + b"{}}}"
+    response = client.post(
+        "/api/analytics/query", content=body, headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 413
+    # Without a Content-Length header (chunked) the streamed size is checked too.
+    response = client.post(
+        "/api/analytics/query",
+        content=iter([body[:50_000], body[50_000:]]),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+
+
+def test_node_count_is_checked_before_model_validation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from personal_finance_analyzer.api import schemas
+
+    built = 0
+    original = schemas.QueryNum.model_validate
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        nonlocal built
+        built += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(schemas.QueryNum, "model_validate", counting)
+    expr: dict[str, Any] = num(1)
+    for _ in range(64):  # well past MAX_NODES, under the body cap, shallow enough to parse
+        expr = binop("+", expr, num(1))
+    response = run(client, expr)
+    assert response.status_code == 422
+    assert "too large" in str(response.json()["detail"])
+    assert built == 0

@@ -56,6 +56,8 @@ from personal_finance_analyzer.db.models import Account, Category, Subcategory, 
 # --- Limits ----------------------------------------------------------------------------------
 
 MAX_NODES = 64
+#: Largest accepted `POST /api/analytics/query` body; a real expression is a few KB at most.
+QUERY_MAX_BODY_BYTES = 64 * 1024
 MAX_DEPTH = 8
 MAX_FILTERS_PER_SCOPE = 16
 MAX_VALUES_PER_FILTER = 50
@@ -557,10 +559,11 @@ def _eval(
     if left is None or right is None:
         return None
     if node.op in ("+", "-"):
-        # A bare number next to money is major units.
-        if isinstance(node.left, Num) and _unit_of(node.right).unit == "money":
+        # A bare number (or an all-literal subtree such as `50 + 50`) next to money is major units.
+        left_t, right_t = _unit_of(node.left), _unit_of(node.right)
+        if left_t.literal is not None and right_t.unit == "money":
             left *= 100
-        if isinstance(node.right, Num) and _unit_of(node.left).unit == "money":
+        if right_t.literal is not None and left_t.unit == "money":
             right *= 100
         return left + right if node.op == "+" else left - right
     if node.op == "*":
@@ -605,7 +608,12 @@ def evaluate(
     truncated = False
     other: tuple[list[_Key], list[float | None]] | None = None
     keep: list[_Key]
-    if query.partition_by is not None:
+    # One non-time group plus `user` is always ranked within each user, even without an explicit
+    # `partition_by`: one user's groups must not push another's out of a shared top-N.
+    per_user = query.partition_by is not None or (
+        len(group_by) == 2 and "user" in group_by and time_idx is None
+    )
+    if per_user:
         keep, other, truncated = _rank_per_user(query, leaves, all_keys, values)
     elif not non_time_idx:
         keep = sorted(values, key=lambda k: tuple("" if x is None else x for x in k))
