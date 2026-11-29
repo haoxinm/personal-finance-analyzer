@@ -105,7 +105,7 @@ export function attentionNotes(statement: Statement, which: "active" | "dismisse
     }
   }
   if (flags.has("pdf_missing")) notes.push({ code: "pdf_missing", tone: "warn", text: PDF_MISSING_REASON });
-  if (which === "active" && statement.sign_flip_suggested) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
+  if (flags.has("sign_flip")) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
   return notes;
 }
 

@@ -53,6 +53,7 @@ def _attention_flags(
     reconciliation_delta: int | None,
     pdf_missing: bool,
     manual_count: int = 0,
+    sign_flip: str | None = None,
 ) -> dict[str, str]:
     """What a *parsed* statement needs a second look for (empty for any other status), each flag
     with a fingerprint of its value: a dismissal holds only while the fingerprint is unchanged."""
@@ -75,7 +76,23 @@ def _attention_flags(
         flags["layout_drift"] = hashlib.sha256(statement.shape_warnings.encode()).hexdigest()[:16]
     if pdf_missing:
         flags["pdf_missing"] = ""
+    if sign_flip is not None:
+        flags["sign_flip"] = sign_flip
     return flags
+
+
+def _sign_flip_fingerprint(found: crud.Reconciliation | None) -> str | None:
+    """Set when the parsed total is exactly the negation of the statement's own total (so
+    re-importing with signs flipped would reconcile); the fingerprint is the pair of totals, so a
+    dismissal lapses if either changes."""
+    if (
+        found is not None
+        and found.delta_minor != 0
+        and found.expected_minor != 0
+        and found.total_minor == -found.expected_minor
+    ):
+        return f"{found.total_minor}:{found.expected_minor}"
+    return None
 
 
 def _load_dismissed(statement: Statement) -> dict[str, str]:
@@ -117,12 +134,7 @@ def _statement_response(
     row_stats = stats.get(statement.id, crud.StatementRowStats())
     found = crud.reconciliation(session, statement, row_stats.adjustment_minor)
     delta = found.delta_minor if found is not None else None
-    flip_suggested = (
-        found is not None
-        and found.delta_minor != 0
-        and found.expected_minor != 0
-        and found.total_minor == -found.expected_minor
-    )
+    flip_fingerprint = _sign_flip_fingerprint(found)
     pdf_missing = crud.statement_pdf_missing(statement, search=False)
     active, hidden = _split_attention(
         statement,
@@ -131,6 +143,7 @@ def _statement_response(
             reconciliation_delta=delta,
             pdf_missing=pdf_missing,
             manual_count=row_stats.manual_count,
+            sign_flip=flip_fingerprint,
         ),
     )
     return schemas.Statement(
@@ -155,7 +168,7 @@ def _statement_response(
         flip_sign=statement.flip_sign,
         manual_count=row_stats.manual_count,
         excluded_count=row_stats.excluded_count,
-        sign_flip_suggested=flip_suggested,
+        sign_flip_suggested=flip_fingerprint is not None,
         txn_count=statement.txn_count,
         reconciliation_delta_minor=delta,
         detect_score=statement.detect_score,
@@ -237,6 +250,7 @@ def _current_flags(session: Session, statement: Statement) -> dict[str, str]:
         reconciliation_delta=found.delta_minor if found is not None else None,
         pdf_missing=crud.statement_pdf_missing(statement, search=False),
         manual_count=row_stats.manual_count,
+        sign_flip=_sign_flip_fingerprint(found),
     )
 
 
@@ -255,7 +269,8 @@ def dismiss_attention(
     """Dismiss one "needs attention" flag (`code`), or all that are showing (`code` omitted).
 
     The dismissal is remembered with the flag's current value, so it holds only until that value
-    changes (another reconciliation delta, other layout warnings). Dismissed flags move to
+    changes (another reconciliation delta, other layout warnings, other totals behind a suggested
+    sign flip). Dismissed flags move to
     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
     that is not imported, 400 for a flag the statement is not showing."""
     statement = crud.get_statement(session, statement_id)

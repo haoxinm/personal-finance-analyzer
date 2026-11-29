@@ -256,6 +256,38 @@ def test_sign_flip_is_suggested_and_a_flipped_reimport_reconciles(
     assert max(t.amount_minor for t in rows_of(session, statement_id).values()) < 0
 
 
+def test_sign_flip_note_is_dismissible_and_lapses_when_its_totals_change(
+    client: TestClient, session: Session, tmp_path: Path
+) -> None:
+    statement_id, *_ = _signed_import(session, tmp_path)
+    url = f"/api/statements/{statement_id}/attention-dismissals"
+    body = client.get(f"/api/statements/{statement_id}").json()
+    assert {"sign_flip", "reconciliation_mismatch"} <= set(body["attention"])
+
+    body = client.post(url, json={"code": "sign_flip"}).json()
+    assert "sign_flip" not in body["attention"] and body["attention_dismissed"] == ["sign_flip"]
+    assert "reconciliation_mismatch" in body["attention"]
+    assert body["sign_flip_suggested"] is True  # still true, just hidden
+
+    body = client.delete(url, params={"code": "sign_flip"}).json()
+    assert "sign_flip" in body["attention"] and body["attention_dismissed"] == []
+
+    body = client.post(url, json={}).json()  # dismiss all includes it
+    assert body["attention"] == []
+    assert {"sign_flip", "reconciliation_mismatch"} <= set(body["attention_dismissed"])
+
+    # The totals behind the suggestion change (a different pair that still mirrors each other):
+    # the dismissal lapses and the note shows again.
+    statement = statement_of(session, statement_id)
+    assert statement.parsed_total_minor is not None
+    statement.parsed_total_minor -= 100
+    statement.opening_balance_minor = (statement.opening_balance_minor or 0) - 100
+    session.commit()
+    body = client.get(f"/api/statements/{statement_id}").json()
+    assert "sign_flip" not in body["attention_dismissed"]
+    assert "sign_flip" in body["attention"]
+
+
 def test_flip_carries_locks_corrections_and_exclusions_and_leaves_manual_rows(
     client: TestClient, session: Session, tmp_path: Path
 ) -> None:

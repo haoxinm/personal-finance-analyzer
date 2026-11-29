@@ -633,7 +633,7 @@
           "statements"
         ],
         "summary": "Dismiss Attention",
-        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is not imported, 400 for a flag the statement is not showing.",
+        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings, other totals behind a suggested\nsign flip). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is not imported, 400 for a flag the statement is not showing.",
         "operationId": "dismiss_attention_api_statements__statement_id__attention_dismissals_post",
         "parameters": [
           {
@@ -708,7 +708,8 @@
                     "all_duplicates",
                     "reconciliation_mismatch",
                     "layout_drift",
-                    "pdf_missing"
+                    "pdf_missing",
+                    "sign_flip"
                   ],
                   "type": "string"
                 },
@@ -8185,7 +8186,8 @@
                   "all_duplicates",
                   "reconciliation_mismatch",
                   "layout_drift",
-                  "pdf_missing"
+                  "pdf_missing",
+                  "sign_flip"
                 ]
               },
               {
@@ -12326,7 +12328,8 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",
@@ -12340,7 +12343,8 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",
@@ -12770,7 +12774,8 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",
@@ -12784,7 +12789,8 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",

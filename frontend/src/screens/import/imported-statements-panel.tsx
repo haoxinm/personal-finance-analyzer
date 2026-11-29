@@ -423,20 +423,16 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
               </button>
             </>
           ) : null}
-          {note.code !== "sign_flip" ? (
-            <>
-              {" "}
-              <button
-                type="button"
-                className={linkButton}
-                disabled={attn.pending}
-                onClick={() => attn.dismiss(note.code as AttentionCode)}
-                aria-label={`Dismiss: ${note.text}`}
-              >
-                Dismiss
-              </button>
-            </>
-          ) : null}
+          {" "}
+          <button
+            type="button"
+            className={linkButton}
+            disabled={attn.pending}
+            onClick={() => attn.dismiss(note.code)}
+            aria-label={`Dismiss: ${note.text}`}
+          >
+            Dismiss
+          </button>
         </p>
       ))}
       {activeFlags.length > 1 ? (
@@ -483,7 +479,7 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
                   type="button"
                   className={linkButton}
                   disabled={attn.pending}
-                  onClick={() => attn.restore(note.code as AttentionCode)}
+                  onClick={() => attn.restore(note.code)}
                   aria-label={`Restore: ${note.text}`}
                 >
                   Restore
