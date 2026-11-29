@@ -20,8 +20,8 @@ let templates: ParserTemplate[] = [];
 describe("TemplatesPanel", () => {
   beforeEach(() => {
     templates = [
-      { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card, dual dates", display_name: null },
-      { id: "layout_e_credit", kind: "parser", default_label: "Sectioned, two-line header", display_name: "Travel card" },
+      { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card, dual dates", display_name: null, is_fallback: false },
+      { id: "layout_e_credit", kind: "parser", default_label: "Sectioned, two-line header", display_name: "Travel card", is_fallback: false },
     ];
     setMockHandlers({
       "GET /parsers": () => templates,
@@ -33,7 +33,7 @@ describe("TemplatesPanel", () => {
       },
       "DELETE /display-name": (req) => {
         const id = new URL(req.url).pathname.split("/").at(-2) ?? "";
-        templates = templates.map((t) => (t.id === id ? { ...t, display_name: null } : t));
+        templates = templates.map((t) => (t.id === id ? { ...t, display_name: null, is_fallback: false } : t));
         return undefined;
       },
     });
@@ -62,5 +62,32 @@ describe("TemplatesPanel", () => {
     await user.click(screen.getByRole("button", { name: "Reset name of layout_a_credit" }));
     await waitFor(() => expect(templates[0]?.display_name).toBeNull());
     expect(await screen.findByText("Sectioned credit card, dual dates")).toBeInTheDocument();
+  });
+
+  it("sets an issuer's default extractor to a template from \"Use for issuer…\"", async () => {
+    let patched: { id: string; body: unknown } | null = null;
+    setMockHandlers({
+      "GET /parsers": () => templates,
+      "GET /issuers": () => [
+        { id: 1, name: "Bank of America", slug: "boa", match_terms: [], default_spec_id: null },
+        { id: 2, name: "Chase", slug: "chase", match_terms: [], default_spec_id: null },
+      ],
+      "PATCH /issuers/2": async (req) => {
+        patched = { id: new URL(req.url).pathname, body: await req.json() };
+        return { id: 2, name: "Chase", slug: "chase", match_terms: [], default_spec_id: null, default_parser_id: "layout_a_credit" };
+      },
+    });
+    const user = userEvent.setup();
+    render(<TemplatesPanel />, { wrapper: TestProviders });
+    await screen.findByText("Travel card");
+
+    await user.click(screen.getByRole("button", { name: "Use layout_a_credit for an issuer" }));
+    const select = await screen.findByLabelText("Issuer to use layout_a_credit for");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Chase" })).toBeInTheDocument());
+    await user.selectOptions(select, "2");
+    await waitFor(() => expect(patched).not.toBeNull());
+    expect(patched!.body).toEqual({ default_parser_id: "layout_a_credit" });
+    // Rename / Reset remain available.
+    expect(screen.getByRole("button", { name: "Rename layout_a_credit" })).toBeInTheDocument();
   });
 });

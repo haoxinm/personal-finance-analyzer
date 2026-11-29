@@ -3,6 +3,7 @@ import * as React from "react";
 import { useLocation } from "react-router-dom";
 
 import { useUsers } from "@/api/hooks";
+import { useTemplateLabels } from "@/api/templates";
 import { FileDropZone } from "@/components/primitives/file-drop-zone";
 import { Page, PageHeader } from "@/components/primitives/page";
 import { ErrorState, LoadingState } from "@/components/primitives/states";
@@ -35,13 +36,19 @@ import {
 } from "./use-import-queue";
 
 /** A short name for an extractor choice, for the "remembered extractor" suggestion. */
-function describeChoice(choice: ExtractorChoice | null, specs: readonly LayoutSpec[]): string {
+function describeChoice(
+  choice: ExtractorChoice | null,
+  specs: readonly LayoutSpec[],
+  labelFor: (parserId: string) => string | null = () => null,
+): string {
   if (choice === null) return "an extractor";
   if (choice.kind === "spec") {
     const spec = specs.find((s) => s.id === choice.layoutSpecId);
     return spec ? `${spec.name} v${spec.version}` : "a saved layout";
   }
-  return choice.parserId === "llm" ? "the LLM" : choice.parserId.replace(/_/g, " ");
+  if (choice.parserId === "llm") return "the LLM";
+  if (choice.parserId === "auto") return "Auto-detect (best template)";
+  return labelFor(choice.parserId) ?? choice.parserId.replace(/_/g, " ");
 }
 
 /** The "remember" checkbox's wording for `item`: exactly which extractor is kept for which bank,
@@ -50,10 +57,11 @@ function rememberInfoFor(
   item: ImportItem,
   issuers: readonly Issuer[],
   specs: readonly LayoutSpec[],
+  labelFor: (parserId: string) => string | null,
 ): { label: string; note?: string } | undefined {
   const issuer = issuers.find((i) => i.id === item.issuerId);
   if (!issuer || item.extractorChoice === null) return undefined;
-  const chosen = describeChoice(item.extractorChoice, specs);
+  const chosen = describeChoice(item.extractorChoice, specs, labelFor);
   const stored = extractorChoiceFromProposal({
     layout_spec_id: issuer.default_spec_id ?? null,
     parser_id: issuer.default_parser_id ?? null,
@@ -66,7 +74,7 @@ function rememberInfoFor(
       ? stored.layoutSpecId === (item.extractorChoice as typeof stored).layoutSpecId
       : stored.parserId === (item.extractorChoice as typeof stored).parserId);
   if (stored !== null && !same) {
-    const was = describeChoice(stored, specs);
+    const was = describeChoice(stored, specs, labelFor);
     info.note = item.remember
       ? `${issuer.name} currently remembers ${was}. Importing will replace it with ${chosen}; untick the box to keep ${was}.`
       : `${issuer.name} currently remembers ${was}; it will stay that way.`;
@@ -86,6 +94,7 @@ function ImportScreen() {
   const settingsQuery = useImportSettings();
   const issuersQuery = useIssuers();
   const specsQuery = useLayoutSpecs();
+  const { labelFor } = useTemplateLabels();
   const llmMode = settingsQuery.data?.llm.mode;
   const llmConfigured = llmMode !== undefined && llmMode !== "none";
 
@@ -401,12 +410,12 @@ function ImportScreen() {
                   ? {
                       text: `${
                         (issuersQuery.data ?? []).find((i) => i.id === item.suggestedChoice?.issuerId)?.name ?? "This issuer"
-                      }'s remembered extractor is ${describeChoice(item.suggestedChoice.extractorChoice, specsQuery.data ?? [])}.`,
+                      }'s remembered extractor is ${describeChoice(item.suggestedChoice.extractorChoice, specsQuery.data ?? [], labelFor)}.`,
                       onUse: () => dispatch({ type: "suggestion_applied", clientId: item.clientId }),
                     }
                   : undefined
               }
-              rememberInfo={rememberInfoFor(item, issuersQuery.data ?? [], specsQuery.data ?? [])}
+              rememberInfo={rememberInfoFor(item, issuersQuery.data ?? [], specsQuery.data ?? [], labelFor)}
               onRememberChange={(remember) =>
                 dispatch({ type: "remember_toggled", clientId: item.clientId, remember })
               }

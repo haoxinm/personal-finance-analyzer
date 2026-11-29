@@ -3,7 +3,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import type { components } from "@/api/client";
-import { useTemplateLabels } from "@/api/templates";
+import { templateLabel, useParserTemplates, useTemplateLabels } from "@/api/templates";
 import { PagePicker, type PagePickerPage } from "@/components/llm-preview";
 import { PdfNotFoundNote, StatementPageViewerDialog } from "@/components/page-viewer";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,7 @@ export interface ReimportPanelProps {
 function candidateKey(c: ExtractorCandidate): string {
   if (c.kind === "spec") return `spec:${c.layout_spec_id}`;
   if (c.kind === "llm") return "llm";
+  if (c.kind === "auto") return "parser:auto";
   return `parser:${c.parser_id}`;
 }
 
@@ -62,7 +63,7 @@ function defaultCandidate(candidates: readonly ExtractorCandidate[], noRows: boo
   const recorded = candidates.find((c) => c.recorded) ?? candidates[0];
   if (!noRows) return recorded;
   const better = candidates
-    .filter((c) => !c.recorded && c.kind !== "llm" && (c.score ?? 0) > 0)
+    .filter((c) => !c.recorded && c.kind !== "llm" && c.kind !== "auto" && (c.score ?? 0) > 0)
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
   return better ?? recorded;
 }
@@ -106,6 +107,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const issuerSpecs = specs.filter((s) => s.approved && s.issuer_id === statement.issuer_id);
   const recordedSpec = statement.layout_spec_id != null ? specs.find((s) => s.id === statement.layout_spec_id) : undefined;
   const { labelFor } = useTemplateLabels();
+  const templates = useParserTemplates().data ?? [];
   const recordedIsLlm = statement.parser_id === "llm";
   const sameLabel = recordedSpec
     ? `${recordedSpec.name} (v${recordedSpec.version})`
@@ -209,6 +211,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
         else body.parser_id = selected.parser_id ?? (selected.kind === "llm" ? "llm" : null);
       }
     } else if (selectedKey === "llm") body.parser_id = "llm";
+    else if (selectedKey.startsWith("parser:")) body.parser_id = selectedKey.slice(7);
     else if (selectedKey.startsWith("spec:")) body.layout_spec_id = Number(selectedKey.slice(5));
     if (pagesChanged && parsedPages) body.pages = parsedPages;
     if (flip !== statement.flip_sign) body.flip_sign = flip;
@@ -278,6 +281,14 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
               ) : (
                 <>
                   <option value="same">Same as before ({sameLabel})</option>
+                  <option value="parser:auto">Auto-detect (best template)</option>
+                  <optgroup label="Built-in templates">
+                    {[...templates.filter((t) => !t.is_fallback), ...templates.filter((t) => t.is_fallback)].map((t) => (
+                      <option key={t.id} value={`parser:${t.id}`} title={t.id}>
+                        {templateLabel(t)}
+                      </option>
+                    ))}
+                  </optgroup>
                   {issuerSpecs
                     .filter((s) => s.id !== statement.layout_spec_id)
                     .map((s) => (

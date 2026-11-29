@@ -18,6 +18,11 @@ const ISSUERS: Issuer[] = [
   { id: 3, name: "Chase", slug: "chase", match_terms: ["chase"], default_spec_id: null },
   { id: 4, name: "Amex", slug: "amex", match_terms: ["amex"], default_spec_id: null },
 ];
+const TEMPLATES = [
+  { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card", display_name: "Everyday card", is_fallback: false },
+  { id: "layout_e_credit", kind: "parser", default_label: "Two-line header", display_name: null, is_fallback: false },
+  { id: "generic_table", kind: "parser", default_label: "Generic table", display_name: null, is_fallback: true },
+];
 const SPECS: LayoutSpec[] = [
   { id: 10, name: "Chase custom", version: 1, issuer_id: 3, approved: true, source: "user" },
 ];
@@ -36,6 +41,7 @@ async function renderPicker(
       );
     }
     if (url.includes("/api/issuers")) return Promise.resolve(jsonResponse(ISSUERS));
+    if (url.includes("/api/parsers")) return Promise.resolve(jsonResponse(TEMPLATES));
     if (url.includes("/api/layout-specs")) return Promise.resolve(jsonResponse(SPECS));
     return Promise.resolve(jsonResponse({ detail: "unhandled" }, 404));
   });
@@ -91,10 +97,50 @@ describe("IssuerExtractorPicker", () => {
     expect(select.value).toBe("3");
   });
 
-  it("offers the issuer's approved layout spec alongside the built-in parser guess", async () => {
+  it("offers Auto-detect, every template (generic last), the issuer's layouts and the LLM", async () => {
     await renderPicker();
     await waitFor(() => expect(screen.getByText(/Chase custom v1/)).toBeInTheDocument());
-    expect(screen.getByText(/Auto-detected: layout_a_credit/)).toBeInTheDocument();
+    const select: HTMLSelectElement = screen.getByLabelText("Extractor");
+    const values = Array.from(select.options).map((o) => o.value);
+    expect(values).toEqual([
+      "",
+      "parser:auto",
+      "parser:layout_a_credit",
+      "parser:layout_e_credit",
+      "parser:generic_table",
+      "spec:10",
+      "parser:llm",
+    ]);
+    expect(screen.getByRole("option", { name: "Auto-detect (best template)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Everyday card (detected, 90%)" })).toBeInTheDocument();
+    expect(select.value).toBe("parser:layout_a_credit");
+  });
+
+  it("selects Auto-detect and an undetected template", async () => {
+    const { onExtractorChange } = await renderPicker();
+    await waitFor(() => expect(screen.getByText(/Chase custom v1/)).toBeInTheDocument());
+    const select = screen.getByLabelText("Extractor");
+    await userEvent.selectOptions(select, "parser:auto");
+    expect(onExtractorChange).toHaveBeenLastCalledWith({ kind: "parser", parserId: "auto" });
+    await userEvent.selectOptions(select, "parser:generic_table");
+    expect(onExtractorChange).toHaveBeenLastCalledWith({ kind: "parser", parserId: "generic_table" });
+  });
+
+  it("does not mistake a spec-based proposal's parser_id for a detected template", async () => {
+    await renderPicker({
+      extractorChoice: { kind: "spec", layoutSpecId: 10 },
+      proposal: { issuer_id: 3, parser_id: "10", layout_spec_id: 10, confidence: 0.9, auto_confirmed: false, remembered: true },
+    });
+    await waitFor(() => expect(screen.getByText(/Chase custom v1/)).toBeInTheDocument());
+    const select: HTMLSelectElement = screen.getByLabelText("Extractor");
+    expect(Array.from(select.options).some((o) => o.value === "parser:10")).toBe(false);
+    expect(select.value).toBe("spec:10");
+  });
+
+  it("is disabled until an issuer is chosen (the server requires one)", async () => {
+    await renderPicker({ issuerId: null, extractorChoice: null });
+    await waitFor(() => expect(screen.getByRole("option", { name: "Chase" })).toBeInTheDocument());
+    expect(screen.getByLabelText("Extractor")).toBeDisabled();
   });
 
   it("calls onIssuerChange with the new issuer's own spec when the user switches issuer", async () => {

@@ -75,6 +75,7 @@ interface World {
   jobs?: Record<string, Record<string, unknown>>;
   /** Reparse answers in order (the last repeats); overrides `reparse`. */
   reparseSequence?: { status: number; body: unknown }[];
+  templates?: Record<string, unknown>[];
 }
 
 function makeFetch(world: World) {
@@ -104,6 +105,7 @@ function makeFetch(world: World) {
       }
       return jsonResponse(found);
     }
+    if (url.includes("/api/parsers")) return jsonResponse(world.templates ?? []);
     if (url.includes("/extractors")) {
       return world.candidates ? jsonResponse(world.candidates) : jsonResponse({ detail: "no" }, 404);
     }
@@ -642,6 +644,44 @@ describe("re-import panel: extractors, pages and data-loss protection", () => {
       remember: false,
       allow_empty: false,
     });
+  });
+
+  it("renders the auto candidate and sends parser_id auto when it is chosen", async () => {
+    const withAuto = [
+      { kind: "auto", parser_id: "auto", layout_spec_id: null, label: "Auto-detect (best template): Layout B credit", score: 0.95, recorded: false, remembered: false },
+      ...CANDIDATES,
+    ];
+    const { fn, calls } = makeFetch({ statements: [statement({ layout_spec_id: 12, parser_id: null })], candidates: withAuto });
+    await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
+    const select = await screen.findByRole("combobox", { name: /Extractor/ });
+    await waitFor(() => expect(select).toHaveValue("spec:12"));
+    expect(screen.getByRole("option", { name: "Auto-detect (best template): Layout B credit (95% match)" })).toBeInTheDocument();
+    await userEvent.selectOptions(select, "parser:auto");
+    await userEvent.click(screen.getByRole("button", { name: "Start re-import" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/reparse"))).toBe(true));
+    expect((calls.find((c) => c.url.includes("/reparse"))!.body as { parser_id: string }).parser_id).toBe("auto");
+  });
+
+  it("offers Auto-detect and the templates when the candidates cannot be loaded", async () => {
+    const { fn, calls } = makeFetch({
+      statements: [statement()],
+      templates: [
+        { id: "generic_table", kind: "parser", default_label: "Generic table", display_name: null, is_fallback: true },
+        { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card", display_name: "Everyday card", is_fallback: false },
+      ],
+    });
+    await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
+    const select = await screen.findByRole("combobox", { name: /Extractor/ });
+    await waitFor(() => expect(screen.getByRole("option", { name: "Everyday card" })).toBeInTheDocument());
+    const values = Array.from((select as HTMLSelectElement).options).map((o) => o.value);
+    expect(values.indexOf("parser:layout_a_credit")).toBeLessThan(values.indexOf("parser:generic_table"));
+    expect(values).toContain("parser:auto");
+    await userEvent.selectOptions(select, "parser:layout_a_credit");
+    await userEvent.click(screen.getByRole("button", { name: "Start re-import" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/reparse"))).toBe(true));
+    expect((calls.find((c) => c.url.includes("/reparse"))!.body as { parser_id: string }).parser_id).toBe("layout_a_credit");
   });
 
   it("keeps the recorded extractor preselected when it read rows, and warns before the LLM", async () => {
