@@ -3,6 +3,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import type { components } from "@/api/client";
+import { useTemplateLabels } from "@/api/templates";
 import { PagePicker, type PagePickerPage } from "@/components/llm-preview";
 import { PdfNotFoundNote, StatementPageViewerDialog } from "@/components/page-viewer";
 import { Button } from "@/components/ui/button";
@@ -104,10 +105,13 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const candidates = candidatesQuery.data;
   const issuerSpecs = specs.filter((s) => s.approved && s.issuer_id === statement.issuer_id);
   const recordedSpec = statement.layout_spec_id != null ? specs.find((s) => s.id === statement.layout_spec_id) : undefined;
+  const { labelFor } = useTemplateLabels();
   const recordedIsLlm = statement.parser_id === "llm";
   const sameLabel = recordedSpec
     ? `${recordedSpec.name} (v${recordedSpec.version})`
-    : extractorDisplayName(statement.parser_id);
+    : statement.parser_id && statement.parser_id !== "llm" && labelFor(statement.parser_id)
+      ? `built-in parser ${labelFor(statement.parser_id)}`
+      : extractorDisplayName(statement.parser_id);
   const showLlm = llmConfigured && !recordedIsLlm;
   const noRows = hasNoTransactions(statement);
 

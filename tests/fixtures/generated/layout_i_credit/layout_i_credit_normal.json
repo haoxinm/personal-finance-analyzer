@@ -1,0 +1,60 @@
+{
+  "mask": "6001",
+  "period_end": "2026-10-16",
+  "period_start": "2026-09-17",
+  "section_totals": [],
+  "transactions": [
+    {
+      "amount_minor": 20000,
+      "currency": "USD",
+      "description": "FIXTURE POWER CO 555-0101 TX REF000111222",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": "Services",
+      "kind_hint": null,
+      "posted_date": "2026-10-09",
+      "section": null,
+      "transaction_date": "2026-10-09"
+    },
+    {
+      "amount_minor": 10000,
+      "currency": "USD",
+      "description": "SAMPLE GAS UTILITY 555-0102 TX REF000333444",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": "Services",
+      "kind_hint": null,
+      "posted_date": "2026-10-02",
+      "section": null,
+      "transaction_date": "2026-10-02"
+    },
+    {
+      "amount_minor": 11815,
+      "currency": "USD",
+      "description": "DEMO CITY WATER 555-0103 TX",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": "Services",
+      "kind_hint": null,
+      "posted_date": "2026-10-02",
+      "section": null,
+      "transaction_date": "2026-10-02"
+    },
+    {
+      "amount_minor": 85,
+      "currency": "USD",
+      "description": "ONLINE PAYMENT SAMPLE 555-0104 TX",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": "Services",
+      "kind_hint": null,
+      "posted_date": "2026-10-02",
+      "section": null,
+      "transaction_date": "2026-10-02"
+    }
+  ]
+}

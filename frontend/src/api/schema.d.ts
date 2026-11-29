@@ -848,6 +848,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/parsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Parsers
+         * @description Every template with its descriptive default label and the user's display name, if any.
+         */
+        get: operations["list_parsers_api_parsers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/parsers/{parser_id}/display-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Display Name */
+        put: operations["set_display_name_api_parsers__parser_id__display_name_put"];
+        post?: never;
+        /**
+         * Reset Display Name
+         * @description Back to the default label. Idempotent for a known template.
+         */
+        delete: operations["reset_display_name_api_parsers__parser_id__display_name_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/layout-specs": {
         parameters: {
             query?: never;
@@ -3149,6 +3190,34 @@ export interface components {
             snapshot: components["schemas"]["NetWorthSnapshot"] | null;
             /** Warnings */
             warnings?: string[];
+        };
+        /**
+         * ParserDisplayNameUpdate
+         * @description `PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters.
+         */
+        ParserDisplayNameUpdate: {
+            /** Display Name */
+            display_name: string;
+        };
+        /**
+         * ParserTemplate
+         * @description `GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;
+         *     `display_name` is the user's own local label (`None` = unset); `default_label` describes the
+         *     shape.
+         */
+        ParserTemplate: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @default parser
+             * @constant
+             */
+            kind: "parser";
+            /** Default Label */
+            default_label: string;
+            /** Display Name */
+            display_name?: string | null;
         };
         /**
          * PiiTestRequest
@@ -6883,6 +6952,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IssuerMatchPreviewRow"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_parsers_api_parsers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParserTemplate"][];
+                };
+            };
+        };
+    };
+    set_display_name_api_parsers__parser_id__display_name_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                parser_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParserDisplayNameUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParserTemplate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_display_name_api_parsers__parser_id__display_name_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                parser_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

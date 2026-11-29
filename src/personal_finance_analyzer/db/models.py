@@ -80,6 +80,18 @@ class Issuer(Base):
     last_used_at: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class TemplateName(Base):
+    """A user's own display name for an extractor template (a built-in parser, the generic parser
+    or a layout spec's `parser_id`). LOCAL ONLY (I1b): never sent to an LLM. The stable id is
+    untouched; this only changes what the UI shows."""
+
+    __tablename__ = "template_names"
+
+    parser_id: Mapped[str] = mapped_column(String, primary_key=True)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False, default=utcnow_iso)
+
+
 class Account(Base):
     __tablename__ = "accounts"
     __table_args__ = (UniqueConstraint("user_id", "issuer_id", "mask", "account_type"),)

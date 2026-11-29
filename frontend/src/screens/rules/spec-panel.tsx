@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import { apiClient, type components } from "@/api/client";
+import { useTemplateLabels } from "@/api/templates";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -250,6 +251,7 @@ function SpecRow({
  * need no spec at all. */
 export function BuiltinParserUsage() {
   const statementsQuery = useAllStatements();
+  const { labelFor } = useTemplateLabels();
 
   const countByParserId = React.useMemo(() => {
     const map = new Map<string, number>();
@@ -269,8 +271,8 @@ export function BuiltinParserUsage() {
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
         {[...countByParserId.entries()].map(([parserId, count]) => (
-          <Badge key={parserId} variant="outline">
-            {parserId} · {count} statement{count === 1 ? "" : "s"}
+          <Badge key={parserId} variant="outline" title={parserId}>
+            {labelFor(parserId) ?? parserId} · {count} statement{count === 1 ? "" : "s"}
           </Badge>
         ))}
       </CardContent>
