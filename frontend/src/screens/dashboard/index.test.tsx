@@ -258,6 +258,17 @@ describe("DashboardScreen", () => {
     const base = { "/users": [{ id: 1, name: "Alex", is_default: true }] };
     beforeEach(() => window.localStorage.clear());
 
+    it("does not count a statement whose flags were all dismissed", async () => {
+      mockGet({
+        ...base,
+        "/statements": [{ id: 1, status: "parsed", attention: [], attention_dismissed: ["reconciliation_mismatch", "layout_drift"] }],
+        "/watch/files": { items: [], total: 0 },
+      });
+      render(<DashboardScreen />, { wrapper });
+      await screen.findByText("No data yet");
+      expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    });
+
     it("shows no hint when nothing needs attention", async () => {
       mockGet({ ...base, "/statements": [{ id: 1, status: "parsed", attention: [] }], "/watch/files": { items: [], total: 0 } });
       render(<DashboardScreen />, { wrapper });

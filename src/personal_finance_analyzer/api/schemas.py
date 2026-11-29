@@ -165,6 +165,8 @@ class Statement(_Model):
     parsed_row_count: int | None = None
     #: What needs attention on a parsed statement (empty otherwise).
     attention: list[StatementAttention] = Field(default_factory=list)
+    #: Flags the user dismissed (still true, hidden from `attention` until their value changes).
+    attention_dismissed: list[StatementAttention] = Field(default_factory=list)
     #: The account's currency (`None` until imported).
     currency: str | None = None
     #: A PDF copy was recorded but is no longer in the documents folder (re-import is impossible
@@ -182,6 +184,13 @@ class Statement(_Model):
     excluded_count: int = 0
     #: The rows would reconcile if every amount were sign-flipped (re-import with `flip_sign`).
     sign_flip_suggested: bool = False
+
+
+class AttentionDismissal(_Model):
+    """`POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
+    statement currently shows when `code` is omitted."""
+
+    code: StatementAttention | None = None
 
 
 class StatementPatchResult(Statement):

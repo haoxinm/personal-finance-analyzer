@@ -14,7 +14,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { useAccounts } from "@/screens/dashboard/hooks";
 
 import { fetchStatement, useImportSettings, useIssuers, useLayoutSpecs } from "./api";
-import { useDeleteStatement, usePatchStatementOwner } from "./imported-statements-api";
+import {
+  useDeleteStatement,
+  useDismissAttention,
+  usePatchStatementOwner,
+  useRestoreAttention,
+  type AttentionCode,
+} from "./imported-statements-api";
 import { ReimportPanel } from "./reimport-panel";
 import { StatementDetailsPanel } from "./statement-details-panel";
 import {
@@ -268,6 +274,22 @@ function ChangePersonPanel({
 
 type RowMode = "idle" | "reimport" | "delete" | "person" | "details";
 
+const linkButton = "underline underline-offset-4";
+
+/** The dismiss / restore controls of a row's "needs attention" lines. Dismissals are kept on the
+ * server and hold until the flag's value changes. */
+function useAttentionActions(statement: Statement) {
+  const dismiss = useDismissAttention();
+  const restore = useRestoreAttention();
+  const toast = useSafeToast();
+  const fail = (error: unknown) => toast({ title: "Could not change that", description: errorMessage(error), variant: "destructive" });
+  return {
+    pending: dismiss.isPending || restore.isPending,
+    dismiss: (code?: AttentionCode) => dismiss.mutate({ statementId: statement.id, code }, { onError: fail }),
+    restore: (code?: AttentionCode) => restore.mutate({ statementId: statement.id, code }, { onError: fail }),
+  };
+}
+
 function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: RowContext; note?: string }) {
   const [mode, setMode] = React.useState<RowMode>("idle");
   const [highlight, setHighlight] = React.useState(false);
@@ -289,6 +311,10 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
   const reasonId = `no-pdf-${statement.id}`;
   const unassigned = statement.user_id == null;
   const notes = attentionNotes(statement);
+  const attn = useAttentionActions(statement);
+  const activeFlags = statement.attention ?? [];
+  const dismissedFlags = statement.attention_dismissed ?? [];
+  const dismissedNotes = attentionNotes(statement, "dismissed");
   const canChangePerson = parsed && ctx.people.length > 1;
   const showCurrency = Boolean(statement.currency) && ctx.defaultCurrency !== undefined && statement.currency !== ctx.defaultCurrency;
 
@@ -360,9 +386,20 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
           {note}
         </p>
       ) : null}
-      {parsed && delta != null && delta !== 0 ? (
+      {parsed && delta != null && delta !== 0 && !dismissedFlags.includes("reconciliation_mismatch") ? (
         <p className="text-xs text-amber-700 dark:text-amber-400">
-          Totals don&rsquo;t reconcile (off by <Money minorUnits={Math.abs(delta)} tone="neutral" />)
+          Totals don&rsquo;t reconcile (off by <Money minorUnits={Math.abs(delta)} tone="neutral" />){" "}
+          {activeFlags.includes("reconciliation_mismatch") ? (
+            <button
+              type="button"
+              className={linkButton}
+              disabled={attn.pending}
+              onClick={() => attn.dismiss("reconciliation_mismatch")}
+              aria-label={`Dismiss the totals note of ${name}`}
+            >
+              Dismiss
+            </button>
+          ) : null}
         </p>
       ) : null}
       {notes.map((note) => (
@@ -386,8 +423,87 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
               </button>
             </>
           ) : null}
+          {note.code !== "sign_flip" ? (
+            <>
+              {" "}
+              <button
+                type="button"
+                className={linkButton}
+                disabled={attn.pending}
+                onClick={() => attn.dismiss(note.code as AttentionCode)}
+                aria-label={`Dismiss: ${note.text}`}
+              >
+                Dismiss
+              </button>
+            </>
+          ) : null}
         </p>
       ))}
+      {activeFlags.length > 1 ? (
+        <p className="text-xs">
+          <button
+            type="button"
+            className={linkButton}
+            disabled={attn.pending}
+            onClick={() => attn.dismiss()}
+            aria-label={`Dismiss all notes of ${name}`}
+          >
+            Dismiss all
+          </button>
+        </p>
+      ) : null}
+      {dismissedFlags.length > 0 ? (
+        <details className="text-xs text-muted-foreground" data-testid="dismissed-attention">
+          <summary className="cursor-pointer">{dismissedFlags.length} dismissed</summary>
+          <ul className="mt-1 flex flex-col gap-1">
+            {dismissedFlags.includes("reconciliation_mismatch") ? (
+              <li>
+                Totals don&rsquo;t reconcile
+                {delta != null && delta !== 0 ? (
+                  <>
+                    {" "}
+                    (off by <Money minorUnits={Math.abs(delta)} tone="neutral" />)
+                  </>
+                ) : null}{" "}
+                <button
+                  type="button"
+                  className={linkButton}
+                  disabled={attn.pending}
+                  onClick={() => attn.restore("reconciliation_mismatch")}
+                  aria-label={`Restore the totals note of ${name}`}
+                >
+                  Restore
+                </button>
+              </li>
+            ) : null}
+            {dismissedNotes.map((note) => (
+              <li key={`${note.code}-${note.text}`}>
+                {note.text}{" "}
+                <button
+                  type="button"
+                  className={linkButton}
+                  disabled={attn.pending}
+                  onClick={() => attn.restore(note.code as AttentionCode)}
+                  aria-label={`Restore: ${note.text}`}
+                >
+                  Restore
+                </button>
+              </li>
+            ))}
+          </ul>
+          {dismissedFlags.length > 1 ? (
+            <button
+              type="button"
+              className={`${linkButton} mt-1`}
+              disabled={attn.pending}
+              onClick={() => attn.restore()}
+              aria-label={`Restore all notes of ${name}`}
+            >
+              Restore all
+            </button>
+          ) : null}
+        </details>
+      ) : null}
       {!parsed && statement.error_detail ? (
         <p className="text-xs text-muted-foreground">{statement.error_detail}</p>
       ) : null}
