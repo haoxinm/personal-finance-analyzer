@@ -68,7 +68,14 @@ from personal_finance_analyzer.core.types import (
     StatementParser,
 )
 from personal_finance_analyzer.db import documents as doc_files
-from personal_finance_analyzer.db.models import Account, Issuer, LayoutSpec, Statement, Transaction
+from personal_finance_analyzer.db.models import (
+    Account,
+    Issuer,
+    LayoutSpec,
+    Statement,
+    TemplateName,
+    Transaction,
+)
 from personal_finance_analyzer.db.pii_terms import user_pii_terms
 from personal_finance_analyzer.ingest import issuer_match
 from personal_finance_analyzer.ingest.dedupe import (
@@ -82,7 +89,7 @@ from personal_finance_analyzer.ingest.layout_spec import build_parser_for_row, r
 from personal_finance_analyzer.ingest.normalize import normalize
 from personal_finance_analyzer.ingest.pages import dump_pages, load_pages, validate_pages
 from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
-from personal_finance_analyzer.ingest.registry import discover_all_parsers
+from personal_finance_analyzer.ingest.registry import default_label, discover_all_parsers
 from personal_finance_analyzer.ingest.registry import select as select_parser
 
 logger = get_logger("ingest.pipeline")
@@ -2164,12 +2171,11 @@ class ExtractorCandidate:
     remembered: bool  # the issuer's remembered choice
 
 
-def _parser_label(parser_id: str) -> str:
-    """``layout_b_credit`` -> ``Layout B credit``."""
-    words = parser_id.split("_")
-    return " ".join(
-        w.upper() if len(w) == 1 else (w.capitalize() if i == 0 else w) for i, w in enumerate(words)
-    )
+def _parser_label(parser_id: str, names: dict[str, str] | None = None) -> str:
+    """The user's display name for the template, else its descriptive default label."""
+    if names and parser_id in names:
+        return names[parser_id]
+    return default_label(parser_id)
 
 
 def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorCandidate]:
@@ -2190,6 +2196,7 @@ def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorC
     doc = extract(path).select_pages(load_pages(statement.selected_pages))
     issuer = session.get(Issuer, statement.issuer_id) if statement.issuer_id is not None else None
 
+    names = {row.parser_id: row.display_name for row in session.scalars(select(TemplateName))}
     out: list[ExtractorCandidate] = []
     for parser in (*discover_all_parsers(), generic_table):
         out.append(
@@ -2197,7 +2204,7 @@ def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorC
                 kind="parser",
                 parser_id=parser.id,
                 layout_spec_id=None,
-                label=_parser_label(parser.id),
+                label=_parser_label(parser.id, names),
                 score=_detect_score(parser, doc),
                 recorded=statement.layout_spec_id is None and statement.parser_id == parser.id,
                 remembered=issuer is not None
@@ -2236,7 +2243,7 @@ def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorC
                 kind="llm",
                 parser_id="llm",
                 layout_spec_id=None,
-                label="LLM",
+                label=_parser_label("llm", names),
                 score=None,
                 recorded=statement.layout_spec_id is None and statement.parser_id == "llm",
                 remembered=issuer is not None

@@ -3337,6 +3337,118 @@
         }
       }
     },
+    "/parsers": {
+      "get": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "List Parsers",
+        "description": "Every template with its descriptive default label and the user's display name, if any.",
+        "operationId": "list_parsers_api_parsers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ParserTemplate"
+                  },
+                  "type": "array",
+                  "title": "Response List Parsers Api Parsers Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parsers/{parser_id}/display-name": {
+      "put": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "Set Display Name",
+        "operationId": "set_display_name_api_parsers__parser_id__display_name_put",
+        "parameters": [
+          {
+            "name": "parser_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Parser Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParserDisplayNameUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParserTemplate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "Reset Display Name",
+        "description": "Back to the default label. Idempotent for a known template.",
+        "operationId": "reset_display_name_api_parsers__parser_id__display_name_delete",
+        "parameters": [
+          {
+            "name": "parser_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Parser Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/layout-specs": {
       "get": {
         "tags": [
@@ -10860,6 +10972,58 @@
           "snapshot"
         ],
         "title": "NetWorthSummary"
+      },
+      "ParserDisplayNameUpdate": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "ParserDisplayNameUpdate",
+        "description": "`PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters."
+      },
+      "ParserTemplate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "parser",
+            "title": "Kind",
+            "default": "parser"
+          },
+          "default_label": {
+            "type": "string",
+            "title": "Default Label"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "default_label"
+        ],
+        "title": "ParserTemplate",
+        "description": "`GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;\n`display_name` is the user's own local label (`None` = unset); `default_label` describes the\nshape."
       },
       "PiiTestRequest": {
         "properties": {

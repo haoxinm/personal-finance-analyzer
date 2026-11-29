@@ -28,7 +28,7 @@ Every layout, and the generic fallback, shares a few rules (owned by `ingest/lay
 > is never auto-confirmed. See the [README](../README.md#using-an-llm-local-or-remote). The
 > hand-built layout specs below remain the no-LLM, fully deterministic option.
 
-## The four built-in layouts
+## The built-in layouts (A–D, and the seed layouts E–I)
 
 ### Layout A — `layout_a_credit` (sectioned, dual-date)
 
@@ -65,11 +65,53 @@ amount[i]` pinpoints the exact row that was dropped or mis-signed. A payment fro
 a tracked credit card is classified as a transfer, not spend — the purchase was already counted on
 the card statement.
 
+### Seed layouts E–I (credit-card shapes)
+
+Five more built-in layouts ship with the app, each named by *shape* and recognised by structure
+(its column-header row, section headings and repeated blocks), never by issuer. They share one
+header-anchored table engine (`ingest/table_engine.py`), which reads column roles from the header
+labels — including a header stacked over two or three lines — instead of guessing from the data.
+The engine also repairs OCR spacing in numbers and dates (`15 .00`, `07/1 6`, `08 /11`,
+`$ 200.00`), reads `MM/DD`, `MM/DD/YY` and month-name (`Jan 15`) dates, folds wrapped description
+lines (and foreign-currency lines) into the row above, ignores a sidebar printed to the right of
+the amount column, and infers the sign from the section: an unsigned amount under a
+payments/credits heading is a credit. Money is still parsed only by `layout.parse_money`.
+
+| Layout | Shape |
+|---|---|
+| `layout_e_credit` | Sectioned (`Payments and Other Credits`, `Purchases and Adjustments`, `Interest Charged`), dual dates, reference and account number columns, header stacked over two lines, `TOTAL … FOR THIS PERIOD` per section (zero-amount interest rows included) |
+| `layout_f_credit` | `Sale Date`/`Post Date` header stacked over lines, a payment that prints only a post date, per-holder and promo sub-headings, fee/interest totals, a rewards sidebar on the same rows, no printed period (year from the `<year> totals year-to-date` heading) |
+| `layout_g_credit` | Per-holder section headings (`<name> #1234: Transactions`), the column header repeated under every section (a section may have no rows), month-name dates, fee/interest totals, period as `Mon D, YYYY – Mon D, YYYY` |
+| `layout_h_credit` | An activity page without its summary block: one `Date of Transaction` column, upper-case sub-sections, no totals, period derived from a `Statement Date` footer plus `N Days in Billing Period`. Layout B has the same table but needs a printed period block and keeps those statements |
+| `layout_i_credit` | One header with a `Category` column, no sections, `MM/DD/YY` dates, `$ 200.00` amounts, a reference number wrapped onto a second line; period as `Activity Period: Mon D – Mon D, YYYY` |
+
+Each one is covered by synthetic fixtures (`tests/fixtures/gen/layout_[e-i].py`), goldens with
+per-kind sign assertions, section-total reconciliation where the layout prints totals, and rows in
+the cross-`detect()` matrix. Layout A's and B's `detect()` were tightened at the same time: A no
+longer claims a page on a `TOTAL … FOR THIS PERIOD` line alone (it needs the single-line
+`Reference Number`/`Account Number` header its parser requires), and B defers to H when a page has
+no printed period but does have a `Statement Date` footer.
+
+### Template names
+
+Template ids stay stable and issuer-free, but each has a descriptive default label (for example
+*Sectioned credit card, dual dates, ref # columns*) and you can give any built-in template your own
+display name — Rules › Extractors › Templates, or `PUT /api/parsers/{id}/display-name` (and `DELETE`
+to reset). The display name is shown wherever a template is named, with the id kept as a tooltip;
+it is stored locally (`template_names`) and is never sent to an LLM. Layout specs already carry a
+name of their own.
+
 ## Anything else: the generic parser and layout specs
 
-A statement that doesn't confidently match one of the four above runs through the **generic
-fallback parser** (column-position heuristics, no layout-specific knowledge). If that also isn't
-confident, nothing is silently guessed:
+A statement that doesn't confidently match one of the layouts above runs through the **generic
+fallback parser**. It first tries the row-shape heuristics (column positions, no layout-specific
+knowledge), then the same header-anchored engine the seed layouts use, and keeps whichever reads
+more rows: column roles from the header labels (including extra reference/account/category
+columns and a blank date column), month-name and two-digit-year dates, OCR spacing repair,
+wrapped descriptions, section headings, per-holder headings, a sidebar right of the amount
+column, and section-based sign inference. With fewer than three rows it needs more structure than
+a bare header (section headings, a stacked or repeated header) before it is trusted. If that also
+isn't confident, nothing is silently guessed:
 
 1. Its best-effort result shows as a **correctable preview table** in the web UI before you commit
    the import.

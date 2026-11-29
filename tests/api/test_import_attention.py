@@ -26,6 +26,7 @@ from personal_finance_analyzer.db.models import (
     User,
 )
 from personal_finance_analyzer.ingest.pipeline import NO_TRANSACTIONS_WARNING
+from personal_finance_analyzer.ingest.registry import default_label
 from tests.watch.support import (
     add_layout_b_bank,
     add_layout_b_spec,
@@ -256,7 +257,7 @@ def test_the_extractor_list_offers_every_choice_scored(
     assert first["label"] == "Wrong B (v1)" and first["layout_spec_id"] is not None
     builtin = next(c for c in candidates if c["parser_id"] == "layout_b_credit")
     assert builtin["kind"] == "parser" and builtin["score"] > 0.8 and builtin["recorded"] is False
-    assert builtin["label"] == "Layout B credit"
+    assert builtin["label"] == default_label("layout_b_credit")
     assert any(c["parser_id"] == "generic_table" for c in candidates)
     assert all(c["kind"] != "llm" for c in candidates)  # not configured
     # After the recorded one, best match first.

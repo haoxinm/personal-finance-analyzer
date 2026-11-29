@@ -761,6 +761,25 @@ class IssuerUpdate(_Model):
     default_spec_id: int | None = None
 
 
+class ParserTemplate(_Model):
+    """`GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;
+    `display_name` is the user's own local label (`None` = unset); `default_label` describes the
+    shape."""
+
+    id: str
+    kind: Literal["parser"] = "parser"
+    default_label: str
+    display_name: str | None = None
+
+
+class ParserDisplayNameUpdate(_Model):
+    """`PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters."""
+
+    display_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+    ]
+
+
 class IssuerConflictDetail(_Model):
     message: str
     existing_issuer_id: int
