@@ -40,6 +40,28 @@ export interface paths {
         patch: operations["update_user_api_users__user_id__patch"];
         trace?: never;
     };
+    "/users/{user_id}/dashboard-layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dashboard Layout */
+        get: operations["get_dashboard_layout_api_users__user_id__dashboard_layout_get"];
+        /** Put Dashboard Layout */
+        put: operations["put_dashboard_layout_api_users__user_id__dashboard_layout_put"];
+        post?: never;
+        /**
+         * Reset Dashboard Layout
+         * @description Back to the built-in default layout.
+         */
+        delete: operations["reset_dashboard_layout_api_users__user_id__dashboard_layout_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts": {
         parameters: {
             query?: never;
@@ -133,6 +155,36 @@ export interface paths {
         patch: operations["patch_statement_api_statements__statement_id__patch"];
         trace?: never;
     };
+    "/statements/{statement_id}/attention-dismissals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Attention
+         * @description Dismiss one "needs attention" flag (`code`), or all that are showing (`code` omitted).
+         *
+         *     The dismissal is remembered with the flag's current value, so it holds only until that value
+         *     changes (another reconciliation delta, other layout warnings, other totals behind a suggested
+         *     sign flip). Dismissed flags move to
+         *     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
+         *     that is not imported, 400 for a flag the statement is not showing.
+         */
+        post: operations["dismiss_attention_api_statements__statement_id__attention_dismissals_post"];
+        /**
+         * Restore Attention
+         * @description Undo a dismissal: of `code`, or of every dismissed flag when `code` is omitted.
+         */
+        delete: operations["restore_attention_api_statements__statement_id__attention_dismissals_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}/preview": {
         parameters: {
             query?: never;
@@ -167,6 +219,27 @@ export interface paths {
          * @description Per-page text stats and a snippet, so the user can choose which pages to keep/parse.
          */
         get: operations["list_statement_pages_api_statements__statement_id__pages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/statements/{statement_id}/pages/{page_number}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Statement Page Text
+         * @description One page's extracted text, for the readable page viewer (copy a date or amount, search the
+         *     page). Local-only, like the thumbnails; read from the same stored PDF.
+         */
+        get: operations["statement_page_text_api_statements__statement_id__pages__page_number__text_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -658,10 +731,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Analytics Top Merchants */
+        /**
+         * Analytics Top Merchants
+         * @description Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`
+         *     merchants (rows carry `user`), so a per-user comparison needs one call, not one per user.
+         */
         get: operations["analytics_top_merchants_api_analytics_top_merchants_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analytics/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analytics Query
+         * @description Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is
+         *     untrusted: it is validated again here and bounded in size, groups and time. Every aggregate
+         *     runs through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound.
+         */
+        post: operations["analytics_query_api_analytics_query_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -771,6 +870,47 @@ export interface paths {
          */
         post: operations["preview_issuer_match_api_issuers_preview_match_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/parsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Parsers
+         * @description Every template with its descriptive default label and the user's display name, if any.
+         */
+        get: operations["list_parsers_api_parsers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/parsers/{parser_id}/display-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Display Name */
+        put: operations["set_display_name_api_parsers__parser_id__display_name_put"];
+        post?: never;
+        /**
+         * Reset Display Name
+         * @description Back to the default label. Idempotent for a known template.
+         */
+        delete: operations["reset_display_name_api_parsers__parser_id__display_name_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1988,6 +2128,15 @@ export interface components {
             base_url: string;
         };
         /**
+         * AttentionDismissal
+         * @description `POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
+         *     statement currently shows when `code` is omitted.
+         */
+        AttentionDismissal: {
+            /** Code */
+            code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip") | null;
+        };
+        /**
          * BackupExportRequest
          * @description `passphrase` encrypts the archive (at least 8 characters). Sending no passphrase is only
          *     accepted with an explicit `encrypt: false`.
@@ -2220,6 +2369,91 @@ export interface components {
         ConflictResponse: {
             /** Detail */
             detail: string;
+        };
+        /** CustomQueryBody */
+        CustomQueryBody: {
+            /** Expr */
+            expr: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+            /** Group By */
+            group_by?: ("category" | "subcategory" | "merchant" | "user" | "account" | "day" | "week" | "month" | "quarter" | "year")[];
+            /** Where */
+            where?: components["schemas"]["QueryCond"][];
+            /** Top */
+            top?: number | null;
+            /**
+             * Rollup
+             * @default false
+             */
+            rollup: boolean;
+            /** Partition By */
+            partition_by?: "user" | null;
+        };
+        /** CustomQueryRequest */
+        CustomQueryRequest: {
+            query: components["schemas"]["CustomQueryBody"];
+            scope?: components["schemas"]["CustomQueryScope"];
+        };
+        /** CustomQueryResult */
+        CustomQueryResult: {
+            /** Group By */
+            group_by: string[];
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "money" | "count" | "ratio" | "percent" | "number";
+            /** Currency */
+            currency: string;
+            /** Rows */
+            rows: components["schemas"]["CustomQueryRow"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** CustomQueryRow */
+        CustomQueryRow: {
+            /** Keys */
+            keys: (string | null)[];
+            /** Labels */
+            labels: string[];
+            /** Value */
+            value: number | null;
+        };
+        /**
+         * CustomQueryScope
+         * @description The dashboard's own filters; they bound every aggregate in the expression.
+         */
+        CustomQueryScope: {
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /** User Ids */
+            user_ids?: number[] | null;
+            /** Account Ids */
+            account_ids?: number[] | null;
+            /** Date From */
+            date_from?: string | null;
+            /** Date To */
+            date_to?: string | null;
+        };
+        /**
+         * DashboardLayout
+         * @description A user's saved Overview layout. `layout` is opaque to the backend (the frontend owns its
+         *     shape and migrates old documents); it is only bounded in size. `null` = the default layout.
+         */
+        DashboardLayout: {
+            /** Layout */
+            layout?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** DashboardLayoutUpdate */
+        DashboardLayoutUpdate: {
+            /** Layout */
+            layout: {
+                [key: string]: unknown;
+            };
         };
         /** ExtractRequest */
         ExtractRequest: {
@@ -3052,6 +3286,34 @@ export interface components {
             warnings?: string[];
         };
         /**
+         * ParserDisplayNameUpdate
+         * @description `PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters.
+         */
+        ParserDisplayNameUpdate: {
+            /** Display Name */
+            display_name: string;
+        };
+        /**
+         * ParserTemplate
+         * @description `GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;
+         *     `display_name` is the user's own local label (`None` = unset); `default_label` describes the
+         *     shape.
+         */
+        ParserTemplate: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @default parser
+             * @constant
+             */
+            kind: "parser";
+            /** Default Label */
+            default_label: string;
+            /** Display Name */
+            display_name?: string | null;
+        };
+        /**
          * PiiTestRequest
          * @description `POST /api/settings/pii-test`: apply personal-info entries to a pasted sample. `terms`
          *     (unsaved draft entries) defaults to the saved `[privacy] pii_terms`. Nothing leaves the
@@ -3078,6 +3340,72 @@ export interface components {
             store_extract_cache: boolean;
             /** Pii Terms */
             pii_terms: string[];
+        };
+        /** QueryAgg */
+        QueryAgg: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agg";
+            /**
+             * Fn
+             * @enum {string}
+             */
+            fn: "sum" | "avg" | "count";
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "spend" | "refunds" | "txns";
+            /** Where */
+            where?: components["schemas"]["QueryCond"][];
+        };
+        /** QueryBin */
+        QueryBin: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "bin";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "+" | "-" | "*" | "/";
+            /** Left */
+            left: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+            /** Right */
+            right: components["schemas"]["QueryNum"] | components["schemas"]["QueryAgg"] | components["schemas"]["QueryBin"];
+        };
+        /**
+         * QueryCond
+         * @description `field op values`. Names (categories, users, accounts) are resolved by the server;
+         *     `amount` takes numbers in major units.
+         */
+        QueryCond: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "category" | "subcategory" | "merchant" | "user" | "account" | "amount";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "eq" | "ne" | "in" | "not_in" | "contains" | "not_contains" | "gt" | "gte" | "lt" | "lte";
+            /** Values */
+            values: (string | number)[];
+        };
+        /** QueryNum */
+        QueryNum: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "num";
+            /** Value */
+            value: number;
         };
         /**
          * ReparseRequest
@@ -3408,7 +3736,9 @@ export interface components {
             /** Parsed Row Count */
             parsed_row_count?: number | null;
             /** Attention */
-            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /** Attention Dismissed */
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -3460,6 +3790,19 @@ export interface components {
             snippet: string;
             /** Selected */
             selected: boolean;
+        };
+        /**
+         * StatementPageText
+         * @description `GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for
+         *     reading amounts and dates when the thumbnail is too small. Local-only.
+         */
+        StatementPageText: {
+            /** Page Number */
+            page_number: number;
+            /** Char Count */
+            char_count: number;
+            /** Text */
+            text: string;
         };
         /** StatementPatch */
         StatementPatch: {
@@ -3539,7 +3882,9 @@ export interface components {
             /** Parsed Row Count */
             parsed_row_count?: number | null;
             /** Attention */
-            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /** Attention Dismissed */
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -4615,6 +4960,8 @@ export interface components {
             merchant: string;
             /** Display Name */
             display_name: string;
+            /** User */
+            user?: number | null;
             /** Total Minor */
             total_minor: number;
             /** Txn Count */
@@ -5114,6 +5461,101 @@ export interface operations {
             };
         };
     };
+    get_dashboard_layout_api_users__user_id__dashboard_layout_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardLayout"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_dashboard_layout_api_users__user_id__dashboard_layout_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardLayoutUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardLayout"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_dashboard_layout_api_users__user_id__dashboard_layout_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_accounts_api_accounts_get: {
         parameters: {
             query?: never;
@@ -5364,6 +5806,74 @@ export interface operations {
             };
         };
     };
+    dismiss_attention_api_statements__statement_id__attention_dismissals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                statement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttentionDismissal"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statement"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_attention_api_statements__statement_id__attention_dismissals_delete: {
+        parameters: {
+            query?: {
+                code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip") | null;
+            };
+            header?: never;
+            path: {
+                statement_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statement"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_statement_page_api_statements__statement_id__preview_get: {
         parameters: {
             query?: {
@@ -5415,6 +5925,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementPageInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    statement_page_text_api_statements__statement_id__pages__page_number__text_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                statement_id: number;
+                page_number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatementPageText"];
                 };
             };
             /** @description Validation Error */
@@ -6303,6 +6845,7 @@ export interface operations {
                 category_keys?: string[] | null;
                 currency?: string;
                 limit?: number;
+                by_user?: boolean;
             };
             header?: never;
             path?: never;
@@ -6317,6 +6860,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TopMerchantRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analytics_query_api_analytics_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomQueryResult"];
                 };
             };
             /** @description Validation Error */
@@ -6572,6 +7148,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IssuerMatchPreviewRow"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_parsers_api_parsers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParserTemplate"][];
+                };
+            };
+        };
+    };
+    set_display_name_api_parsers__parser_id__display_name_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                parser_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParserDisplayNameUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParserTemplate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_display_name_api_parsers__parser_id__display_name_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                parser_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -3,11 +3,15 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import type { components } from "@/api/client";
+import { useTemplateLabels } from "@/api/templates";
+import { PagePicker, type PagePickerPage } from "@/components/llm-preview";
+import { PdfNotFoundNote, StatementPageViewerDialog } from "@/components/page-viewer";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useJobProgress } from "@/hooks/use-job-progress";
 
-import { fetchJob, isPdfNotFound } from "./api";
+import { fetchJob, isPdfNotFound, useStatementPages } from "./api";
+import { pageImageUrl } from "./pfa-token";
 import {
   useExtractorCandidates,
   useReparseStatement,
@@ -101,10 +105,13 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const candidates = candidatesQuery.data;
   const issuerSpecs = specs.filter((s) => s.approved && s.issuer_id === statement.issuer_id);
   const recordedSpec = statement.layout_spec_id != null ? specs.find((s) => s.id === statement.layout_spec_id) : undefined;
+  const { labelFor } = useTemplateLabels();
   const recordedIsLlm = statement.parser_id === "llm";
   const sameLabel = recordedSpec
     ? `${recordedSpec.name} (v${recordedSpec.version})`
-    : extractorDisplayName(statement.parser_id);
+    : statement.parser_id && statement.parser_id !== "llm" && labelFor(statement.parser_id)
+      ? `built-in parser ${labelFor(statement.parser_id)}`
+      : extractorDisplayName(statement.parser_id);
   const showLlm = llmConfigured && !recordedIsLlm;
   const noRows = hasNoTransactions(statement);
 
@@ -127,6 +134,17 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const pagesInvalid = trimmedPages === "" ? initialPages !== null : parsedPages === null || parsedPages.length === 0;
   const pagesChanged =
     parsedPages !== null && formatPageRanges(parsedPages) !== (initialPages ? formatPageRanges(initialPages) : "");
+
+  // Thumbnails of the stored PDF, to pick pages by sight. The text field stays the one source of
+  // truth: the picker reads it and writes it back.
+  const pageCount = statement.page_count ?? 0;
+  const pagesQuery = useStatementPages(statement.id, pageCount > 0);
+  const pdfMissing = isPdfNotFound(pagesQuery.error);
+  const pickerPages = React.useMemo<PagePickerPage[]>(
+    () => (pagesQuery.data ?? []).map((p) => ({ pageNumber: p.page_number, charCount: p.char_count, title: p.snippet })),
+    [pagesQuery.data],
+  );
+  const pickerSelected = parsedPages ?? [];
 
   React.useEffect(() => {
     headingRef.current?.focus();
@@ -223,7 +241,9 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
       className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 text-sm"
       data-testid="reimport-panel"
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !running) {
+        // A dialog opened from inside (the enlarged page) is portalled out of the panel but its
+        // key events still bubble here: Escape there closes only the dialog.
+        if (e.key === "Escape" && !running && e.currentTarget.contains(e.target as Node)) {
           e.stopPropagation();
           onClose();
         }
@@ -299,6 +319,23 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
               aria-describedby={pagesInvalid ? pagesErrorId : undefined}
             />
           </label>
+          {pdfMissing ? (
+            <PdfNotFoundNote />
+          ) : pagesQuery.data && pagesQuery.data.length > 0 ? (
+            <PagePicker
+              total={pagesQuery.data.length}
+              pages={pickerPages}
+              selected={pickerSelected}
+              onChange={(next) => setPageText(formatPageRanges(next))}
+              imageUrl={(pageNumber, width) => pageImageUrl(statement.id, pageNumber, width)}
+              renderViewer={(pageNumber, close) => (
+                <StatementPageViewerDialog statementId={statement.id} initialPage={pageNumber} onClose={close} />
+              )}
+              showRangeInput={false}
+              emptyMessage={null}
+              className="max-w-3xl"
+            />
+          ) : null}
           {pagesInvalid ? (
             <p id={pagesErrorId} role="alert" className="-mt-2 text-xs text-destructive">
               Enter page numbers like 1-3,5

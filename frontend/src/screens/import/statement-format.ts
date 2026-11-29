@@ -79,9 +79,9 @@ export function hasNoTransactions(statement: Statement | undefined | null): bool
 
 /** The "needs attention" lines of a parsed statement, from the server's `attention` flags. The
  * reconciliation mismatch is not here: it carries a formatted amount, so its owner renders it. */
-export function attentionNotes(statement: Statement): AttentionNote[] {
+export function attentionNotes(statement: Statement, which: "active" | "dismissed" = "active"): AttentionNote[] {
   if (statement.status !== "parsed") return [];
-  const flags = new Set(statement.attention ?? []);
+  const flags = new Set((which === "active" ? statement.attention : statement.attention_dismissed) ?? []);
   const notes: AttentionNote[] = [];
   if (flags.has("no_transactions")) {
     notes.push({
@@ -105,7 +105,7 @@ export function attentionNotes(statement: Statement): AttentionNote[] {
     }
   }
   if (flags.has("pdf_missing")) notes.push({ code: "pdf_missing", tone: "warn", text: PDF_MISSING_REASON });
-  if (statement.sign_flip_suggested) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
+  if (flags.has("sign_flip")) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
   return notes;
 }
 

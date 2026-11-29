@@ -52,6 +52,9 @@ class User(Base):
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pii_aliases: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # A11: JSON list
+    #: The Overview page's panel layout for this user, an opaque JSON document the frontend owns
+    #: (NULL = the built-in default layout). Validated for shape/size only at the API boundary.
+    dashboard_layout: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=utcnow_iso)
 
 
@@ -75,6 +78,18 @@ class Issuer(Base):
     auto_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=utcnow_iso)
     last_used_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TemplateName(Base):
+    """A user's own display name for an extractor template (a built-in parser, the generic parser
+    or a layout spec's `parser_id`). LOCAL ONLY (I1b): never sent to an LLM. The stable id is
+    untouched; this only changes what the UI shows."""
+
+    __tablename__ = "template_names"
+
+    parser_id: Mapped[str] = mapped_column(String, primary_key=True)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False, default=utcnow_iso)
 
 
 class Account(Base):
@@ -174,6 +189,10 @@ class Statement(Base):
     )
     orig_period_start: Mapped[str | None] = mapped_column(Text, nullable=True)
     orig_period_end: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: JSON object ``{flag code: fingerprint}`` of the attention flags the user dismissed. A flag
+    #: stays dismissed only while its current fingerprint (its value, e.g. the reconciliation
+    #: delta) still equals the stored one, so a materially different flag shows again.
+    attention_dismissed: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Sum of the parsed rows as extracted (written only by the pipeline's persist step).
     parsed_total_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stated_total_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)

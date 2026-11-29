@@ -62,6 +62,22 @@ def preview_page(pdf_path: Path, page_number: int) -> PagePreview:
     return PagePreview(page_number=page_number, width=width, height=height, words=page.words)
 
 
+def page_text(pdf_path: Path, page_number: int) -> tuple[int, str]:
+    """``(char_count, text)`` of ``page_number`` (1-based): the page's extracted text layer, in
+    reading order, exactly as the parsers see it. For the readable page viewer; local-only.
+
+    Raises:
+        PagePreviewNotFound: ``page_number`` is out of range.
+    """
+    doc = extract(pdf_path)
+    page = next((p for p in doc.pages if p.page_number == page_number), None)
+    if page is None:
+        raise PagePreviewNotFound(
+            f"page {page_number} does not exist (this statement has {doc.page_count} page(s))"
+        )
+    return page.char_count, page.text
+
+
 def page_infos(pdf_path: Path, selected: list[int] | None) -> list[tuple[int, int, str, bool]]:
     """``(page_number, char_count, snippet, selected)`` per page; ``selected=None`` = all."""
     doc = extract(pdf_path)

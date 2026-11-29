@@ -29,7 +29,20 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, Integer, Select, String, case, cast, func, literal, select
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    String,
+    and_,
+    case,
+    cast,
+    func,
+    literal,
+    not_,
+    or_,
+    select,
+)
 from sqlalchemy.orm import Session, aliased
 
 from personal_finance_analyzer.db.models import Account, Category, Subcategory, Transaction
@@ -54,6 +67,42 @@ _SubOriginal = aliased(Subcategory, name="sub_original")
 _SubTarget = aliased(Subcategory, name="sub_target")
 
 
+FilterField = Literal["category", "subcategory", "merchant", "user", "account", "amount"]
+FilterOp = Literal["in", "not_in", "contains", "not_contains", "gt", "gte", "lt", "lte"]
+
+_VALID_FILTER_FIELDS: frozenset[str] = frozenset(
+    {"category", "subcategory", "merchant", "user", "account", "amount"}
+)
+_VALID_FILTER_OPS: frozenset[str] = frozenset(
+    {"in", "not_in", "contains", "not_contains", "gt", "gte", "lt", "lte"}
+)
+#: Which operators each field takes: set membership for the keyed dimensions, wildcard text match
+#: for a merchant, comparisons for an amount.
+_FIELD_OPS: dict[str, frozenset[str]] = {
+    "category": frozenset({"in", "not_in"}),
+    "subcategory": frozenset({"in", "not_in"}),
+    "user": frozenset({"in", "not_in"}),
+    "account": frozenset({"in", "not_in"}),
+    "merchant": frozenset({"in", "not_in", "contains", "not_contains"}),
+    "amount": frozenset({"gt", "gte", "lt", "lte", "in", "not_in"}),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class FieldFilter:
+    """One extra row condition, ANDed with everything else in a `SpendQuery`.
+
+    `values` are already resolved to what the column holds: category/subcategory *keys* (`None`
+    stands for "uncategorised"), user/account *ids*, lower-cased merchant keys (or, for
+    `contains`, a text pattern in which `*` is a wildcard), and signed minor units for `amount`
+    (I5: positive = outflow). Every value is bound as a parameter.
+    """
+
+    field: FilterField
+    op: FilterOp
+    values: tuple[str | int | None, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class SpendQuery:
     """A request for aggregated spending, as described by §3.9. Every field is optional except
@@ -75,6 +124,7 @@ class SpendQuery:
     net_refunds: bool = True
     search: str | None = None  # substring on description_clean
     currency: str = "USD"  # D5: filter, never convert
+    filters: list[FieldFilter] = field(default_factory=list)
 
 
 def _validate(query: SpendQuery) -> None:
@@ -95,6 +145,13 @@ def _validate(query: SpendQuery) -> None:
         for kind in query.kinds:
             if kind not in _VALID_KINDS:
                 raise ValueError(f"invalid kind: {kind!r}")
+    for flt in query.filters:
+        if flt.field not in _VALID_FILTER_FIELDS:
+            raise ValueError(f"invalid filter field: {flt.field!r}")
+        if flt.op not in _VALID_FILTER_OPS or flt.op not in _FIELD_OPS[flt.field]:
+            raise ValueError(f"invalid operator {flt.op!r} for filter field {flt.field!r}")
+        if not flt.values:
+            raise ValueError(f"filter on {flt.field!r} needs at least one value")
 
 
 def _period_expr(granularity: Granularity) -> ColumnElement[str]:
@@ -130,6 +187,72 @@ def _period_expr(granularity: Granularity) -> ColumnElement[str]:
     return literal("all")
 
 
+def _like_pattern(text: str) -> str:
+    """A `LIKE` pattern (escape character `\\`) matching `text` as a case-insensitive substring,
+    where `*` in `text` is a wildcard. `%`, `_` and `\\` are matched literally."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = escaped.replace("*", "%")
+    if not pattern.startswith("%"):
+        pattern = "%" + pattern
+    if not pattern.endswith("%"):
+        pattern += "%"
+    return pattern
+
+
+def _filter_condition(flt: FieldFilter, subcategory_key: ColumnElement[str | None] | None) -> Any:
+    """The SQL condition for one `FieldFilter` (every value a bound parameter)."""
+    negate = flt.op in ("not_in", "not_contains")
+    cond: Any
+    if flt.field in ("category", "subcategory"):
+        col: Any = Category.key if flt.field == "category" else subcategory_key
+        assert col is not None
+        keys = [v for v in flt.values if v is not None]
+        has_null = None in flt.values
+        if not negate:
+            parts: list[Any] = ([col.in_(keys)] if keys else []) + (
+                [col.is_(None)] if has_null else []
+            )
+            return or_(*parts)
+        # NULL (uncategorised) rows are outside a "not in" set unless the set names them, and a
+        # bare `NOT IN` would drop them (three-valued logic), so spell the NULL case out.
+        if has_null:
+            return and_(col.is_not(None), col.not_in(keys)) if keys else col.is_not(None)
+        return or_(col.is_(None), col.not_in(keys))
+    if flt.field in ("user", "account"):
+        id_col = Transaction.user_id if flt.field == "user" else Transaction.account_id
+        cond = id_col.in_([int(v) for v in flt.values if v is not None])
+        return not_(cond) if negate else cond
+    if flt.field == "merchant":
+        if flt.op in ("in", "not_in"):
+            cond = func.lower(Transaction.merchant_key).in_([str(v).lower() for v in flt.values])
+        else:
+            cond = or_(
+                *(
+                    or_(
+                        Transaction.merchant_key.like(_like_pattern(str(v)), escape="\\"),
+                        func.coalesce(Transaction.merchant_canonical, "").like(
+                            _like_pattern(str(v)), escape="\\"
+                        ),
+                        Transaction.description_clean.like(_like_pattern(str(v)), escape="\\"),
+                    )
+                    for v in flt.values
+                )
+            )
+        return not_(cond) if negate else cond
+    # amount
+    amounts = [int(v) for v in flt.values if v is not None]
+    if flt.op == "gt":
+        return and_(*(Transaction.amount_minor > a for a in amounts))
+    if flt.op == "gte":
+        return and_(*(Transaction.amount_minor >= a for a in amounts))
+    if flt.op == "lt":
+        return and_(*(Transaction.amount_minor < a for a in amounts))
+    if flt.op == "lte":
+        return and_(*(Transaction.amount_minor <= a for a in amounts))
+    cond = Transaction.amount_minor.in_(amounts)
+    return not_(cond) if negate else cond
+
+
 def _resolved_subcategory_key() -> ColumnElement[str | None]:
     """The subcategory key to group by: a `status='merged'` subcategory resolves to its
     `merged_into` target's key (one level — merge chains are not expected to nest), so historical
@@ -154,8 +277,17 @@ def build_select(query: SpendQuery) -> Select[Any]:
     """
     _validate(query)
 
-    needs_category_join = "category" in query.group_by or query.category_keys is not None
-    needs_subcategory_join = "subcategory" in query.group_by or query.subcategory_keys is not None
+    filter_fields = {f.field for f in query.filters}
+    needs_category_join = (
+        "category" in query.group_by
+        or query.category_keys is not None
+        or "category" in filter_fields
+    )
+    needs_subcategory_join = (
+        "subcategory" in query.group_by
+        or query.subcategory_keys is not None
+        or "subcategory" in filter_fields
+    )
     needs_account_join = "account" in query.group_by or query.account_ids is not None
 
     resolved_subcategory_key = _resolved_subcategory_key() if needs_subcategory_join else None
@@ -235,6 +367,9 @@ def build_select(query: SpendQuery) -> Select[Any]:
         # literally rather than as LIKE wildcards or breaking the query.
         stmt = stmt.where(Transaction.description_clean.contains(query.search, autoescape=True))
 
+    for flt in query.filters:
+        stmt = stmt.where(_filter_condition(flt, resolved_subcategory_key))
+
     kinds_filter = _resolve_kinds_filter(query)
     if kinds_filter is not None:
         stmt = stmt.where(Transaction.kind.in_(kinds_filter))
@@ -254,15 +389,30 @@ def _resolve_kinds_filter(query: SpendQuery) -> frozenset[str] | None:
     return _DEFAULT_SPEND_KINDS
 
 
-def run_query(session: Session, query: SpendQuery) -> list[dict[str, object]]:
+class TooManyRowsError(ValueError):
+    """`run_query(max_rows=...)` found more groups than the caller is willing to hold."""
+
+
+def run_query(
+    session: Session, query: SpendQuery, *, max_rows: int | None = None
+) -> list[dict[str, object]]:
     """Execute `query` and return tidy rows: one dict per group, with keys `period`/`category`/
     `subcategory`/`user`/`account`/`merchant` (only those requested via `group_by`, in the order
     given) plus `currency`, `total_minor`, `txn_count`, and `avg_minor` (always present, always
     last). Directly chartable and directly CSV-exportable.
+
+    Raises:
+        TooManyRowsError: `max_rows` is given and the query has more groups than that (at most
+            `max_rows + 1` rows are ever fetched).
     """
     stmt = build_select(query)
+    if max_rows is not None:
+        stmt = stmt.limit(max_rows + 1)
     result = session.execute(stmt)
-    return [dict(row._mapping) for row in result]
+    rows = [dict(row._mapping) for row in result]
+    if max_rows is not None and len(rows) > max_rows:
+        raise TooManyRowsError(f"more than {max_rows} groups")
+    return rows
 
 
-__all__ = ["SpendQuery", "build_select", "run_query"]
+__all__ = ["FieldFilter", "SpendQuery", "TooManyRowsError", "build_select", "run_query"]

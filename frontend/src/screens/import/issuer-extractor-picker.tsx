@@ -2,6 +2,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import { existingIssuerIdFromError } from "@/api/client";
+import { useTemplateLabels } from "@/api/templates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -30,6 +31,7 @@ export function IssuerExtractorPicker({
   const issuersQuery = useIssuers();
   const specsQuery = useLayoutSpecs();
   const settingsQuery = useImportSettings();
+  const { labelFor } = useTemplateLabels();
   const createIssuer = useCreateIssuer();
   const [isCreatingIssuer, setIsCreatingIssuer] = React.useState(false);
   const [newIssuerName, setNewIssuerName] = React.useState("");
@@ -172,8 +174,8 @@ export function IssuerExtractorPicker({
             Select an extractor…
           </option>
           {builtInParserId !== null ? (
-            <option value={`parser:${builtInParserId}`}>
-              Auto-detected: {builtInParserId}
+            <option value={`parser:${builtInParserId}`} title={builtInParserId}>
+              Auto-detected: {labelFor(builtInParserId) ?? builtInParserId}
               {item.proposal ? ` (${Math.round(item.proposal.confidence * 100)}% match)` : ""}
             </option>
           ) : null}

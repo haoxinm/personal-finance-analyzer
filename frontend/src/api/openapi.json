@@ -154,6 +154,132 @@
         }
       }
     },
+    "/users/{user_id}/dashboard-layout": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get Dashboard Layout",
+        "operationId": "get_dashboard_layout_api_users__user_id__dashboard_layout_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Put Dashboard Layout",
+        "operationId": "put_dashboard_layout_api_users__user_id__dashboard_layout_put",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardLayoutUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Reset Dashboard Layout",
+        "description": "Back to the built-in default layout.",
+        "operationId": "reset_dashboard_layout_api_users__user_id__dashboard_layout_delete",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts": {
       "get": {
         "tags": [
@@ -501,6 +627,124 @@
         }
       }
     },
+    "/statements/{statement_id}/attention-dismissals": {
+      "post": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Dismiss Attention",
+        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings, other totals behind a suggested\nsign flip). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is not imported, 400 for a flag the statement is not showing.",
+        "operationId": "dismiss_attention_api_statements__statement_id__attention_dismissals_post",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionDismissal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statement"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Restore Attention",
+        "description": "Undo a dismissal: of `code`, or of every dismissed flag when `code` is omitted.",
+        "operationId": "restore_attention_api_statements__statement_id__attention_dismissals_delete",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "no_transactions",
+                    "all_duplicates",
+                    "reconciliation_mismatch",
+                    "layout_drift",
+                    "pdf_missing",
+                    "sign_flip"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statement"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/statements/{statement_id}/preview": {
       "get": {
         "tags": [
@@ -584,6 +828,58 @@
                     "$ref": "#/components/schemas/StatementPageInfo"
                   },
                   "title": "Response List Statement Pages Api Statements  Statement Id  Pages Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/statements/{statement_id}/pages/{page_number}/text": {
+      "get": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Statement Page Text",
+        "description": "One page's extracted text, for the readable page viewer (copy a date or amount, search the\npage). Local-only, like the thumbnails; read from the same stored PDF.",
+        "operationId": "statement_page_text_api_statements__statement_id__pages__page_number__text_get",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          },
+          {
+            "name": "page_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Page Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementPageText"
                 }
               }
             }
@@ -2861,6 +3157,7 @@
           "analytics"
         ],
         "summary": "Analytics Top Merchants",
+        "description": "Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`\nmerchants (rows carry `user`), so a per-user comparison needs one call, not one per user.",
         "operationId": "analytics_top_merchants_api_analytics_top_merchants_get",
         "parameters": [
           {
@@ -2973,6 +3270,16 @@
               "default": 20,
               "title": "Limit"
             }
+          },
+          {
+            "name": "by_user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "By User"
+            }
           }
         ],
         "responses": {
@@ -2986,6 +3293,48 @@
                     "$ref": "#/components/schemas/TopMerchantRow"
                   },
                   "title": "Response Analytics Top Merchants Api Analytics Top Merchants Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/query": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Analytics Query",
+        "description": "Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is\nuntrusted: it is validated again here and bounded in size, groups and time. Every aggregate\nruns through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound.",
+        "operationId": "analytics_query_api_analytics_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomQueryResult"
                 }
               }
             }
@@ -3323,6 +3672,118 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parsers": {
+      "get": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "List Parsers",
+        "description": "Every template with its descriptive default label and the user's display name, if any.",
+        "operationId": "list_parsers_api_parsers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ParserTemplate"
+                  },
+                  "type": "array",
+                  "title": "Response List Parsers Api Parsers Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parsers/{parser_id}/display-name": {
+      "put": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "Set Display Name",
+        "operationId": "set_display_name_api_parsers__parser_id__display_name_put",
+        "parameters": [
+          {
+            "name": "parser_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Parser Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParserDisplayNameUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParserTemplate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "parsers"
+        ],
+        "summary": "Reset Display Name",
+        "description": "Back to the default label. Idempotent for a known template.",
+        "operationId": "reset_display_name_api_parsers__parser_id__display_name_delete",
+        "parameters": [
+          {
+            "name": "parser_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Parser Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -7767,6 +8228,32 @@
         "title": "ApiKeyPut",
         "description": "`PUT /api/settings/api-key` body (I7: the key is written straight to the OS keychain via\n`config.set_api_key` \u2014 never to `config.toml`, the database, a response, or a log line).\nThe key is stored for `base_url`'s host (default: the saved `[llm] base_url`), so it is only\never sent to that host."
       },
+      "AttentionDismissal": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_transactions",
+                  "all_duplicates",
+                  "reconciliation_mismatch",
+                  "layout_drift",
+                  "pdf_missing",
+                  "sign_flip"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "title": "AttentionDismissal",
+        "description": "`POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the\nstatement currently shows when `code` is omitted."
+      },
       "BackupExportRequest": {
         "properties": {
           "passphrase": {
@@ -8378,6 +8865,303 @@
           "detail"
         ],
         "title": "ConflictResponse"
+      },
+      "CustomQueryBody": {
+        "properties": {
+          "expr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Expr",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          },
+          "group_by": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "category",
+                "subcategory",
+                "merchant",
+                "user",
+                "account",
+                "day",
+                "week",
+                "month",
+                "quarter",
+                "year"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Group By"
+          },
+          "where": {
+            "items": {
+              "$ref": "#/components/schemas/QueryCond"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Where"
+          },
+          "top": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top"
+          },
+          "rollup": {
+            "type": "boolean",
+            "title": "Rollup",
+            "default": false
+          },
+          "partition_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "user"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition By"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expr"
+        ],
+        "title": "CustomQueryBody"
+      },
+      "CustomQueryRequest": {
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/CustomQueryBody"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/CustomQueryScope"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "CustomQueryRequest"
+      },
+      "CustomQueryResult": {
+        "properties": {
+          "group_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Group By"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "money",
+              "count",
+              "ratio",
+              "percent",
+              "number"
+            ],
+            "title": "Unit"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CustomQueryRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_by",
+          "unit",
+          "currency",
+          "rows",
+          "truncated"
+        ],
+        "title": "CustomQueryResult"
+      },
+      "CustomQueryRow": {
+        "properties": {
+          "keys": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Keys"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Labels"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys",
+          "labels",
+          "value"
+        ],
+        "title": "CustomQueryRow"
+      },
+      "CustomQueryScope": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "default": "USD"
+          },
+          "user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Ids"
+          },
+          "account_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Ids"
+          },
+          "date_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From"
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomQueryScope",
+        "description": "The dashboard's own filters; they bound every aggregate in the expression."
+      },
+      "DashboardLayout": {
+        "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout"
+          }
+        },
+        "type": "object",
+        "title": "DashboardLayout",
+        "description": "A user's saved Overview layout. `layout` is opaque to the backend (the frontend owns its\nshape and migrates old documents); it is only bounded in size. `null` = the default layout."
+      },
+      "DashboardLayoutUpdate": {
+        "properties": {
+          "layout": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Layout"
+          }
+        },
+        "type": "object",
+        "required": [
+          "layout"
+        ],
+        "title": "DashboardLayoutUpdate"
       },
       "ExtractRequest": {
         "properties": {
@@ -10861,6 +11645,58 @@
         ],
         "title": "NetWorthSummary"
       },
+      "ParserDisplayNameUpdate": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "ParserDisplayNameUpdate",
+        "description": "`PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters."
+      },
+      "ParserTemplate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "parser",
+            "title": "Kind",
+            "default": "parser"
+          },
+          "default_label": {
+            "type": "string",
+            "title": "Default Label"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "default_label"
+        ],
+        "title": "ParserTemplate",
+        "description": "`GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;\n`display_name` is the user's own local label (`None` = unset); `default_label` describes the\nshape."
+      },
       "PiiTestRequest": {
         "properties": {
           "text": {
@@ -10934,6 +11770,198 @@
           "pii_terms"
         ],
         "title": "PrivacySettings"
+      },
+      "QueryAgg": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "agg",
+            "title": "Type"
+          },
+          "fn": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "avg",
+              "count"
+            ],
+            "title": "Fn"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "spend",
+              "refunds",
+              "txns"
+            ],
+            "title": "Metric"
+          },
+          "where": {
+            "items": {
+              "$ref": "#/components/schemas/QueryCond"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Where"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "fn",
+          "metric"
+        ],
+        "title": "QueryAgg"
+      },
+      "QueryBin": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "bin",
+            "title": "Type"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "+",
+              "-",
+              "*",
+              "/"
+            ],
+            "title": "Op"
+          },
+          "left": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Left",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          },
+          "right": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Right",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "op",
+          "left",
+          "right"
+        ],
+        "title": "QueryBin"
+      },
+      "QueryCond": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "category",
+              "subcategory",
+              "merchant",
+              "user",
+              "account",
+              "amount"
+            ],
+            "title": "Field"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "in",
+              "not_in",
+              "contains",
+              "not_contains",
+              "gt",
+              "gte",
+              "lt",
+              "lte"
+            ],
+            "title": "Op"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "op",
+          "values"
+        ],
+        "title": "QueryCond",
+        "description": "`field op values`. Names (categories, users, accounts) are resolved by the server;\n`amount` takes numbers in major units."
+      },
+      "QueryNum": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "num",
+            "title": "Type"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "value"
+        ],
+        "title": "QueryNum"
       },
       "ReparseRequest": {
         "properties": {
@@ -11809,11 +12837,27 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",
             "title": "Attention"
+          },
+          "attention_dismissed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_transactions",
+                "all_duplicates",
+                "reconciliation_mismatch",
+                "layout_drift",
+                "pdf_missing",
+                "sign_flip"
+              ]
+            },
+            "type": "array",
+            "title": "Attention Dismissed"
           },
           "currency": {
             "anyOf": [
@@ -11924,6 +12968,30 @@
         ],
         "title": "StatementPageInfo",
         "description": "`GET /api/statements/{id}/pages` row: enough to choose pages without opening the PDF.\nA thumbnail is at `GET /api/statements/{id}/pages/{page_number}/image`."
+      },
+      "StatementPageText": {
+        "properties": {
+          "page_number": {
+            "type": "integer",
+            "title": "Page Number"
+          },
+          "char_count": {
+            "type": "integer",
+            "title": "Char Count"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page_number",
+          "char_count",
+          "text"
+        ],
+        "title": "StatementPageText",
+        "description": "`GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for\nreading amounts and dates when the thumbnail is too small. Local-only."
       },
       "StatementPatch": {
         "properties": {
@@ -12215,11 +13283,27 @@
                 "all_duplicates",
                 "reconciliation_mismatch",
                 "layout_drift",
-                "pdf_missing"
+                "pdf_missing",
+                "sign_flip"
               ]
             },
             "type": "array",
             "title": "Attention"
+          },
+          "attention_dismissed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_transactions",
+                "all_duplicates",
+                "reconciliation_mismatch",
+                "layout_drift",
+                "pdf_missing",
+                "sign_flip"
+              ]
+            },
+            "type": "array",
+            "title": "Attention Dismissed"
           },
           "currency": {
             "anyOf": [
@@ -15149,6 +16233,17 @@
           "display_name": {
             "type": "string",
             "title": "Display Name"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
           },
           "total_minor": {
             "type": "integer",

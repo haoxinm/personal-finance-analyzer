@@ -177,3 +177,56 @@ def test_discard_old_secrets_keeps_a_file_whose_copy_is_missing_or_different(
     assert not (previous / "secrets" / "same.toml").exists()
     assert (previous / "secrets" / "differs.toml").read_text(encoding="utf-8") == "old"
     assert (previous / "secrets" / "missing.toml").read_text(encoding="utf-8") == "only-old"
+
+
+def _migrated_db(tmp_path: Path) -> Path:
+    home = _target(tmp_path)
+    create_home_layout(home)
+    db_file = home / "finance.db"
+    upgrade_head(f"sqlite:///{db_file}")
+    return db_file
+
+
+def _exec(db_file: Path, sql: str) -> None:
+    import sqlite3
+
+    con = sqlite3.connect(db_file)
+    try:
+        con.execute(sql)
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_a_fresh_database_is_pristine(tmp_path: Path) -> None:
+    assert archive._db_is_pristine(_migrated_db(tmp_path))
+
+
+def test_a_default_user_without_a_layout_is_still_pristine(tmp_path: Path) -> None:
+    db_file = _migrated_db(tmp_path)
+    _exec(
+        db_file,
+        "INSERT INTO users (name, is_default, pii_aliases, created_at) "
+        "VALUES ('Default', 1, '[]', '2026-01-01T00:00:00Z')",
+    )
+    assert archive._db_is_pristine(db_file)
+
+
+def test_a_template_name_is_user_data(tmp_path: Path) -> None:
+    db_file = _migrated_db(tmp_path)
+    _exec(
+        db_file,
+        "INSERT INTO template_names (parser_id, display_name, updated_at) "
+        "VALUES ('generic_table', 'My statements', '2026-01-01T00:00:00Z')",
+    )
+    assert not archive._db_is_pristine(db_file)
+
+
+def test_a_saved_dashboard_layout_is_user_data(tmp_path: Path) -> None:
+    db_file = _migrated_db(tmp_path)
+    _exec(
+        db_file,
+        "INSERT INTO users (name, is_default, pii_aliases, dashboard_layout, created_at) "
+        "VALUES ('Default', 1, '[]', '{\"panels\": []}', '2026-01-01T00:00:00Z')",
+    )
+    assert not archive._db_is_pristine(db_file)

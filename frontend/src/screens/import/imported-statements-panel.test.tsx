@@ -90,6 +90,20 @@ function makeFetch(world: World) {
         : (world.reparse ?? { status: 202, body: { job_id: "job-1" } });
       return jsonResponse(answer.body, answer.status);
     }
+    if (url.includes("/attention-dismissals")) {
+      const id = /\/statements\/(\d+)\//.exec(url)?.[1];
+      const found = world.statements.find((r) => String(r.id) === id) as { attention: string[]; attention_dismissed?: string[] } | undefined;
+      if (!found) return jsonResponse({ detail: "not found" }, 404);
+      const code = method === "POST" ? (request.body as { code: string | null }).code : new URL(url).searchParams.get("code");
+      const [from, to] = method === "POST" ? [found.attention, (found.attention_dismissed ??= [])] : [(found.attention_dismissed ??= []), found.attention];
+      for (const c of code ? [code] : [...from]) {
+        if (from.includes(c)) {
+          from.splice(from.indexOf(c), 1);
+          to.push(c);
+        }
+      }
+      return jsonResponse(found);
+    }
     if (url.includes("/extractors")) {
       return world.candidates ? jsonResponse(world.candidates) : jsonResponse({ detail: "no" }, 404);
     }
@@ -556,6 +570,45 @@ describe("zero-row and attention display", () => {
   });
 });
 
+describe("dismissing attention flags", () => {
+  beforeEach(() => {
+    MockEventSource.instances = [];
+    vi.stubGlobal("EventSource", MockEventSource);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("dismisses one flag, lists it under 'dismissed' and restores it", async () => {
+    const { fn, calls } = makeFetch({
+      statements: [statement({ txn_count: 0, parsed_row_count: 12, attention: ["all_duplicates"], attention_dismissed: [] })],
+    });
+    await renderPanel(fn);
+    const row = await screen.findByTestId("imported-statement");
+    await userEvent.click(within(row).getByRole("button", { name: /^Dismiss: All 12 transactions/ }));
+    expect(calls.find((c) => c.method === "POST" && c.url.includes("/attention-dismissals"))?.body).toEqual({ code: "all_duplicates" });
+    await waitFor(() => expect(within(row).queryByTestId("attention-all_duplicates")).not.toBeInTheDocument());
+    const details = within(row).getByTestId("dismissed-attention");
+    expect(details).toHaveTextContent("1 dismissed");
+    await userEvent.click(within(details).getByRole("button", { name: /^Restore: All 12 transactions/ }));
+    expect(await within(row).findByTestId("attention-all_duplicates")).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "DELETE" && c.url.includes("code=all_duplicates"))).toBe(true);
+  });
+
+  it("offers Dismiss all when several flags show", async () => {
+    const { fn, calls } = makeFetch({
+      statements: [statement({ ...ZERO_ROW, attention: ["no_transactions", "pdf_missing"], pdf_missing: true, attention_dismissed: [] })],
+    });
+    await renderPanel(fn);
+    const row = await screen.findByTestId("imported-statement");
+    await userEvent.click(within(row).getByRole("button", { name: /^Dismiss all notes/ }));
+    expect(calls.find((c) => c.method === "POST" && c.url.includes("/attention-dismissals"))?.body).toEqual({ code: null });
+    await waitFor(() => expect(within(row).getByTestId("dismissed-attention")).toHaveTextContent("2 dismissed"));
+    expect(within(row).queryByText("No transactions found")).not.toBeInTheDocument();
+  });
+});
+
 describe("re-import panel: extractors, pages and data-loss protection", () => {
   beforeEach(() => {
     MockEventSource.instances = [];
@@ -1007,9 +1060,30 @@ describe("statement edit features", () => {
     expect(describeReimport({ inserted: 5, absorbed_manual: 1 } as never).notes[0]).toMatch(/1 hand-added transaction matched a row/);
   });
 
-  it("adds the sign-flip note only when the server suggests it", () => {
+  it("adds the sign-flip note from the server's active flag, and lists it as dismissed once dismissed", () => {
     expect(attentionNotes(statement() as never).map((n) => n.code)).not.toContain("sign_flip");
-    expect(attentionNotes(statement({ sign_flip_suggested: true }) as never).map((n) => n.code)).toContain("sign_flip");
+    expect(attentionNotes(statement({ attention: ["sign_flip"] }) as never).map((n) => n.code)).toContain("sign_flip");
+    const hidden = statement({ sign_flip_suggested: true, attention: [], attention_dismissed: ["sign_flip"] }) as never;
+    expect(attentionNotes(hidden).map((n) => n.code)).not.toContain("sign_flip");
+    expect(attentionNotes(hidden, "dismissed").map((n) => n.code)).toEqual(["sign_flip"]);
+  });
+
+  it("dismisses and restores the sign-flip note, keeps its re-import action, and includes it in Dismiss all", async () => {
+    const { fn } = makeFetch({
+      statements: [statement({ sign_flip_suggested: true, attention: ["sign_flip", "all_duplicates"], parsed_row_count: 3, txn_count: 0, attention_dismissed: [] })],
+    });
+    await renderPanel(fn);
+    const row = await screen.findByTestId("attention-sign_flip");
+    expect(within(row).getByRole("button", { name: /^Re-import .* with signs flipped/ })).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: /^Dismiss: .*sign/i }));
+    await waitFor(() => expect(screen.queryByTestId("attention-sign_flip")).not.toBeInTheDocument());
+    const details = screen.getByTestId("dismissed-attention");
+    expect(details).toHaveTextContent("1 dismissed");
+    await userEvent.click(within(details).getByRole("button", { name: /^Restore: .*sign/i }));
+    await waitFor(() => expect(screen.getByTestId("attention-sign_flip")).toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: /^Dismiss all notes/ }));
+    await waitFor(() => expect(screen.getByTestId("dismissed-attention")).toHaveTextContent("2 dismissed"));
+    expect(screen.queryByTestId("attention-sign_flip")).not.toBeInTheDocument();
   });
 
   it("shows counts, the Corrected badge, the add link and the card anchor", async () => {
@@ -1045,7 +1119,7 @@ describe("statement edit features", () => {
   });
 
   it("the sign-flip suggestion opens the re-import panel with the flip box ticked and sends flip_sign", async () => {
-    const { fn, calls } = makeFetch({ statements: [statement({ sign_flip_suggested: true, flip_sign: false })] });
+    const { fn, calls } = makeFetch({ statements: [statement({ sign_flip_suggested: true, attention: ["sign_flip"], flip_sign: false })] });
     await renderPanel(fn);
     await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf with signs flipped" }));
     const panel = screen.getByRole("region", { name: /Re-import chase-march.pdf/ });

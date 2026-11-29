@@ -49,6 +49,11 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
+from personal_finance_analyzer.ingest.table_engine import (
+    TableScan,
+    build_statement,
+    scan_document,
+)
 
 #: Below this many recognized transactions, the layout is not usable (§ P1-B item 5); the
 #: pipeline routes the statement to the layout mapper instead (§2d.2).
@@ -76,6 +81,21 @@ class _ColumnRoles:
     money_bands: tuple[Band, ...]
 
 
+def _header_pass_usable(scan: TableScan) -> bool:
+    """The header-anchored pass is trusted with `_MIN_TRANSACTIONS` rows, or with fewer when the
+    page has more structure than a bare header: section headings, a stacked header or a header
+    repeated per section (a sparse page of a longer statement)."""
+    if not scan.rows:
+        return False
+    if len(scan.rows) >= _MIN_TRANSACTIONS:
+        return True
+    return bool(
+        scan.section_headings
+        or len(scan.headers) > 1
+        or any(h.stack_height > 1 for h in scan.headers)
+    )
+
+
 class GenericTableParser:
     """Heuristic fallback parser: locates a transaction table by shape alone and recognizes a
     signed-amount column or a debit/credit(/balance) column group. Implements the
@@ -96,12 +116,50 @@ class GenericTableParser:
         try:
             bands = locate_table_bands(doc)
             total_data_rows = sum(kind == "data" for band in bands for kind in band.row_kinds)
+            if total_data_rows >= _MIN_TRANSACTIONS:
+                return 0.3
+            scan = scan_document(doc)
         except Exception:  # detect() must never raise (§3.1)
             return 0.0
-        return 0.3 if total_data_rows >= _MIN_TRANSACTIONS else 0.0
+        return 0.3 if _header_pass_usable(scan) else 0.0
 
     def parse(self, doc: ExtractedDoc) -> ParsedStatement:
-        """Parse ``doc`` heuristically.
+        """Parse ``doc`` heuristically: the row-shape pass first, then the header-anchored pass
+        (`table_engine`), which understands column labels, extra columns, month-name dates,
+        OCR spacing, wrapped descriptions, sections and sidebars. The result with more
+        transactions wins; on a tie the row-shape result is kept (existing behaviour).
+
+        Raises:
+            UnsupportedLayoutError: neither pass recognized at least one usable table.
+            ParserError: see `_parse_rows`.
+        """
+        legacy: ParsedStatement | None = None
+        legacy_error: Exception | None = None
+        try:
+            legacy = self._parse_rows(doc)
+        except (UnsupportedLayoutError, ParserError) as exc:
+            legacy_error = exc
+        modern: ParsedStatement | None = None
+        try:
+            settings = load_settings().ingest
+            scan = scan_document(doc, date_formats=settings.date_format_hints)
+            if _header_pass_usable(scan):
+                modern = build_statement(
+                    doc, scan, parser_id=self.id, currency=settings.default_currency
+                )
+        except (UnsupportedLayoutError, ParserError):
+            modern = None
+        if modern is not None and (
+            legacy is None or len(modern.transactions) > len(legacy.transactions)
+        ):
+            return modern
+        if legacy is not None:
+            return legacy
+        assert legacy_error is not None
+        raise legacy_error
+
+    def _parse_rows(self, doc: ExtractedDoc) -> ParsedStatement:
+        """The row-shape pass.
 
         Raises:
             UnsupportedLayoutError: fewer than 3 transactions were recognized.

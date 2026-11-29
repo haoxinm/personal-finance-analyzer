@@ -90,6 +90,17 @@ class UserUpdate(_Model):
     is_default: bool | None = None
 
 
+class DashboardLayout(_Model):
+    """A user's saved Overview layout. `layout` is opaque to the backend (the frontend owns its
+    shape and migrates old documents); it is only bounded in size. `null` = the default layout."""
+
+    layout: dict[str, Any] | None = None
+
+
+class DashboardLayoutUpdate(_Model):
+    layout: dict[str, Any]
+
+
 # --- Accounts ------------------------------------------------------------------------------------
 
 
@@ -127,7 +138,12 @@ MAX_CORRECTED_AMOUNT_MINOR = 100_000_000_000
 
 #: Why a parsed statement needs a second look (`Statement.attention`).
 StatementAttention = Literal[
-    "no_transactions", "all_duplicates", "reconciliation_mismatch", "layout_drift", "pdf_missing"
+    "no_transactions",
+    "all_duplicates",
+    "reconciliation_mismatch",
+    "layout_drift",
+    "pdf_missing",
+    "sign_flip",
 ]
 
 
@@ -165,6 +181,8 @@ class Statement(_Model):
     parsed_row_count: int | None = None
     #: What needs attention on a parsed statement (empty otherwise).
     attention: list[StatementAttention] = Field(default_factory=list)
+    #: Flags the user dismissed (still true, hidden from `attention` until their value changes).
+    attention_dismissed: list[StatementAttention] = Field(default_factory=list)
     #: The account's currency (`None` until imported).
     currency: str | None = None
     #: A PDF copy was recorded but is no longer in the documents folder (re-import is impossible
@@ -182,6 +200,13 @@ class Statement(_Model):
     excluded_count: int = 0
     #: The rows would reconcile if every amount were sign-flipped (re-import with `flip_sign`).
     sign_flip_suggested: bool = False
+
+
+class AttentionDismissal(_Model):
+    """`POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
+    statement currently shows when `code` is omitted."""
+
+    code: StatementAttention | None = None
 
 
 class StatementPatchResult(Statement):
@@ -705,6 +730,128 @@ class AnalyticsRow(_Model):
     avg_minor: int
 
 
+# --- Custom dashboard queries (`POST /analytics/query`) ------------------------------------------
+# The parsed form of a panel expression such as `sum(spend where category = Dining) / sum(spend) * 100
+# by month`; see `analytics/custom_query.py` for the semantics and the limits.
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class QueryCond(_StrictModel):
+    """`field op values`. Names (categories, users, accounts) are resolved by the server;
+    `amount` takes numbers in major units."""
+
+    field: Literal["category", "subcategory", "merchant", "user", "account", "amount"]
+    op: Literal["eq", "ne", "in", "not_in", "contains", "not_contains", "gt", "gte", "lt", "lte"]
+    values: list[str | float] = Field(min_length=1, max_length=50)
+
+
+class QueryNum(_StrictModel):
+    type: Literal["num"]
+    value: float
+
+
+class QueryAgg(_StrictModel):
+    type: Literal["agg"]
+    fn: Literal["sum", "avg", "count"]
+    metric: Literal["spend", "refunds", "txns"]
+    where: list[QueryCond] = Field(default_factory=list, max_length=16)
+
+
+class QueryBin(_StrictModel):
+    type: Literal["bin"]
+    op: Literal["+", "-", "*", "/"]
+    left: QueryNode
+    right: QueryNode
+
+
+QueryNode = Annotated[QueryNum | QueryAgg | QueryBin, Field(discriminator="type")]
+
+
+class CustomQueryBody(_StrictModel):
+    expr: QueryNode
+    group_by: list[
+        Literal[
+            "category",
+            "subcategory",
+            "merchant",
+            "user",
+            "account",
+            "day",
+            "week",
+            "month",
+            "quarter",
+            "year",
+        ]
+    ] = Field(default_factory=list, max_length=2)
+    where: list[QueryCond] = Field(default_factory=list, max_length=16)
+    top: int | None = Field(default=None, ge=1, le=100)
+    rollup: bool = False
+    #: `"user"`: rank the one non-time group within each user (needs `group_by` of that group plus
+    #: `"user"`), so `top` / `rollup` apply per user instead of across everyone.
+    partition_by: Literal["user"] | None = None
+
+
+class CustomQueryScope(_StrictModel):
+    """The dashboard's own filters; they bound every aggregate in the expression."""
+
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    user_ids: list[int] | None = Field(default=None, max_length=100)
+    account_ids: list[int] | None = Field(default=None, max_length=100)
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+def _check_expr_size(raw: object) -> None:
+    """Walk the raw (unvalidated) expression tree iteratively and bail out past `MAX_NODES`, so a
+    huge tree is rejected before pydantic builds a model for every node of it."""
+    from personal_finance_analyzer.analytics.custom_query import MAX_NODES
+
+    if not isinstance(raw, dict):
+        return
+    query = raw.get("query")
+    stack: list[object] = [query.get("expr")] if isinstance(query, dict) else []
+    count = 0
+    while stack:
+        node = stack.pop()
+        count += 1
+        if count > MAX_NODES:
+            raise ValueError(f"expression too large (max {MAX_NODES} terms)")
+        if isinstance(node, dict) and node.get("type") == "bin":
+            stack.append(node.get("left"))
+            stack.append(node.get("right"))
+
+
+class CustomQueryRequest(_StrictModel):
+    query: CustomQueryBody
+    scope: CustomQueryScope = Field(default_factory=CustomQueryScope)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bounded_expression(cls, data: Any) -> Any:
+        _check_expr_size(data)
+        return data
+
+
+class CustomQueryRow(_Model):
+    #: One entry per `group_by` key. `null` = no category; `"__other__"` = the rolled-up rest.
+    keys: list[str | None]
+    labels: list[str]
+    value: float | None
+
+
+class CustomQueryResult(_Model):
+    group_by: list[str]
+    #: `money` (minor units), `count`, `ratio` (a fraction), `percent` (0-100) or `number`.
+    unit: Literal["money", "count", "ratio", "percent", "number"]
+    currency: str
+    rows: list[CustomQueryRow]
+    #: Groups were dropped by `top` or the default cap.
+    truncated: bool
+
+
 class TopMerchantRow(_Model):
     merchant: str
     #: A friendlier label for `merchant` (a lowercase `merchant_key`): the most common
@@ -712,6 +859,8 @@ class TopMerchantRow(_Model):
     #: Local UI only — never egressed (`description_clean` is egress-eligible in general, but
     #: this endpoint never sends it anywhere else).
     display_name: str
+    #: The user this row belongs to; set only when asked for per-user rankings (`by_user`).
+    user: int | None = None
     total_minor: int
     txn_count: int
 
@@ -759,6 +908,25 @@ class IssuerUpdate(_Model):
     name: str | None = None
     match_terms: list[str] | None = None
     default_spec_id: int | None = None
+
+
+class ParserTemplate(_Model):
+    """`GET /api/parsers` row: a built-in extractor template. `id` is stable and issuer-free;
+    `display_name` is the user's own local label (`None` = unset); `default_label` describes the
+    shape."""
+
+    id: str
+    kind: Literal["parser"] = "parser"
+    default_label: str
+    display_name: str | None = None
+
+
+class ParserDisplayNameUpdate(_Model):
+    """`PUT /api/parsers/{id}/display-name`. Surrounding whitespace is trimmed; 1-80 characters."""
+
+    display_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+    ]
 
 
 class IssuerConflictDetail(_Model):
@@ -838,6 +1006,15 @@ class StatementPreviewWord(_Model):
     x1: float
     top: float
     bottom: float
+
+
+class StatementPageText(_Model):
+    """`GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for
+    reading amounts and dates when the thumbnail is too small. Local-only."""
+
+    page_number: int
+    char_count: int
+    text: str
 
 
 class StatementPreviewPage(_Model):

@@ -1,0 +1,47 @@
+{
+  "mask": "4321",
+  "period_end": null,
+  "period_start": null,
+  "section_totals": [],
+  "transactions": [
+    {
+      "amount_minor": -15042,
+      "currency": "USD",
+      "description": "AUTOPAY AUTO-PMT",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "payment_or_refund",
+      "posted_date": "2026-01-10",
+      "section": "Payments, Credits and Adjustments",
+      "transaction_date": null
+    },
+    {
+      "amount_minor": 2435,
+      "currency": "USD",
+      "description": "FIXTURE GAS 1097 SPRINGFIELD",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2025-12-19",
+      "section": "Promo Purchase-Offer 4 (9.990%)",
+      "transaction_date": "2025-12-19"
+    },
+    {
+      "amount_minor": 8790,
+      "currency": "USD",
+      "description": "SAMPLE OUTLET 55 SHELBYVILLE",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2025-12-30",
+      "section": "Promo Purchase-Offer 4 (9.990%)",
+      "transaction_date": "2025-12-28"
+    }
+  ]
+}

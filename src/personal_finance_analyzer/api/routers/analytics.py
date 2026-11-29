@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from personal_finance_analyzer.analytics import custom_query
 from personal_finance_analyzer.analytics.query import Granularity, GroupKey, SpendQuery, run_query
 from personal_finance_analyzer.api import schemas
 from personal_finance_analyzer.api.deps import SessionDep
@@ -164,7 +165,10 @@ def analytics_top_merchants(
     category_keys: Annotated[list[str] | None, Query()] = None,
     currency: str = "USD",
     limit: int = 20,
+    by_user: bool = False,
 ) -> list[schemas.TopMerchantRow]:
+    """Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`
+    merchants (rows carry `user`), so a per-user comparison needs one call, not one per user."""
     try:
         query = SpendQuery(
             user_ids=user_ids,
@@ -172,7 +176,7 @@ def analytics_top_merchants(
             date_from=date_from,
             date_to=date_to,
             granularity="all",
-            group_by=["merchant"],
+            group_by=["merchant", "user"] if by_user else ["merchant"],
             category_keys=category_keys,
             currency=currency,
         )
@@ -186,14 +190,81 @@ def analytics_top_merchants(
         key=lambda r: int(r["total_minor"]),  # type: ignore[call-overload]
         reverse=True,
     )
-    top_rows = ranked[: max(min(limit, 100), 1)]
+    cap = max(min(limit, 100), 1)
+    if by_user:
+        top_rows = []
+        taken: dict[object, int] = {}
+        for row in ranked:
+            if taken.get(row["user"], 0) < cap:
+                taken[row["user"]] = taken.get(row["user"], 0) + 1
+                top_rows.append(row)
+    else:
+        top_rows = ranked[:cap]
     display_names = crud.merchant_display_names(session, [str(row["merchant"]) for row in top_rows])
     return [
         schemas.TopMerchantRow(
             merchant=row["merchant"],
+            user=row.get("user"),
             display_name=display_names.get(str(row["merchant"]), str(row["merchant"])),
             total_minor=row["total_minor"],
             txn_count=row["txn_count"],
         )
         for row in top_rows
     ]
+
+
+def _node(node: schemas.QueryNum | schemas.QueryAgg | schemas.QueryBin) -> custom_query.Node:
+    if isinstance(node, schemas.QueryNum):
+        return custom_query.Num(node.value)
+    if isinstance(node, schemas.QueryAgg):
+        return custom_query.Agg(node.fn, node.metric, _conds(node.where))
+    return custom_query.Bin(node.op, _node(node.left), _node(node.right))
+
+
+def _conds(conds: list[schemas.QueryCond]) -> tuple[custom_query.Cond, ...]:
+    return tuple(custom_query.Cond(c.field, c.op, tuple(c.values)) for c in conds)
+
+
+@router.post("/analytics/query", response_model=schemas.CustomQueryResult)
+def analytics_query(
+    body: schemas.CustomQueryRequest, session: SessionDep
+) -> schemas.CustomQueryResult:
+    """Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is
+    untrusted: it is validated again here and bounded in size, groups and time. Every aggregate
+    runs through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound."""
+    query = custom_query.CustomQuery(
+        expr=_node(body.query.expr),
+        group_by=tuple(body.query.group_by),
+        where=_conds(body.query.where),
+        top=body.query.top,
+        rollup=body.query.rollup,
+        partition_by=body.query.partition_by,
+    )
+    scope = custom_query.Scope(
+        currency=body.scope.currency,
+        user_ids=body.scope.user_ids,
+        account_ids=body.scope.account_ids,
+        date_from=body.scope.date_from,
+        date_to=body.scope.date_to,
+    )
+    try:
+        result = custom_query.evaluate(
+            session,
+            query,
+            scope,
+            merchant_labels=lambda keys: crud.merchant_display_names(session, keys),
+        )
+    except custom_query.CustomQueryLimitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except custom_query.CustomQueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return schemas.CustomQueryResult(
+        group_by=list(result.group_by),
+        unit=result.unit,
+        currency=result.currency,
+        rows=[
+            schemas.CustomQueryRow(keys=list(r.keys), labels=list(r.labels), value=r.value)
+            for r in result.rows
+        ],
+        truncated=result.truncated,
+    )

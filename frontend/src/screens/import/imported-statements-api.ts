@@ -150,6 +150,44 @@ export function useDeleteStatement() {
   });
 }
 
+export type AttentionCode = NonNullable<components["schemas"]["Statement"]["attention"]>[number];
+
+/** `POST /statements/{id}/attention-dismissals`: hide one "needs attention" flag, or every flag
+ * showing when `code` is omitted. It shows again if its value changes. */
+export function useDismissAttention() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ statementId, code }: { statementId: number; code?: AttentionCode }) => {
+      const { data, error } = await apiClient.POST("/statements/{statement_id}/attention-dismissals", {
+        params: { path: { statement_id: statementId } },
+        body: { code: code ?? null },
+      });
+      throwIfError(error);
+      return data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+    },
+  });
+}
+
+/** `DELETE /statements/{id}/attention-dismissals`: undo a dismissal (all of them without `code`). */
+export function useRestoreAttention() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ statementId, code }: { statementId: number; code?: AttentionCode }) => {
+      const { data, error } = await apiClient.DELETE("/statements/{statement_id}/attention-dismissals", {
+        params: { path: { statement_id: statementId }, query: { code } },
+      });
+      throwIfError(error);
+      return data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+    },
+  });
+}
+
 export type StatementPatch = components["schemas"]["StatementPatch"];
 
 /** `PATCH /statements/{id}` with period / bank / account changes. Resolves with the result

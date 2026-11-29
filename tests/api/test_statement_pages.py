@@ -258,3 +258,44 @@ def test_concurrent_page_renders_do_not_crash(tmp_path: Path) -> None:
         t.join(120)
     assert not errors
     assert not any(t.is_alive() for t in threads)
+
+
+def test_page_text(client: TestClient, session: Session, tmp_path: Path) -> None:
+    sid = _staged_statement(session, tmp_path)
+    resp = client.get(f"/api/statements/{sid}/pages/2/text")
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "private, max-age=300"
+    body = resp.json()
+    assert body["page_number"] == 2
+    assert "COFFEE 12.34" in body["text"]
+    assert body["char_count"] > 0
+    assert client.get(f"/api/statements/{sid}/pages/9/text").status_code == 404
+    assert client.get(f"/api/statements/{sid}/pages/0/text").status_code == 404
+    assert client.get("/api/statements/99999/pages/1/text").status_code == 404
+
+
+def test_page_text_and_image_of_an_imported_statement(
+    client: TestClient, session: Session, tmp_path: Path
+) -> None:
+    """An already-imported statement reads from its kept copy: the re-import and add-transaction
+    viewers use these same endpoints."""
+    sid = _staged_statement(session, tmp_path)
+    _confirm_in_place(session, sid)
+    (staging_dir() / f"{session.get(Statement, sid).file_sha256}.pdf").unlink()  # type: ignore[union-attr]
+    assert client.get(f"/api/statements/{sid}/pages/2/text").json()["text"].count("COFFEE") == 1
+    assert client.get(f"/api/statements/{sid}/pages/1/image?width=1600").content.startswith(
+        b"\x89PNG"
+    )
+
+
+def test_page_text_pdf_not_found(client: TestClient, session: Session, tmp_path: Path) -> None:
+    sid = _staged_statement(session, tmp_path)
+    _confirm_in_place(session, sid)
+    statement = session.get(Statement, sid)
+    assert statement is not None
+    (staging_dir() / f"{statement.file_sha256}.pdf").unlink()
+    (documents_dir() / "Re" / "s.pdf").unlink()
+    for tail in ("text", "image"):
+        resp = client.get(f"/api/statements/{sid}/pages/1/{tail}")
+        assert resp.status_code == 404
+        assert resp.json()["detail"]["code"] == "pdf_not_found"

@@ -35,6 +35,7 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
+from personal_finance_analyzer.ingest.table_engine import statement_date_only_period
 
 #: Distinctive column phrase (§2c): present only in this layout's ACCOUNT ACTIVITY header.
 _MERCHANT_COLUMN_PHRASE = "Merchant Name or Transaction Description"
@@ -109,6 +110,10 @@ class LayoutBCreditParser:
             has_activity = "ACCOUNT ACTIVITY" in text.upper()
             has_column = bool(_ACTIVITY_HEADER_RE.search(text))
             if has_activity and has_column:
+                if statement_date_only_period(doc):
+                    # No printed period block but a Statement Date footer: an activity page
+                    # without its summary, which `layout_h_credit` reads.
+                    return 0.3
                 return 0.95
             if has_activity or has_column:
                 return 0.3

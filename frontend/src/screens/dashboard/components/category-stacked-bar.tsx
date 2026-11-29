@@ -75,7 +75,7 @@ export function CategoryStackedBar({
 
   return (
     <div
-      className="h-72 w-full"
+      className="h-full min-h-48 w-full"
       data-testid="category-stacked-bar"
       role="img"
       aria-label={`Stacked bar chart of spending by category over time: ${points.length} ${

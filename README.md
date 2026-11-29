@@ -110,6 +110,9 @@ counterpart except the layout mapper and the forecast.
   adjustable income growth, tax rate, spending growth, investment return, inflation, retirement and
   one-off events; built-in and saved presets; nominal or starting-year dollars. A deterministic
   illustration, not advice. See [docs/FORECAST.md](docs/FORECAST.md).
+- **Customizable Overview**: drag, resize, hide and add panels, including your own from a one-line
+  query such as `sum(spend where category = restaurant) / sum(spend) * 100`, with live preview and
+  templates. See [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
 ### Settings
 
@@ -586,7 +589,7 @@ looks off:
 
 ## Supported statement layouts
 
-Four built-in layouts, identified by structure (never by bank name — which bank issued a statement
+Nine built-in layouts, identified by structure (never by bank name — which bank issued a statement
 is separate, user-editable data):
 
 | Layout | Shape | Typical source |
@@ -595,6 +598,15 @@ is separate, user-editable data):
 | **B** — `layout_b_credit` | Two tables — an activity table plus a separate, non-transactional interest-charged table | Credit card |
 | **C** — `layout_c_credit` | Repeating column-header rows double as section delimiters, no explicit section headings | Credit card |
 | **D** — `layout_d_bank` | Separate debit/credit columns, a running balance on every row | Bank statement; also most **debit-card** activity |
+| **E** — `layout_e_credit` | Sectioned, dual-date, reference/account columns, header stacked over two lines | Credit card |
+| **F** — `layout_f_credit` | Sale/post-date stacked header, per-holder and promo sub-headings, rewards sidebar, year from the year-to-date heading | Credit card |
+| **G** — `layout_g_credit` | Per-holder sections with the header repeated under each, month-name dates | Credit card |
+| **H** — `layout_h_credit` | Activity page without a summary block, one date, period from the statement-date footer, OCR-tolerant | Credit card |
+| **I** — `layout_i_credit` | Category column, `MM/DD/YY` dates, `$ 200.00` amounts, wrapped reference lines | Credit card |
+
+Layouts E–I are the **seed templates** that ship with the app. Every template has a descriptive
+default label and can be given your own display name (Rules › Extractors › Templates); names stay
+local.
 
 **Debit cards have no dedicated layout.** Debit-card activity is either a bank statement (Layout D,
 or the generic parser's debit/credit-column mode) or a card-style statement with signed amounts

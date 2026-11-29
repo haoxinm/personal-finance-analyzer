@@ -41,3 +41,9 @@ export function userInitial(name: string): string {
 export function userAvatarClass(id: number): string {
   return AVATAR_PALETTE[slot(id)]!;
 }
+
+/** The user's colour for chart series, as an `hsl(var(--user-N))` string (same hue as the avatar,
+ * and themed through the CSS tokens so a theme switch recolours the chart). */
+export function userChartColor(id: number): string {
+  return `hsl(var(--user-${slot(id)}))`;
+}

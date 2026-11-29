@@ -121,8 +121,8 @@ describe("DashboardScreen", () => {
     expect(screen.getByTestId("trend-line")).toBeInTheDocument();
     expect(screen.getByTestId("top-merchants")).toBeInTheDocument();
     expect(screen.getByText("Corner Store")).toBeInTheDocument();
-    // Month-over-month: two periods present, so a delta renders.
-    expect(screen.getByTestId("month-over-month")).toBeInTheDocument();
+    // The comparison panel loads its two range totals, then renders a delta.
+    expect(await screen.findByTestId("month-over-month")).toBeInTheDocument();
     // Only one user: no per-user comparison card.
     expect(screen.queryByTestId("user-comparison")).not.toBeInTheDocument();
   });
@@ -257,6 +257,28 @@ describe("DashboardScreen", () => {
   describe("import attention hint", () => {
     const base = { "/users": [{ id: 1, name: "Alex", is_default: true }] };
     beforeEach(() => window.localStorage.clear());
+
+    it("does not count a statement whose flags were all dismissed", async () => {
+      mockGet({
+        ...base,
+        "/statements": [{ id: 1, status: "parsed", attention: [], attention_dismissed: ["reconciliation_mismatch", "layout_drift"] }],
+        "/watch/files": { items: [], total: 0 },
+      });
+      render(<DashboardScreen />, { wrapper });
+      await screen.findByText("No data yet");
+      expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    });
+
+    it("does not count a lone sign-flip note (only its reconciliation mismatch does)", async () => {
+      mockGet({
+        ...base,
+        "/statements": [{ id: 1, status: "parsed", attention: ["sign_flip"], attention_dismissed: [] }],
+        "/watch/files": { items: [], total: 0 },
+      });
+      render(<DashboardScreen />, { wrapper });
+      await screen.findByText("No data yet");
+      expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    });
 
     it("shows no hint when nothing needs attention", async () => {
       mockGet({ ...base, "/statements": [{ id: 1, status: "parsed", attention: [] }], "/watch/files": { items: [], total: 0 } });

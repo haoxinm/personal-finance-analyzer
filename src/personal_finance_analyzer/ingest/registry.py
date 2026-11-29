@@ -34,6 +34,35 @@ LEGACY_ENTRY_POINT_GROUP = "spend_analyzer.parsers"
 #: A parser must score strictly above this to be selected over the generic fallback.
 DETECT_THRESHOLD = 0.5
 
+#: Descriptive, shape-based default labels for the built-in templates (never an issuer name).
+#: A user may set their own display name per template (`GET/PUT/DELETE /api/parsers`); the stable
+#: id never changes.
+DEFAULT_LABELS: dict[str, str] = {
+    "layout_a_credit": "Sectioned credit card, dual dates, ref # columns",
+    "layout_b_credit": "Credit card, ACCOUNT ACTIVITY table + interest table, one date",
+    "layout_c_credit": "Credit card, repeating header rows, merchant category",
+    "layout_d_bank": "Bank / debit statement, debit and credit columns, running balance",
+    "layout_e_credit": "Sectioned credit card, dual dates, ref # columns, two-line header",
+    "layout_f_credit": "Credit card, sale/post dates, holder headings, rewards sidebar",
+    "layout_g_credit": "Credit card, per-holder sections, month-name dates",
+    "layout_h_credit": "Credit card activity page, one date, no summary block",
+    "layout_i_credit": "Credit card, category column, 2-digit-year dates",
+    "generic_table": "Generic table (auto-detect)",
+    "llm": "LLM",
+}
+
+
+def default_label(parser_id: str) -> str:
+    """The descriptive default label of ``parser_id``; an unknown (third-party) id is humanised."""
+    known = DEFAULT_LABELS.get(parser_id)
+    if known is not None:
+        return known
+    words = parser_id.split("_")
+    return " ".join(
+        w.upper() if len(w) == 1 else (w.capitalize() if i == 0 else w) for i, w in enumerate(words)
+    )
+
+
 #: Modules under `ingest.parsers` that are not scored layout parsers, so they never compete with
 #: the layout parsers for `select()` and are never double-counted as both "built-in" and
 #: "fallback".
