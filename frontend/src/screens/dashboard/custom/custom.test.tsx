@@ -244,3 +244,57 @@ describe("CustomPanelEditor", () => {
     expect(query).toHaveValue("count(txns) by merchant top 10");
   });
 });
+
+describe("CustomPanel in By user mode", () => {
+  const users = [
+    { id: 1, name: "Alex" },
+    { id: 2, name: "Sam" },
+  ];
+  const userRows = (rows: { keys: string[]; labels: string[]; value: number }[], group_by: string[]) => ({
+    data: { group_by, unit: "money", currency: "USD", truncated: false, rows },
+    error: undefined,
+  });
+  const bodyOf = (call: number) => (post.mock.calls[call] as [string, { body: { query: { group_by: string[] } } }])[1].body;
+
+  it("evaluates a plain number with an implicit `by user` group and lists each user", async () => {
+    post.mockResolvedValue(userRows([{ keys: ["1"], labels: ["Alex"], value: 12300 }], ["user"]));
+    wrap(
+      <CustomPanel
+        config={{ v: 1, title: "Total", expr: "sum(spend)", viz: "stat", options: {} }}
+        scope={scope}
+        splitUsers={users}
+      />,
+    );
+    const list = await screen.findByTestId("custom-stat-by-user");
+    expect(bodyOf(0).query.group_by).toEqual(["user"]);
+    expect(list).toHaveTextContent("Alex");
+    expect(list).toHaveTextContent("$123.00");
+    // Sam has no rows: zero, not missing.
+    expect(list).toHaveTextContent("Sam");
+    expect(list).toHaveTextContent("$0.00");
+  });
+
+  it("keeps the query as is, and says so, when there is no room for a user group", async () => {
+    post.mockResolvedValue(
+      userRows([{ keys: ["restaurant"], labels: ["Restaurant"], value: 500 }], ["category"]),
+    );
+    wrap(
+      <CustomPanel
+        config={{ v: 1, title: "Top", expr: "sum(spend) by category top 3", viz: "bar", options: {} }}
+        scope={scope}
+        vocab={vocab}
+        splitUsers={users}
+      />,
+    );
+    expect(await screen.findByTestId("custom-split-note")).toHaveTextContent(/shown combined/i);
+    expect(bodyOf(0).query.group_by).toEqual(["category"]);
+  });
+
+  it("does not touch the query without splitUsers (Combined mode)", async () => {
+    post.mockResolvedValue(statResult(100));
+    wrap(<CustomPanel config={{ v: 1, title: "T", expr: "sum(spend)", viz: "stat", options: {} }} scope={scope} />);
+    await screen.findByTestId("custom-stat");
+    expect(bodyOf(0).query.group_by).toEqual([]);
+    expect(screen.queryByTestId("custom-split-note")).not.toBeInTheDocument();
+  });
+});

@@ -30,11 +30,19 @@ export function useAccounts() {
   });
 }
 
-/** `GET /api/analytics/summary` grouped by `["period", "category"]` — feeds the stacked bar. */
-export function useCategoryBreakdown(filters: DashboardFilters, granularity: Granularity, enabled = true) {
+/** `GET /api/analytics/summary` grouped by `["period", "category"]` — feeds the stacked bar. With
+ * `byUser` it also groups by user (one call for every user, for the Overview's "By user" mode). */
+export function useCategoryBreakdown(
+  filters: DashboardFilters,
+  granularity: Granularity,
+  enabled = true,
+  byUser = false,
+) {
   return useQuery({
     enabled,
-    queryKey: ["dashboard", "category-breakdown", filters, granularity],
+    queryKey: byUser
+      ? ["dashboard", "category-breakdown", filters, granularity, "by-user"]
+      : ["dashboard", "category-breakdown", filters, granularity],
     queryFn: async () => {
       const { data, error } = await apiClient.GET("/analytics/summary", {
         params: {
@@ -44,7 +52,7 @@ export function useCategoryBreakdown(filters: DashboardFilters, granularity: Gra
             date_to: filters.dateTo,
             currency: filters.currency,
             granularity,
-            group_by: ["period", "category"],
+            group_by: byUser ? ["period", "category", "user"] : ["period", "category"],
           },
         },
       });
@@ -81,10 +89,10 @@ export function useUserBreakdown(filters: DashboardFilters, enabled: boolean) {
 
 /** `GET /api/analytics/timeseries` grouped by `["period"]` — feeds the trend line and the
  * trend charts. */
-export function useTrend(filters: DashboardFilters, granularity: Granularity, enabled = true) {
+export function useTrend(filters: DashboardFilters, granularity: Granularity, enabled = true, byUser = false) {
   return useQuery({
     enabled,
-    queryKey: ["dashboard", "trend", filters, granularity],
+    queryKey: byUser ? ["dashboard", "trend", filters, granularity, "by-user"] : ["dashboard", "trend", filters, granularity],
     queryFn: async () => {
       const { data, error } = await apiClient.GET("/analytics/timeseries", {
         params: {
@@ -94,7 +102,7 @@ export function useTrend(filters: DashboardFilters, granularity: Granularity, en
             date_to: filters.dateTo,
             currency: filters.currency,
             granularity,
-            group_by: ["period"],
+            group_by: byUser ? ["period", "user"] : ["period"],
           },
         },
       });
@@ -107,10 +115,12 @@ export function useTrend(filters: DashboardFilters, granularity: Granularity, en
 /** One range's total spend: `GET /api/analytics/summary` with `granularity: "all"` for exactly
  * `[from, to]` (inclusive), reusing the generic range support rather than a bespoke endpoint.
  * The rows (one per period bucket and currency) are summed by the caller. */
-export function useRangeTotal(filters: DashboardFilters, from: string, to: string, enabled = true) {
+export function useRangeTotal(filters: DashboardFilters, from: string, to: string, enabled = true, byUser = false) {
   return useQuery({
     enabled,
-    queryKey: ["dashboard", "range-total", filters.userIds, filters.currency, from, to],
+    queryKey: byUser
+      ? ["dashboard", "range-total", filters.userIds, filters.currency, from, to, "by-user"]
+      : ["dashboard", "range-total", filters.userIds, filters.currency, from, to],
     queryFn: async () => {
       const { data, error } = await apiClient.GET("/analytics/summary", {
         params: {
@@ -120,7 +130,7 @@ export function useRangeTotal(filters: DashboardFilters, from: string, to: strin
             date_to: to,
             currency: filters.currency,
             granularity: "all",
-            group_by: ["period"],
+            group_by: byUser ? ["period", "user"] : ["period"],
           },
         },
       });
@@ -130,11 +140,14 @@ export function useRangeTotal(filters: DashboardFilters, from: string, to: strin
   });
 }
 
-/** `GET /api/analytics/top-merchants`, ranked server-side (§3.12). */
-export function useTopMerchants(filters: DashboardFilters, limit = 8, enabled = true) {
+/** `GET /api/analytics/top-merchants`, ranked server-side (§3.12). With `byUser`, `limit` applies per
+ * user and each row carries its `user`. */
+export function useTopMerchants(filters: DashboardFilters, limit = 8, enabled = true, byUser = false) {
   return useQuery({
     enabled,
-    queryKey: ["dashboard", "top-merchants", filters, limit],
+    queryKey: byUser
+      ? ["dashboard", "top-merchants", filters, limit, "by-user"]
+      : ["dashboard", "top-merchants", filters, limit],
     queryFn: async () => {
       const { data, error } = await apiClient.GET("/analytics/top-merchants", {
         params: {
@@ -144,6 +157,7 @@ export function useTopMerchants(filters: DashboardFilters, limit = 8, enabled = 
             date_to: filters.dateTo,
             currency: filters.currency,
             limit,
+            ...(byUser ? { by_user: true } : {}),
           },
         },
       });

@@ -1,0 +1,78 @@
+/**
+ * "By user" mode for custom panels: the panel's own query gets an extra `by user` group (so one
+ * request returns every user's figures), when the query has room for it. The result is then drawn
+ * with one series per user, or as a per-user list for a single number.
+ */
+import { TIME_GROUPS, type QueryAst } from "./lang";
+import type { CustomQueryResult, CustomQueryRow } from "./format";
+import type { SplitUser } from "../split";
+
+export type SplitPlan =
+  /** The query already groups by user: nothing to add, the series just take user colours. */
+  | { kind: "already" }
+  /** Evaluate with `withUserGroup(ast)`. */
+  | { kind: "implicit" }
+  /** Not possible: show the combined result with this note. */
+  | { kind: "impossible"; reason: string };
+
+const isTime = (g: string) => (TIME_GROUPS as readonly string[]).includes(g);
+
+/** Whether (and how) a query can be split by user. */
+export function planSplit(ast: QueryAst): SplitPlan {
+  const groups = ast.group_by ?? [];
+  if (groups.includes("user")) return { kind: "already" };
+  if (groups.length >= 2) {
+    return { kind: "impossible", reason: "this query already groups by two things, so there is no room to split by user" };
+  }
+  if (groups.some((g) => !isTime(g)) && (ast.top != null || ast.rollup)) {
+    return { kind: "impossible", reason: "a top / rollup query ranks its groups across all users, so it can't be split by user" };
+  }
+  return { kind: "implicit" };
+}
+
+/** The query with `user` added as its last group. */
+export function withUserGroup(ast: QueryAst): QueryAst {
+  return { ...ast, group_by: [...(ast.group_by ?? []), "user"] };
+}
+
+export interface UserCell {
+  user: SplitUser;
+  /** `null`: no figure (an average of nothing, a ratio over zero). */
+  value: number | null;
+}
+
+/** One value per included user for a result grouped by `user` only (a split single number). A user
+ * with no rows counts as 0 for amounts and counts, and has no figure for averages and ratios. */
+export function valuesByUser(result: CustomQueryResult, users: readonly SplitUser[]): UserCell[] {
+  const byId = new Map<string, number | null>();
+  for (const row of result.rows) byId.set(row.keys[row.keys.length - 1] ?? "", row.value);
+  const zeroFill = result.unit === "money" || result.unit === "count";
+  return users.map((user) => {
+    const key = String(user.id);
+    return { user, value: byId.has(key) ? (byId.get(key) ?? null) : zeroFill ? 0 : null };
+  });
+}
+
+export interface UserGroupRows {
+  user: SplitUser;
+  /** The user's rows, still carrying the first group's key and label. */
+  rows: CustomQueryRow[];
+}
+
+/** The rows of a result whose last group is `user`, partitioned per included user (users with no
+ * rows get an empty list) and ranked by value, largest first. */
+export function rowsByUser(result: CustomQueryResult, users: readonly SplitUser[]): UserGroupRows[] {
+  return users.map((user) => ({
+    user,
+    rows: result.rows
+      .filter((r) => r.keys[r.keys.length - 1] === String(user.id))
+      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity)),
+  }));
+}
+
+/** Previous-period values keyed by user id text, for per-user deltas. */
+export function previousByUser(result: CustomQueryResult | undefined): Record<string, number | null> {
+  const out: Record<string, number | null> = {};
+  for (const row of result?.rows ?? []) out[row.keys[row.keys.length - 1] ?? ""] = row.value;
+  return out;
+}

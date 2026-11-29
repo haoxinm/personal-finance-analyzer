@@ -111,6 +111,11 @@ export function UserBar({
               disabled={!compareSupported}
               aria-describedby={compareSupported ? undefined : compareHelpId}
               aria-pressed={false}
+              title={
+                compareSupported
+                  ? "Compare: two side-by-side pages, one per user. (For each user's data in the same charts, use By user on the Overview.)"
+                  : undefined
+              }
               onClick={() => onCompareToggle(true)}
             >
               Compare

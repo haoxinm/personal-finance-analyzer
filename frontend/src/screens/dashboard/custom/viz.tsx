@@ -31,11 +31,16 @@ import { CHART_OUTFLOW, colorByIndex, colorMapForKeys, stableColorMap } from "..
 import { formatValue, type CustomQueryResult, type ResultUnit } from "./format";
 import type { VizType } from "./lang";
 import { pivot, type Series } from "./shape";
+import type { SplitUser } from "../split";
+import { PiesByUser, StatByUser, ToplistsByUser } from "./viz-split";
+import { userChartColor } from "@/components/primitives/user-colors";
 
 export interface Comparison {
   value: number | null;
   /** e.g. "Oct 1–31". */
   label: string;
+  /** "By user" mode: the previous figure per user, keyed by user id. */
+  values?: Record<string, number | null>;
 }
 
 export interface VizProps {
@@ -45,6 +50,9 @@ export interface VizProps {
   comparison?: Comparison;
   /** Taxonomy order of category keys, so a category keeps the colour it has in the other charts. */
   categoryOrder?: readonly string[];
+  /** "By user" mode: the result was grouped by an extra, last `user` group (see `planSplit`); these
+   * are the users to show, drawn as one series / list / pie per user. */
+  splitUsers?: readonly SplitUser[];
 }
 
 const GROUP_TITLES: Record<string, string> = {
@@ -65,7 +73,9 @@ function seriesColors(
   unit: ResultUnit,
   categorySeries: boolean,
   categoryOrder: readonly string[],
+  userSeries = false,
 ): Map<string, string> {
+  if (userSeries) return new Map(series.map((s) => [s.key, userChartColor(Number(s.key))]));
   if (series.length === 1) return new Map([[series[0]!.key, unit === "money" ? CHART_OUTFLOW : colorByIndex(5)]]);
   if (categorySeries) {
     const colors = stableColorMap(
@@ -85,8 +95,9 @@ function seriesColors(
 
 /** Renders a query result as the chosen visualization. A shape the visualization cannot show
  * (a pie of two groups, a number of many) falls back to a table rather than an empty chart. */
-export function Viz({ result, viz, currency, comparison, categoryOrder = [] }: VizProps) {
-  const dims = result.group_by.length;
+export function Viz({ result, viz, currency, comparison, categoryOrder = [], splitUsers }: VizProps) {
+  // With an implicit user split the panel's own shape is the result minus that last group.
+  const dims = result.group_by.length - (splitUsers ? 1 : 0);
   const fits =
     viz === "stat" ? dims === 0 : viz === "pie" || viz === "toplist" ? dims === 1 : dims > 0 || viz === "table";
   const effective: VizType = fits ? viz : dims === 0 ? "stat" : "table";
@@ -102,6 +113,14 @@ export function Viz({ result, viz, currency, comparison, categoryOrder = [] }: V
   }
 
   let body: React.ReactNode;
+  const bySplit = splitUsers && (effective === "stat" || effective === "pie" || effective === "toplist");
+  if (bySplit && effective === "stat") {
+    body = <StatByUser result={result} users={splitUsers} currency={currency} comparison={comparison} />;
+  } else if (bySplit && effective === "pie") {
+    body = <PiesByUser result={result} users={splitUsers} currency={currency} categoryOrder={categoryOrder} />;
+  } else if (bySplit) {
+    body = <ToplistsByUser result={result} users={splitUsers} currency={currency} />;
+  } else
   switch (effective) {
     case "stat":
       body = <StatViz result={result} currency={currency} comparison={comparison} />;
@@ -186,11 +205,11 @@ function CartesianViz({
   currency: string;
   categoryOrder: readonly string[];
 }) {
-  const { series, data } = React.useMemo(() => pivot(result), [result]);
+  const { series, data, seriesBy } = React.useMemo(() => pivot(result), [result]);
   const seriesIsCategory = result.group_by.length === 2 && result.group_by.some((g) => g === "category");
   const colors = React.useMemo(
-    () => seriesColors(series, result.unit, seriesIsCategory, categoryOrder),
-    [series, result.unit, seriesIsCategory, categoryOrder],
+    () => seriesColors(series, result.unit, seriesIsCategory, categoryOrder, seriesBy === "user"),
+    [series, result.unit, seriesIsCategory, categoryOrder, seriesBy],
   );
   const fmt = (v: number | null) => formatValue(result.unit, v, currency);
   const tick = (v: number) => formatValue(result.unit, v, currency, true);
