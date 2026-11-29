@@ -9,7 +9,8 @@ import { lastDays, localToday } from "./dates";
 import { panelTitle, parseCustomConfig, type CustomConfig } from "./config";
 import { parseQuery, type QueryAst, type Vocabulary } from "./lang";
 import type { SplitUser } from "../split";
-import { planSplit, previousByUser, withUserGroup } from "./split";
+import { NaturalHeight } from "../layout/natural-height";
+import { isContentSized, planSplit, previousByUser, splitQuery } from "./split";
 import { useCustomQuery, type CustomScope } from "./use-custom-query";
 import { Viz, type Comparison } from "./viz";
 
@@ -41,8 +42,8 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today, split
   const ast: QueryAst | null = query?.ok ? query.ast : null;
 
   const plan = splitUsers && ast ? planSplit(ast) : null;
-  const implicit = plan?.kind === "implicit";
-  const queryAst: QueryAst | null = ast && implicit ? withUserGroup(ast) : ast;
+  const implicit = plan?.kind === "implicit" || plan?.kind === "partitioned";
+  const queryAst: QueryAst | null = ast && plan ? splitQuery(ast, plan) : ast;
 
   const compareOn = cfg?.viz === "stat" && cfg.options.compare;
   const pinned = cfg?.options.pinnedDays ?? null;
@@ -92,18 +93,23 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today, split
             ...(implicit ? { values: previousByUser(previous.data) } : {}),
           }
         : undefined;
+    // Lists, tables and per-user figures have a height of their own: the grid grows the panel to
+    // fit them. Charts fill the box they are given, so they are not measured.
+    const sized = isContentSized(cfg!.viz, plan);
+    const viz = (
+      <Viz
+        result={current.data}
+        viz={cfg!.viz}
+        currency={scope.currency}
+        comparison={cmp}
+        categoryOrder={categoryOrder}
+        splitUsers={implicit ? splitUsers : undefined}
+        partitioned={plan?.kind === "partitioned"}
+      />
+    );
     body = (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="min-h-0 flex-1">
-          <Viz
-            result={current.data}
-            viz={cfg!.viz}
-            currency={scope.currency}
-            comparison={cmp}
-            categoryOrder={categoryOrder}
-            splitUsers={implicit ? splitUsers : undefined}
-          />
-        </div>
+        <div className="min-h-0 flex-1">{sized ? <NaturalHeight>{viz}</NaturalHeight> : viz}</div>
         {plan?.kind === "impossible" ? (
           <p className="mt-2 text-xs text-muted-foreground" data-testid="custom-split-note">
             Shown combined for all selected users: {plan.reason}.

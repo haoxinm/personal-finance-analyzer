@@ -31,8 +31,10 @@ import { UserComparison } from "./components/user-comparison";
 import { CustomPanelEditor } from "./custom/editor-dialog";
 import { BLANK_CONFIG, TEMPLATES, panelTitle, parseCustomConfig, sizeForViz, toRecord, type CustomConfig } from "./custom/config";
 import { CustomPanel } from "./custom/panel";
-import type { Vocabulary } from "./custom/lang";
+import { parseQuery, type Vocabulary } from "./custom/lang";
+import { isContentSized, planSplit } from "./custom/split";
 import { DashboardGrid } from "./layout/grid";
+import { NaturalHeight } from "./layout/natural-height";
 import { useContainerWidth } from "./layout/use-container-width";
 import {
   PANEL_DEFS,
@@ -398,15 +400,17 @@ export default function DashboardScreen() {
               <CardTitle>This period vs. last</CardTitle>
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              <MonthOverMonth
-                filters={filters}
-                dateFrom={params.dateFrom}
-                dateTo={params.dateTo}
-                currency={currency}
-                enabled={ready}
-                users={splitActive ? splitUsers : undefined}
-                totalLabel={splitUsers.length < scopeUsers.length ? "Total (selected users)" : "Total"}
-              />
+              <NaturalHeight>
+                <MonthOverMonth
+                  filters={filters}
+                  dateFrom={params.dateFrom}
+                  dateTo={params.dateTo}
+                  currency={currency}
+                  enabled={ready}
+                  users={splitActive ? splitUsers : undefined}
+                  totalLabel={splitUsers.length < scopeUsers.length ? "Total (selected users)" : "Total"}
+                />
+              </NaturalHeight>
             </CardContent>
           </Card>
         );
@@ -417,16 +421,18 @@ export default function DashboardScreen() {
               <CardTitle>Top merchants</CardTitle>
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              {splitActive ? (
-                <TopMerchantsByUser
-                  rows={topMerchantsQuery.data ?? []}
-                  users={splitUsers}
-                  currency={currency}
-                  limit={splitUsers.length > 2 ? 3 : 5}
-                />
-              ) : (
-                <TopMerchants rows={topMerchantsQuery.data ?? []} currency={currency} />
-              )}
+              <NaturalHeight>
+                {splitActive ? (
+                  <TopMerchantsByUser
+                    rows={topMerchantsQuery.data ?? []}
+                    users={splitUsers}
+                    currency={currency}
+                    limit={splitUsers.length > 2 ? 3 : 5}
+                  />
+                ) : (
+                  <TopMerchants rows={topMerchantsQuery.data ?? []} currency={currency} />
+                )}
+              </NaturalHeight>
             </CardContent>
           </Card>
         );
@@ -437,11 +443,13 @@ export default function DashboardScreen() {
               <CardTitle>By user</CardTitle>
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              {userBreakdownQuery.isLoading ? (
-                <LoadingState rows={2} />
-              ) : (
-                <UserComparison totals={userTotals} users={users} currency={currency} />
-              )}
+              <NaturalHeight>
+                {userBreakdownQuery.isLoading ? (
+                  <LoadingState rows={2} />
+                ) : (
+                  <UserComparison totals={userTotals} users={users} currency={currency} />
+                )}
+              </NaturalHeight>
             </CardContent>
           </Card>
         );
@@ -471,7 +479,7 @@ export default function DashboardScreen() {
       case "custom": {
         const cfg = parseCustomConfig(item.config);
         if (!cfg.ok) return 120;
-        return cfg.config.viz === "stat" ? 140 : cfg.config.viz === "table" || cfg.config.viz === "toplist" ? 200 : 300;
+        return cfg.config.viz === "stat" ? 140 : cfg.config.viz === "table" || cfg.config.viz === "toplist" ? 200 : 340;
       }
     }
   }
@@ -481,7 +489,10 @@ export default function DashboardScreen() {
     if (item.type === "category-spend" || item.type === "trend") return true;
     if (item.type !== "custom") return false;
     const cfg = parseCustomConfig(item.config);
-    return cfg.ok && !["stat", "table", "toplist"].includes(cfg.config.viz);
+    if (!cfg.ok) return false;
+    if (cfg.config.viz === "stat") return false;
+    const query = splitActive ? parseQuery(cfg.config.expr, vocab) : null;
+    return !isContentSized(cfg.config.viz, query?.ok ? planSplit(query.ast) : null);
   }
 
   const anyError = categoryQuery.error ?? trendQuery.error ?? topMerchantsQuery.error;

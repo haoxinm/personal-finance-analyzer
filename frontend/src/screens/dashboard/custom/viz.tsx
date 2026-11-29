@@ -32,6 +32,8 @@ import { formatValue, type CustomQueryResult, type ResultUnit } from "./format";
 import type { VizType } from "./lang";
 import { pivot, type Series } from "./shape";
 import type { SplitUser } from "../split";
+import { useContainerWidth } from "../layout/use-container-width";
+import { isDenseSplitSeries, maxTicksForWidth, splitSeriesKind, xTickInterval } from "../split";
 import { PiesByUser, StatByUser, ToplistsByUser } from "./viz-split";
 import { userChartColor } from "@/components/primitives/user-colors";
 
@@ -53,6 +55,10 @@ export interface VizProps {
   /** "By user" mode: the result was grouped by an extra, last `user` group (see `planSplit`); these
    * are the users to show, drawn as one series / list / pie per user. */
   splitUsers?: readonly SplitUser[];
+  /** The groups were ranked within each user (`top` / `rollup` with `partition_by: "user"`), so
+   * each user has their own ranking and a shared axis would mix different groups: drawn as one
+   * ranked list (or pie) per user whatever the chart type. */
+  partitioned?: boolean;
 }
 
 const GROUP_TITLES: Record<string, string> = {
@@ -95,7 +101,7 @@ function seriesColors(
 
 /** Renders a query result as the chosen visualization. A shape the visualization cannot show
  * (a pie of two groups, a number of many) falls back to a table rather than an empty chart. */
-export function Viz({ result, viz, currency, comparison, categoryOrder = [], splitUsers }: VizProps) {
+export function Viz({ result, viz, currency, comparison, categoryOrder = [], splitUsers, partitioned = false }: VizProps) {
   // With an implicit user split the panel's own shape is the result minus that last group.
   const dims = result.group_by.length - (splitUsers ? 1 : 0);
   const fits =
@@ -113,7 +119,12 @@ export function Viz({ result, viz, currency, comparison, categoryOrder = [], spl
   }
 
   let body: React.ReactNode;
-  const bySplit = splitUsers && (effective === "stat" || effective === "pie" || effective === "toplist");
+  const bySplit =
+    splitUsers &&
+    (effective === "stat" ||
+      effective === "pie" ||
+      effective === "toplist" ||
+      (partitioned && effective !== "table"));
   if (bySplit && effective === "stat") {
     body = <StatByUser result={result} users={splitUsers} currency={currency} comparison={comparison} />;
   } else if (bySplit && effective === "pie") {
@@ -196,7 +207,7 @@ function StatViz({ result, currency, comparison }: Pick<VizProps, "result" | "cu
 
 function CartesianViz({
   result,
-  viz,
+  viz: requested,
   currency,
   categoryOrder,
 }: {
@@ -206,6 +217,8 @@ function CartesianViz({
   categoryOrder: readonly string[];
 }) {
   const { series, data, seriesBy } = React.useMemo(() => pivot(result), [result]);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const boxWidth = useContainerWidth(boxRef);
   const seriesIsCategory = result.group_by.length === 2 && result.group_by.some((g) => g === "category");
   const colors = React.useMemo(
     () => seriesColors(series, result.unit, seriesIsCategory, categoryOrder, seriesBy === "user"),
@@ -214,6 +227,10 @@ function CartesianViz({
   const fmt = (v: number | null) => formatValue(result.unit, v, currency);
   const tick = (v: number) => formatValue(result.unit, v, currency, true);
   const timeAxis = result.group_by.some((g) => ["day", "week", "month", "quarter", "year"].includes(g));
+  // Many periods x several users (a "By user" split): grouped bars are slivers, so use lines.
+  const userSeries = seriesBy === "user" && timeAxis;
+  const viz = userSeries ? splitSeriesKind(requested, data.length, series.length) : requested;
+  const dense = userSeries && isDenseSplitSeries(data.length, series.length);
   // One group that is not time (categories, merchants) reads best as horizontal bars.
   const horizontal = viz === "bar" && !timeAxis && series.length === 1;
   const multi = series.length > 1;
@@ -221,8 +238,8 @@ function CartesianViz({
     ...CHART_TOOLTIP_PROPS,
     formatter: (value: number, name: string) => [fmt(value), name === "value" ? "Value" : name],
   };
-  const margin = { top: 8, right: 8, bottom: 0, left: 8 };
-  const xAxis = <XAxis dataKey="x" {...CHART_AXIS_PROPS} interval="preserveStartEnd" minTickGap={12} />;
+  const margin = { top: 8, right: dense ? 40 : 8, bottom: 0, left: 8 };
+  const xAxis = <XAxis dataKey="x" {...CHART_AXIS_PROPS} interval={dense ? xTickInterval(data.length, maxTicksForWidth(boxWidth)) : "preserveStartEnd"} minTickGap={12} />;
   const yAxis = <YAxis tickFormatter={tick} width={72} {...CHART_AXIS_PROPS} />;
   const legend = multi ? <Legend wrapperStyle={CHART_LEGEND_STYLE} /> : null;
   const named = (s: Series) => ({ dataKey: s.key, name: s.label, stroke: colors.get(s.key), fill: colors.get(s.key) });
@@ -237,7 +254,7 @@ function CartesianViz({
         <Tooltip {...tooltip} cursor={CHART_LINE_CURSOR} />
         {legend}
         {series.map((s) => (
-          <Line key={s.key} {...named(s)} fill={undefined} type="monotone" strokeWidth={2} dot={data.length < 25} connectNulls isAnimationActive={false} />
+          <Line key={s.key} {...named(s)} fill={undefined} type="monotone" strokeWidth={2} dot={data.length < 25 && !dense} connectNulls isAnimationActive={false} />
         ))}
       </LineChart>
     );
@@ -282,13 +299,24 @@ function CartesianViz({
   }
 
   const summary = `${viz} chart, ${data.length} ${data.length === 1 ? "point" : "points"}${multi ? `, ${series.length} series` : ""}`;
-  return (
-    <div className="h-full min-h-40 w-full" role="img" aria-label={summary} data-testid="custom-chart">
+  const box = (
+    <div ref={boxRef} className="h-full min-h-40 w-full" role="img" aria-label={summary} data-testid="custom-chart">
       <ResponsiveContainer width="100%" height="100%">
         {chart}
       </ResponsiveContainer>
     </div>
   );
+  if (viz !== requested) {
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-1">
+        <div className="min-h-0 flex-1">{box}</div>
+        <p className="text-xs text-muted-foreground" data-testid="custom-dense-note">
+          Shown as lines: {data.length} periods for {series.length} users are too many bars to read.
+        </p>
+      </div>
+    );
+  }
+  return box;
 }
 
 function PieViz({ result, currency, categoryOrder }: { result: CustomQueryResult; currency: string; categoryOrder: readonly string[] }) {

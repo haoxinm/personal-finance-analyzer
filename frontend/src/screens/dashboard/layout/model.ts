@@ -177,6 +177,37 @@ export function resizeItem(items: readonly LayoutItem[], id: string, w: number, 
   );
 }
 
+/** Most rows a panel may grow to fit its content (display only). */
+export const MAX_GROWN_ROWS = 40;
+
+/** Grid rows needed to show `px` of content (rows are `ROW_HEIGHT` tall with `GRID_GAP` between). */
+export function rowsForHeight(px: number): number {
+  if (!Number.isFinite(px) || px <= 0) return 0;
+  return Math.ceil((px + GRID_GAP) / (ROW_HEIGHT + GRID_GAP));
+}
+
+/**
+ * The layout as displayed when panels report the height their content needs (`naturalPx`, by item
+ * id): each panel is at least its saved height and grows to fit, then everything is re-compacted so
+ * what is below moves down. Display only: the saved layout is never changed, a panel never shrinks
+ * below its saved `h`, and one that reports nothing keeps it. Returns the input when nothing grows.
+ */
+export function growToContent(
+  items: readonly LayoutItem[],
+  naturalPx: Readonly<Record<string, number>>,
+): LayoutItem[] {
+  let grew = false;
+  const grown = items.map((item) => {
+    const px = naturalPx[item.id];
+    if (px === undefined) return item;
+    const needed = Math.min(rowsForHeight(px), MAX_GROWN_ROWS);
+    if (needed <= item.h) return item;
+    grew = true;
+    return { ...item, h: needed };
+  });
+  return grew ? compact(grown) : [...items];
+}
+
 /** The lowest occupied row edge, i.e. how many rows the layout needs. */
 export function layoutRows(items: readonly LayoutItem[]): number {
   return items.reduce((max, i) => Math.max(max, i.y + i.h), 0);

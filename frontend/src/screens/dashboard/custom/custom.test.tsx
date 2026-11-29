@@ -274,20 +274,47 @@ describe("CustomPanel in By user mode", () => {
     expect(list).toHaveTextContent("$0.00");
   });
 
-  it("keeps the query as is, and says so, when there is no room for a user group", async () => {
+  it("ranks a top query within each user and draws one ranked list per user", async () => {
+    post.mockResolvedValue(
+      userRows(
+        [
+          { keys: ["restaurant", "1"], labels: ["Restaurant", "Alex"], value: 500 },
+          { keys: ["__other__", "1"], labels: ["Other", "Alex"], value: 900 },
+          { keys: ["grocery", "2"], labels: ["Grocery", "Sam"], value: 300 },
+        ],
+        ["category", "user"],
+      ),
+    );
+    wrap(
+      <CustomPanel
+        config={{ v: 1, title: "Top", expr: "sum(spend) by category top 3 rollup", viz: "bar", options: {} }}
+        scope={scope}
+        vocab={vocab}
+        splitUsers={users}
+      />,
+    );
+    const lists = await screen.findByTestId("custom-toplist-by-user");
+    expect(screen.queryByTestId("custom-split-note")).toBeNull();
+    const body = bodyOf(0).query as unknown as { group_by: string[]; top: number; rollup: boolean; partition_by: string };
+    expect(body).toMatchObject({ group_by: ["category", "user"], top: 3, rollup: true, partition_by: "user" });
+    expect(lists).toHaveTextContent("Alex");
+    expect(lists).toHaveTextContent("Grocery");
+  });
+
+  it("keeps the query as is, and says so, when it already groups by two things", async () => {
     post.mockResolvedValue(
       userRows([{ keys: ["restaurant"], labels: ["Restaurant"], value: 500 }], ["category"]),
     );
     wrap(
       <CustomPanel
-        config={{ v: 1, title: "Top", expr: "sum(spend) by category top 3", viz: "bar", options: {} }}
+        config={{ v: 1, title: "Top", expr: "sum(spend) by month, category top 3", viz: "bar", options: {} }}
         scope={scope}
         vocab={vocab}
         splitUsers={users}
       />,
     );
     expect(await screen.findByTestId("custom-split-note")).toHaveTextContent(/shown combined/i);
-    expect(bodyOf(0).query.group_by).toEqual(["category"]);
+    expect(bodyOf(0).query.group_by).toEqual(["month", "category"]);
   });
 
   it("does not touch the query without splitUsers (Combined mode)", async () => {
