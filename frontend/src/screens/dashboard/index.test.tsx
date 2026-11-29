@@ -121,8 +121,8 @@ describe("DashboardScreen", () => {
     expect(screen.getByTestId("trend-line")).toBeInTheDocument();
     expect(screen.getByTestId("top-merchants")).toBeInTheDocument();
     expect(screen.getByText("Corner Store")).toBeInTheDocument();
-    // Month-over-month: two periods present, so a delta renders.
-    expect(screen.getByTestId("month-over-month")).toBeInTheDocument();
+    // The comparison panel loads its two range totals, then renders a delta.
+    expect(await screen.findByTestId("month-over-month")).toBeInTheDocument();
     // Only one user: no per-user comparison card.
     expect(screen.queryByTestId("user-comparison")).not.toBeInTheDocument();
   });

@@ -35,12 +35,10 @@ import {
 } from "./hooks";
 import {
   buildCategoryDrillParams,
-  computeMonthOverMonthDelta,
   defaultCategoryLabel,
   detectOtherCurrencies,
   distinctCategories,
   pivotByCategory,
-  toTrendPoints,
   totalsByUser,
 } from "./logic";
 
@@ -97,8 +95,6 @@ export default function DashboardScreen() {
     [accountsQuery.data, currency],
   );
 
-  const trendPoints = React.useMemo(() => toTrendPoints(trendQuery.data ?? []), [trendQuery.data]);
-  const monthOverMonth = React.useMemo(() => computeMonthOverMonthDelta(trendPoints), [trendPoints]);
   const userTotals = React.useMemo(() => totalsByUser(userBreakdownQuery.data ?? []), [userBreakdownQuery.data]);
 
   const [categoryChart, setCategoryChart] = usePersistentChoice<(typeof CATEGORY_CHART_TYPES)[number]>(
@@ -264,7 +260,13 @@ export default function DashboardScreen() {
               <CardTitle>This period vs. last</CardTitle>
             </CardHeader>
             <CardContent>
-              <MonthOverMonth delta={monthOverMonth} currency={currency} />
+              <MonthOverMonth
+                filters={filters}
+                dateFrom={params.dateFrom}
+                dateTo={params.dateTo}
+                currency={currency}
+                enabled={ready}
+              />
             </CardContent>
           </Card>
 

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   OTHER_KEY,
   buildCategoryDrillParams,
-  computeMonthOverMonthDelta,
+  computePeriodDelta,
+  sumTotals,
   defaultCategoryLabel,
   detectOtherCurrencies,
   distinctCategories,
@@ -95,20 +96,14 @@ describe("toTrendPoints", () => {
   });
 });
 
-describe("computeMonthOverMonthDelta", () => {
-  it("returns null with fewer than two periods", () => {
-    expect(computeMonthOverMonthDelta([])).toBeNull();
-    expect(computeMonthOverMonthDelta([{ period: "2025-01", totalMinor: 100 }])).toBeNull();
+describe("computePeriodDelta / sumTotals", () => {
+  it("sums signed totals", () => {
+    expect(sumTotals([])).toBe(0);
+    expect(sumTotals([{ total_minor: 100 }, { total_minor: -30 }])).toBe(70);
   });
 
-  it("computes the delta between the two most recent periods", () => {
-    const delta = computeMonthOverMonthDelta([
-      { period: "2025-01", totalMinor: 100 },
-      { period: "2025-02", totalMinor: 150 },
-    ]);
-    expect(delta).toEqual({
-      currentPeriod: "2025-02",
-      previousPeriod: "2025-01",
+  it("computes an increase", () => {
+    expect(computePeriodDelta(150, 100)).toEqual({
       currentMinor: 150,
       previousMinor: 100,
       deltaMinor: 50,
@@ -117,31 +112,15 @@ describe("computeMonthOverMonthDelta", () => {
   });
 
   it("handles a decrease", () => {
-    const delta = computeMonthOverMonthDelta([
-      { period: "2025-01", totalMinor: 200 },
-      { period: "2025-02", totalMinor: 100 },
-    ]);
-    expect(delta?.deltaMinor).toBe(-100);
-    expect(delta?.deltaPct).toBeCloseTo(-0.5);
+    const delta = computePeriodDelta(100, 200);
+    expect(delta.deltaMinor).toBe(-100);
+    expect(delta.deltaPct).toBeCloseTo(-0.5);
   });
 
   it("returns a null percentage when the previous period totalled zero", () => {
-    const delta = computeMonthOverMonthDelta([
-      { period: "2025-01", totalMinor: 0 },
-      { period: "2025-02", totalMinor: 100 },
-    ]);
-    expect(delta?.deltaPct).toBeNull();
-    expect(delta?.deltaMinor).toBe(100);
-  });
-
-  it("sorts out-of-order input before picking the two most recent", () => {
-    const delta = computeMonthOverMonthDelta([
-      { period: "2025-03", totalMinor: 300 },
-      { period: "2025-01", totalMinor: 100 },
-      { period: "2025-02", totalMinor: 200 },
-    ]);
-    expect(delta?.currentPeriod).toBe("2025-03");
-    expect(delta?.previousPeriod).toBe("2025-02");
+    const delta = computePeriodDelta(100, 0);
+    expect(delta.deltaPct).toBeNull();
+    expect(delta.deltaMinor).toBe(100);
   });
 });
 
