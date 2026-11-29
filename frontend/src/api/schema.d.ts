@@ -731,7 +731,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Analytics Top Merchants */
+        /**
+         * Analytics Top Merchants
+         * @description Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`
+         *     merchants (rows carry `user`), so a per-user comparison needs one call, not one per user.
+         */
         get: operations["analytics_top_merchants_api_analytics_top_merchants_get"];
         put?: never;
         post?: never;
@@ -4954,6 +4958,8 @@ export interface components {
             merchant: string;
             /** Display Name */
             display_name: string;
+            /** User */
+            user?: number | null;
             /** Total Minor */
             total_minor: number;
             /** Txn Count */
@@ -6837,6 +6843,7 @@ export interface operations {
                 category_keys?: string[] | null;
                 currency?: string;
                 limit?: number;
+                by_user?: boolean;
             };
             header?: never;
             path?: never;

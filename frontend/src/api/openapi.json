@@ -3157,6 +3157,7 @@
           "analytics"
         ],
         "summary": "Analytics Top Merchants",
+        "description": "Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`\nmerchants (rows carry `user`), so a per-user comparison needs one call, not one per user.",
         "operationId": "analytics_top_merchants_api_analytics_top_merchants_get",
         "parameters": [
           {
@@ -3268,6 +3269,16 @@
               "type": "integer",
               "default": 20,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "by_user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "By User"
             }
           }
         ],
@@ -16210,6 +16221,17 @@
           "display_name": {
             "type": "string",
             "title": "Display Name"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
           },
           "total_minor": {
             "type": "integer",

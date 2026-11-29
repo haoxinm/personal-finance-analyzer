@@ -125,3 +125,93 @@ def test_top_merchants_display_name_prefers_the_most_common_merchant_canonical(
     rows = response.json()
     shell_row = next(r for r in rows if r["merchant"] == "shell")
     assert shell_row["display_name"] == "Shell Oil Co."
+
+
+def _add_second_user(session: Session) -> tuple[int, int]:
+    """A second user with one card and two merchants (one shared with Alex); returns both ids."""
+    alex = session.query(User).one()
+    issuer = session.query(Issuer).one()
+    sam = User(name="Sam")
+    session.add(sam)
+    session.flush()
+    account = Account(
+        user_id=sam.id, issuer_id=issuer.id, account_type="credit", display_name="Sam card"
+    )
+    session.add(account)
+    session.flush()
+    statement = Statement(
+        account_id=account.id,
+        file_sha256="e" * 64,
+        original_name="s2.pdf",
+        status="parsed",
+        ingested_at=utcnow_iso(),
+    )
+    session.add(statement)
+    session.flush()
+    for i, (merchant, amount) in enumerate([("Shell", 2500), ("Costco", 9000), ("Etsy", 700)]):
+        session.add(
+            Transaction(
+                statement_id=statement.id,
+                account_id=account.id,
+                user_id=sam.id,
+                posted_date="2026-01-07",
+                description_raw=merchant,
+                description_clean=merchant,
+                merchant_key=merchant.lower(),
+                amount_minor=amount,
+                currency="USD",
+                kind="purchase",
+                is_spend=True,
+                dedupe_hash=f"sam-hash{i}",
+                created_at=utcnow_iso(),
+                updated_at=utcnow_iso(),
+            )
+        )
+    session.commit()
+    return alex.id, sam.id
+
+
+def test_analytics_summary_groups_by_user(client: TestClient, session: Session) -> None:
+    _seed(session)
+    alex, sam = _add_second_user(session)
+    rows = client.get(
+        "/api/analytics/summary", params={"group_by": ["period", "user"], "granularity": "month"}
+    ).json()
+    assert {(r["period"], r["user"]): r["total_minor"] for r in rows} == {
+        ("2026-01", alex): 6000,
+        ("2026-01", sam): 12200,
+    }
+
+
+def test_analytics_summary_by_user_respects_user_ids(client: TestClient, session: Session) -> None:
+    _seed(session)
+    alex, _sam = _add_second_user(session)
+    rows = client.get(
+        "/api/analytics/summary", params={"group_by": ["user"], "user_ids": [alex]}
+    ).json()
+    assert [(r["user"], r["total_minor"]) for r in rows] == [(alex, 6000)]
+
+
+def test_top_merchants_by_user_ranks_each_user_separately(
+    client: TestClient, session: Session
+) -> None:
+    _seed(session)
+    alex, sam = _add_second_user(session)
+    rows = client.get("/api/analytics/top-merchants", params={"by_user": True, "limit": 2}).json()
+    per_user: dict[int, list[tuple[str, int]]] = {}
+    for row in rows:
+        per_user.setdefault(row["user"], []).append((row["merchant"], row["total_minor"]))
+    # Each user keeps their own top 2; Shell appears for both with their own totals.
+    assert per_user == {
+        alex: [("shell", 5000), ("trader joes", 1000)],
+        sam: [("costco", 9000), ("shell", 2500)],
+    }
+    assert rows[0]["display_name"]
+
+
+def test_top_merchants_without_by_user_has_no_user(client: TestClient, session: Session) -> None:
+    _seed(session)
+    _add_second_user(session)
+    rows = client.get("/api/analytics/top-merchants").json()
+    assert all(row["user"] is None for row in rows)
+    assert next(r for r in rows if r["merchant"] == "shell")["total_minor"] == 7500

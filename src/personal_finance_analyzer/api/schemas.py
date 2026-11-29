@@ -830,6 +830,8 @@ class TopMerchantRow(_Model):
     #: Local UI only — never egressed (`description_clean` is egress-eligible in general, but
     #: this endpoint never sends it anywhere else).
     display_name: str
+    #: The user this row belongs to; set only when asked for per-user rankings (`by_user`).
+    user: int | None = None
     total_minor: int
     txn_count: int
 
