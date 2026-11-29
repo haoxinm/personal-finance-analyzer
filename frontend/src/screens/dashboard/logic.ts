@@ -64,36 +64,25 @@ export function toTrendPoints(rows: readonly AnalyticsRow[]): TrendPoint[] {
     .sort((a, b) => a.period.localeCompare(b.period));
 }
 
-export interface MonthOverMonthDelta {
-  currentPeriod: string;
-  previousPeriod: string;
+export interface PeriodDelta {
   currentMinor: number;
   previousMinor: number;
   deltaMinor: number;
-  /** `null` when the previous period totalled exactly zero — a percentage change is undefined,
-   * not infinite or zero, so callers must render a dash rather than a misleading number. */
+  /** `null` when the previous period totalled exactly zero: a percentage change is undefined,
+   * not infinite or zero, so callers must render a note rather than a misleading number. */
   deltaPct: number | null;
 }
 
-/** The most recent period-over-period change in the trend series. Needs at least two periods;
- * returns `null` otherwise (a single-period or empty series has nothing to compare). */
-export function computeMonthOverMonthDelta(
-  points: readonly TrendPoint[],
-): MonthOverMonthDelta | null {
-  if (points.length < 2) return null;
-  const sorted = [...points].sort((a, b) => a.period.localeCompare(b.period));
-  const current = sorted[sorted.length - 1]!;
-  const previous = sorted[sorted.length - 2]!;
-  const deltaMinor = current.totalMinor - previous.totalMinor;
-  const deltaPct = previous.totalMinor === 0 ? null : deltaMinor / Math.abs(previous.totalMinor);
-  return {
-    currentPeriod: current.period,
-    previousPeriod: previous.period,
-    currentMinor: current.totalMinor,
-    previousMinor: previous.totalMinor,
-    deltaMinor,
-    deltaPct,
-  };
+/** Sums every row's signed total (rows of one range, however they are grouped). */
+export function sumTotals(rows: readonly Pick<AnalyticsRow, "total_minor">[]): number {
+  return rows.reduce((sum, row) => sum + row.total_minor, 0);
+}
+
+/** The change from the comparison range's total to the current range's total. */
+export function computePeriodDelta(currentMinor: number, previousMinor: number): PeriodDelta {
+  const deltaMinor = currentMinor - previousMinor;
+  const deltaPct = previousMinor === 0 ? null : deltaMinor / Math.abs(previousMinor);
+  return { currentMinor, previousMinor, deltaMinor, deltaPct };
 }
 
 export interface UserTotal {

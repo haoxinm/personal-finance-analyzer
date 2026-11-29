@@ -80,7 +80,7 @@ export function useUserBreakdown(filters: DashboardFilters, enabled: boolean) {
 }
 
 /** `GET /api/analytics/timeseries` grouped by `["period"]` — feeds the trend line and the
- * month-over-month delta. */
+ * trend charts. */
 export function useTrend(filters: DashboardFilters, granularity: Granularity, enabled = true) {
   return useQuery({
     enabled,
@@ -94,6 +94,32 @@ export function useTrend(filters: DashboardFilters, granularity: Granularity, en
             date_to: filters.dateTo,
             currency: filters.currency,
             granularity,
+            group_by: ["period"],
+          },
+        },
+      });
+      throwIfError(error);
+      return data ?? [];
+    },
+  });
+}
+
+/** One range's total spend: `GET /api/analytics/summary` with `granularity: "all"` for exactly
+ * `[from, to]` (inclusive), reusing the generic range support rather than a bespoke endpoint.
+ * The rows (one per period bucket and currency) are summed by the caller. */
+export function useRangeTotal(filters: DashboardFilters, from: string, to: string, enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: ["dashboard", "range-total", filters.userIds, filters.currency, from, to],
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET("/analytics/summary", {
+        params: {
+          query: {
+            user_ids: filters.userIds,
+            date_from: from,
+            date_to: to,
+            currency: filters.currency,
+            granularity: "all",
             group_by: ["period"],
           },
         },
