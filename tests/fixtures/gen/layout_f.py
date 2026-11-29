@@ -26,7 +26,15 @@ _SIDEBAR = [
 
 class LayoutFBuilder:
     layout_id = "layout_f_credit"
-    variants = ("normal", "multiline", "fx", "refund_and_payment", "malformed", "no_summary")
+    variants = (
+        "normal",
+        "multiline",
+        "fx",
+        "refund_and_payment",
+        "malformed",
+        "no_summary",
+        "centered_header",
+    )
 
     def build(self, out_dir: Path, *, variant: str, seed: int) -> dict[str, Any]:
         payments: list[tuple[date | None, date, str, int]] = [
@@ -55,11 +63,16 @@ class LayoutFBuilder:
         def amt(v: int) -> str:
             return "N/A" if malformed else money(v, dollar=True)
 
+        # "centered_header": the label is centred over a wide column, so the row text starts
+        # well left of the label's own x position.
+        desc_label = (
+            "Description".center(_W[2] - 2) if variant == "centered_header" else "Description"
+        )
         body += ["CARDHOLDER SUMMARY", "Card ending in 4321", "New Charges   $112.25", ""]
         body += ["ACCOUNT SUMMARY"]
         body += [
             fmt(["Sale", "Post", "", ""], _W, _A),
-            fmt(["Date", "Date", "Description", "Amount"], _W, "lllr"),
+            fmt(["Date", "Date", desc_label, "Amount"], _W, "lllr"),
         ]
         body.append("Payments, Credits and Adjustments")
         for sale, post, desc, v in payments:

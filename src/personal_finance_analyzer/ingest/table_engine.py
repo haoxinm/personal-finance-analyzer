@@ -618,6 +618,7 @@ def _read_data_row(
     amounts: dict[str, tuple[int, bool]] = {}
     text_by_role: dict[int, list[str]] = {}
     cols = header.columns
+    desc_idx = next((i for i, c in enumerate(cols) if c.role == "description"), None)
     for word in rest:
         if is_money_token(word.text):
             col, dist = _nearest_money_col(word, money_cols)
@@ -627,6 +628,10 @@ def _read_data_row(
                     amounts[col.role] = value
                     continue
         idx = max((i for i, c in enumerate(cols) if word.x0 >= c.x0 - 3.0), default=0)
+        # The description band runs from the end of the date column(s) to the next column, not
+        # from the header label's own x0 (labels are often centred or offset from the text).
+        if desc_idx is not None and idx < desc_idx and cols[idx].role in _DATE_ROLES:
+            idx = desc_idx
         text_by_role.setdefault(idx, []).append(word.text)
 
     amount_minor = _row_amount(amounts, scan)

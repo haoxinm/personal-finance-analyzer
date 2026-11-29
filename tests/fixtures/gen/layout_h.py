@@ -39,6 +39,7 @@ class LayoutHBuilder:
         "malformed",
         "no_summary",
         "ocr_spacing",
+        "centered_header",
     )
 
     def build(self, out_dir: Path, *, variant: str, seed: int) -> dict[str, Any]:
@@ -63,6 +64,11 @@ class LayoutHBuilder:
         ocr = variant == "ocr_spacing"
         extras = variant != "no_summary"
 
+        # "centered_header": the long label is centred over the column and row text starts well
+        # left of it (right after the date column).
+        desc_label = "Merchant Name or Transaction Description"
+        if variant == "centered_header":
+            desc_label = desc_label.center(_W[1])
         lines = [
             "Manage your account online at: example.invalid/help",
             "",
@@ -71,7 +77,7 @@ class LayoutHBuilder:
             "",
             "ACCOUNT ACTIVITY",
             fmt(["Date of", "", ""], _W, "lll"),
-            fmt(["Transaction", "Merchant Name or Transaction Description", "$ Amount"], _W, "llr"),
+            fmt(["Transaction", desc_label, "$ Amount"], _W, "llr"),
         ]
         txns: list[dict[str, Any]] = []
 
