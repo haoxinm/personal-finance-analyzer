@@ -4,24 +4,12 @@ import { LoadingState } from "@/components/primitives/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-import { computePeriodComparison, formatRange, type IsoRange } from "../period-comparison";
+import { computePeriodComparison, formatRange } from "../period-comparison";
+import { lastDays, localToday } from "./dates";
 import { panelTitle, parseCustomConfig, type CustomConfig } from "./config";
 import { parseQuery, type QueryAst, type Vocabulary } from "./lang";
 import { useCustomQuery, type CustomScope } from "./use-custom-query";
 import { Viz, type Comparison } from "./viz";
-
-export function localToday(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-/** The last `days` days up to and including `today`. */
-export function lastDays(days: number, today: string): IsoRange {
-  const [y, m, d] = today.split("-").map(Number);
-  const end = Date.UTC(y!, m! - 1, d!);
-  return { from: new Date(end - (days - 1) * 86_400_000).toISOString().slice(0, 10), to: today };
-}
 
 export interface CustomPanelProps {
   /** The layout item's saved `config`. */
@@ -41,6 +29,7 @@ export interface CustomPanelProps {
 export function CustomPanel({ config, scope, vocab, enabled = true, today }: CustomPanelProps) {
   const todayIso = today ?? localToday();
   const title = panelTitle(config);
+  const categoryOrder = React.useMemo(() => vocab?.categories.map((c) => c.key) ?? [], [vocab]);
   const parsed = React.useMemo(() => parseCustomConfig(config), [config]);
   const cfg: CustomConfig | null = parsed.ok ? parsed.config : null;
   const query = React.useMemo(() => (cfg ? parseQuery(cfg.expr, vocab) : null), [cfg, vocab]);
@@ -90,7 +79,7 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today }: Cus
       comparison && !previous.error
         ? { value: previous.data?.rows[0]?.value ?? null, label: formatRange(comparison.previous, todayIso) }
         : undefined;
-    body = <Viz result={current.data} viz={cfg!.viz} currency={scope.currency} comparison={cmp} />;
+    body = <Viz result={current.data} viz={cfg!.viz} currency={scope.currency} comparison={cmp} categoryOrder={categoryOrder} />;
   }
 
   return (

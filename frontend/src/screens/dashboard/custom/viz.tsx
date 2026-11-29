@@ -27,7 +27,7 @@ import {
 } from "@/lib/chart-theme";
 import { cn } from "@/utils";
 
-import { CHART_OUTFLOW, colorByIndex, colorMapForKeys } from "../chart-colors";
+import { CHART_OUTFLOW, colorByIndex, colorMapForKeys, stableColorMap } from "../chart-colors";
 import { formatValue, type CustomQueryResult, type ResultUnit } from "./format";
 import type { VizType } from "./lang";
 import { pivot, type Series } from "./shape";
@@ -43,6 +43,8 @@ export interface VizProps {
   viz: VizType;
   currency: string;
   comparison?: Comparison;
+  /** Taxonomy order of category keys, so a category keeps the colour it has in the other charts. */
+  categoryOrder?: readonly string[];
 }
 
 const GROUP_TITLES: Record<string, string> = {
@@ -58,8 +60,21 @@ const GROUP_TITLES: Record<string, string> = {
   year: "Year",
 };
 
-function seriesColors(series: readonly Series[], unit: ResultUnit): Map<string, string> {
+function seriesColors(
+  series: readonly Series[],
+  unit: ResultUnit,
+  categorySeries: boolean,
+  categoryOrder: readonly string[],
+): Map<string, string> {
   if (series.length === 1) return new Map([[series[0]!.key, unit === "money" ? CHART_OUTFLOW : colorByIndex(5)]]);
+  if (categorySeries) {
+    const colors = stableColorMap(
+      series.filter((s) => s.key !== "__other__").map((s) => s.key),
+      categoryOrder,
+    );
+    colors.set("__other__", "hsl(var(--chart-slate))");
+    return colors;
+  }
   const colors = colorMapForKeys(
     series.filter((s) => s.key !== "__other__").map((s) => s.key),
     true,
@@ -70,7 +85,7 @@ function seriesColors(series: readonly Series[], unit: ResultUnit): Map<string, 
 
 /** Renders a query result as the chosen visualization. A shape the visualization cannot show
  * (a pie of two groups, a number of many) falls back to a table rather than an empty chart. */
-export function Viz({ result, viz, currency, comparison }: VizProps) {
+export function Viz({ result, viz, currency, comparison, categoryOrder = [] }: VizProps) {
   const dims = result.group_by.length;
   const fits =
     viz === "stat" ? dims === 0 : viz === "pie" || viz === "toplist" ? dims === 1 : dims > 0 || viz === "table";
@@ -98,10 +113,10 @@ export function Viz({ result, viz, currency, comparison }: VizProps) {
       body = <TopListViz result={result} currency={currency} />;
       break;
     case "pie":
-      body = <PieViz result={result} currency={currency} />;
+      body = <PieViz result={result} currency={currency} categoryOrder={categoryOrder} />;
       break;
     default:
-      body = <CartesianViz result={result} viz={effective} currency={currency} />;
+      body = <CartesianViz result={result} viz={effective} currency={currency} categoryOrder={categoryOrder} />;
   }
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" data-testid="custom-viz" data-viz={effective}>
@@ -164,13 +179,19 @@ function CartesianViz({
   result,
   viz,
   currency,
+  categoryOrder,
 }: {
   result: CustomQueryResult;
   viz: Exclude<VizType, "stat" | "table" | "toplist" | "pie">;
   currency: string;
+  categoryOrder: readonly string[];
 }) {
   const { series, data } = React.useMemo(() => pivot(result), [result]);
-  const colors = React.useMemo(() => seriesColors(series, result.unit), [series, result.unit]);
+  const seriesIsCategory = result.group_by.length === 2 && result.group_by.some((g) => g === "category");
+  const colors = React.useMemo(
+    () => seriesColors(series, result.unit, seriesIsCategory, categoryOrder),
+    [series, result.unit, seriesIsCategory, categoryOrder],
+  );
   const fmt = (v: number | null) => formatValue(result.unit, v, currency);
   const tick = (v: number) => formatValue(result.unit, v, currency, true);
   const timeAxis = result.group_by.some((g) => ["day", "week", "month", "quarter", "year"].includes(g));
@@ -222,7 +243,7 @@ function CartesianViz({
         <YAxis type="category" dataKey="x" width={120} interval={0} tickFormatter={(v: string) => (v.length > 18 ? `${v.slice(0, 17)}…` : v)} {...CHART_AXIS_PROPS} />
         <Tooltip {...tooltip} />
         {series.map((s) => (
-          <Bar key={s.key} {...named(s)} stroke={undefined} radius={[0, 3, 3, 0]} isAnimationActive={false} />
+          <Bar key={s.key} {...named(s)} stroke={undefined} radius={[0, 3, 3, 0]} maxBarSize={28} isAnimationActive={false} />
         ))}
       </BarChart>
     );
@@ -251,10 +272,11 @@ function CartesianViz({
   );
 }
 
-function PieViz({ result, currency }: { result: CustomQueryResult; currency: string }) {
+function PieViz({ result, currency, categoryOrder }: { result: CustomQueryResult; currency: string; categoryOrder: readonly string[] }) {
+  const catColors = result.group_by[0] === "category" ? stableColorMap(result.rows.map((r) => r.keys[0] ?? ""), categoryOrder) : null;
   const slices = result.rows
     .filter((r) => r.value !== null && r.value > 0)
-    .map((r, i) => ({ key: r.keys[0] ?? "∅", label: r.labels[0] ?? "", value: r.value as number, color: r.keys[0] === "__other__" ? "hsl(var(--chart-slate))" : colorByIndex(i) }));
+    .map((r, i) => ({ key: r.keys[0] ?? "∅", label: r.labels[0] ?? "", value: r.value as number, color: r.keys[0] === "__other__" ? "hsl(var(--chart-slate))" : (catColors?.get(r.keys[0] ?? "") ?? colorByIndex(i)) }));
   const total = slices.reduce((sum, s) => sum + s.value, 0);
   if (slices.length === 0) {
     return <EmptyState title="Nothing to show" description="A pie needs groups with a value above zero." className="h-full p-6" />;

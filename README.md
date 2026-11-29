@@ -110,6 +110,9 @@ counterpart except the layout mapper and the forecast.
   adjustable income growth, tax rate, spending growth, investment return, inflation, retirement and
   one-off events; built-in and saved presets; nominal or starting-year dollars. A deterministic
   illustration, not advice. See [docs/FORECAST.md](docs/FORECAST.md).
+- **Customizable Overview**: drag, resize, hide and add panels, including your own from a one-line
+  query such as `sum(spend where category = restaurant) / sum(spend) * 100`, with live preview and
+  templates. See [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
 ### Settings
 

@@ -90,35 +90,28 @@ def seeded(session: Session) -> dict[str, int]:
     session.add(statement)
     session.flush()
     base = (alex, accounts, statement)
+
+    def row(
+        amount: int, category: tuple[str, str] | None, merchant: str, **extra: Any
+    ) -> dict[str, Any]:
+        return {"amount_minor": amount, "category": category, "merchant_key": merchant, **extra}
+
     rows: list[dict[str, Any]] = [
-        dict(amount_minor=5000, category=("restaurant", "dine_in"), merchant_key="chipotle"),
-        dict(amount_minor=2500, category=("restaurant", "delivery"), merchant_key="doordash"),
-        dict(
-            amount_minor=12000, category=("grocery", "wholesale_clubs"), merchant_key="costco whse"
-        ),
-        dict(amount_minor=4000, category=("grocery", "grocery_stores"), merchant_key="trader joes"),
-        dict(
-            amount_minor=8000,
-            category=("grocery", "wholesale_clubs"),
-            merchant_key="costco whse",
-            posted_date="2026-02-10",
-        ),
-        dict(
-            amount_minor=3000,
-            category=("restaurant", "dine_in"),
-            merchant_key="chipotle",
-            posted_date="2026-02-03",
-            account=1,
-        ),
-        dict(
-            amount_minor=-1500,
+        row(5000, ("restaurant", "dine_in"), "chipotle"),
+        row(2500, ("restaurant", "delivery"), "doordash"),
+        row(12000, ("grocery", "wholesale_clubs"), "costco whse"),
+        row(4000, ("grocery", "grocery_stores"), "trader joes"),
+        row(8000, ("grocery", "wholesale_clubs"), "costco whse", posted_date="2026-02-10"),
+        row(3000, ("restaurant", "dine_in"), "chipotle", posted_date="2026-02-03", account=1),
+        row(
+            -1500,
+            ("grocery", "grocery_stores"),
+            "trader joes",
             kind="refund",
-            category=("grocery", "grocery_stores"),
-            merchant_key="trader joes",
             posted_date="2026-02-12",
         ),
-        dict(amount_minor=700, merchant_key="mystery shop", posted_date="2026-02-14"),
-        dict(amount_minor=99999, category=("restaurant", "dine_in"), merchant_key="ghost"),
+        row(700, None, "mystery shop", posted_date="2026-02-14"),
+        row(99999, ("restaurant", "dine_in"), "ghost"),
     ]
     for i, kw in enumerate(rows):
         txn = add_txn(session, base, i, **kw)

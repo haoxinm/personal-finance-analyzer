@@ -83,6 +83,13 @@ export function toRecord(config: CustomConfig): Record<string, unknown> {
   return { ...config, options: { ...config.options } };
 }
 
+/** Grid size (columns, rows) a new panel of this visualization starts at. */
+export function sizeForViz(viz: VizType): { w: number; h: number } {
+  if (viz === "stat") return { w: 4, h: 4 };
+  if (viz === "stacked") return { w: 12, h: 8 };
+  return { w: 6, h: 6 };
+}
+
 export interface PanelTemplate {
   id: string;
   name: string;
@@ -146,3 +153,11 @@ export const TEMPLATES: readonly PanelTemplate[] = [
     { w: 12, h: 8 },
   ),
 ];
+
+export const BLANK_CONFIG: CustomConfig = {
+  v: CONFIG_VERSION,
+  title: "",
+  expr: "",
+  viz: "stat",
+  options: { ...DEFAULT_OPTIONS },
+};

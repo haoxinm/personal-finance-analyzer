@@ -33,11 +33,12 @@ vi.stubGlobal("PointerEvent", PointerEventStub);
 
 vi.mock("@/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/api/client")>("@/api/client");
-  return { ...actual, apiClient: { GET: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() } };
+  return { ...actual, apiClient: { GET: vi.fn(), PUT: vi.fn(), POST: vi.fn(), DELETE: vi.fn() } };
 });
 
 const get = apiClient.GET as unknown as ReturnType<typeof vi.fn>;
 const put = apiClient.PUT as unknown as ReturnType<typeof vi.fn>;
+const postQuery = apiClient.POST as unknown as ReturnType<typeof vi.fn>;
 const del = apiClient.DELETE as unknown as ReturnType<typeof vi.fn>;
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -241,5 +242,70 @@ describe("Overview edit mode", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Couldn't save the layout")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+
+  describe("custom panels", () => {
+    const customItem = (id: string, config: unknown, y = 20) => ({ id, type: "custom", x: 0, y, w: 6, h: 6, config });
+    const CONFIG = { v: 1, title: "Dining share", expr: "sum(spend where category = restaurant) / sum(spend) * 100", viz: "stat", options: {} };
+    const withCustom = (...items: unknown[]) => {
+      const saved = serializeLayout(defaultLayout());
+      saved.items.push(...(items as never[]));
+      return saved;
+    };
+    beforeEach(() => {
+      postQuery.mockResolvedValue({
+        data: { group_by: [], unit: "percent", currency: "USD", truncated: false, rows: [{ keys: [], labels: [], value: 19.4 }] },
+        error: undefined,
+      });
+    });
+
+    it("renders a saved custom panel, and bad ones as error cards without breaking the page", async () => {
+      mockApi(withCustom(customItem("custom-a", CONFIG), customItem("custom-b", { v: 1, title: "Oops", expr: "sum(", viz: "stat" }, 26)));
+      render(<DashboardScreen />, { wrapper });
+      expect(await screen.findByTestId("custom-stat")).toHaveTextContent("19.4%");
+      expect(screen.getByText("Dining share")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(/doesn't parse/);
+      expect(panel("trend")).toBeInTheDocument();
+    });
+
+    it("adds a template from the menu and saves it on Done", async () => {
+      mockApi();
+      await openEditor();
+      await userEvent.click(screen.getByRole("button", { name: "Add panel" }));
+      await userEvent.click(within(screen.getByRole("list", { name: "Custom panels" })).getByRole("button", { name: /Weekly spend/ }));
+      expect(screen.getByTestId(/^panel-handle-custom-/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+      const layout = (put.mock.calls[0]![1] as { body: { layout: Layout } }).body.layout;
+      const added = layout.items.find((i) => i.type === "custom")!;
+      expect(added.config).toMatchObject({ v: 1, title: "Weekly spend", expr: "sum(spend) by week", viz: "bar" });
+    });
+
+    it("creates a panel from the editor dialog", async () => {
+      mockApi();
+      await openEditor();
+      await userEvent.click(screen.getByRole("button", { name: "Add panel" }));
+      await userEvent.click(screen.getByRole("button", { name: "Custom panel…" }));
+      await userEvent.type(screen.getByRole("combobox", { name: "Query" }), "count(txns)");
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add panel" }));
+      await waitFor(() => expect(document.querySelector('[data-panel-id^="custom-"]')).toBeInTheDocument());
+    });
+
+    it("edits and duplicates an existing custom panel", async () => {
+      mockApi(withCustom(customItem("custom-a", CONFIG)));
+      await openEditor();
+      await userEvent.click(screen.getByRole("button", { name: "Duplicate Dining share" }));
+      expect(screen.getAllByRole("button", { name: /^Edit Dining share/ })).toHaveLength(2);
+      expect(screen.getByRole("button", { name: "Edit Dining share (copy)" })).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Edit Dining share" }));
+      const title = screen.getByLabelText("Title");
+      await userEvent.clear(title);
+      await userEvent.type(title, "Eating out");
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(screen.getByRole("button", { name: "Edit Eating out" })).toBeInTheDocument();
+      expect(put).not.toHaveBeenCalled(); // nothing is stored until Done
+    });
   });
 });

@@ -14,7 +14,7 @@ export interface CustomScope {
 }
 
 function messageOf(error: unknown): string {
-  const detail = typeof error === "object" && error !== null && "detail" in error ? (error as { detail: unknown }).detail : error;
+  const detail = typeof error === "object" && error !== null && "detail" in error ? (error).detail : error;
   if (typeof detail === "string") return detail;
   // A schema-level rejection (422 with a list): the text is not meant for people.
   return "The server could not accept this query.";

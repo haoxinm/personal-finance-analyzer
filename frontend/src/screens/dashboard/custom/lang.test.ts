@@ -134,7 +134,7 @@ describe("parseQuery: valid queries", () => {
 
   it("gives the AST the shape the server expects (round-trips through JSON)", () => {
     const { ast } = ok("sum(spend) by month");
-    const typed: QueryAst = JSON.parse(JSON.stringify(ast));
+    const typed = JSON.parse(JSON.stringify(ast)) as QueryAst;
     expect(typed.top).toBeNull();
   });
 });

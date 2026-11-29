@@ -20,13 +20,13 @@ import type { components } from "@/api/schema";
 export type QueryAst = components["schemas"]["CustomQueryBody"];
 export type QueryNode = components["schemas"]["CustomQueryBody"]["expr"];
 export type QueryCond = components["schemas"]["QueryCond"];
-export type GroupName = QueryAst["group_by"][number];
 
 export const FUNCTIONS = ["sum", "avg", "count"] as const;
 export const METRICS = ["spend", "refunds", "txns"] as const;
 export const FIELDS = ["category", "subcategory", "merchant", "user", "account", "amount"] as const;
 export const TIME_GROUPS = ["day", "week", "month", "quarter", "year"] as const;
 export const GROUPS = ["category", "subcategory", "merchant", "user", "account", ...TIME_GROUPS] as const;
+export type GroupName = (typeof GROUPS)[number];
 export const MAX_TOP = 100;
 
 const FN_ALIASES: Record<string, (typeof FUNCTIONS)[number]> = { average: "avg", mean: "avg", total: "sum" };
@@ -64,7 +64,7 @@ export interface ParseError {
   end: number;
 }
 
-export interface ParseWarning extends ParseError {}
+export type ParseWarning = ParseError;
 
 export type ParseResult = { ok: true; ast: QueryAst; warnings: ParseWarning[] } | { ok: false; error: ParseError };
 

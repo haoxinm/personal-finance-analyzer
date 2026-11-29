@@ -213,16 +213,29 @@ export function addPanel(
 ): LayoutItem[] {
   const def = PANEL_DEFS[type];
   if (def.singleton && items.some((i) => i.type === type)) return [...items];
-  const item = clampItem({
+  const sized = clampItem({
     id: newId(type, items),
     type,
     x: 0,
-    y: layoutRows(items),
+    y: 0,
     w: size?.w ?? def.defaultW,
     h: size?.h ?? def.defaultH,
     ...(config ? { config } : {}),
   });
-  return compact([...items, item]);
+  // First free spot, scanning rows top to bottom and columns left to right, so a new panel fills a
+  // gap beside an existing one before it opens a new row.
+  const bottom = layoutRows(items);
+  let placed: LayoutItem = { ...sized, y: bottom };
+  search: for (let y = 0; y <= bottom; y += 1) {
+    for (let x = 0; x + sized.w <= GRID_COLS; x += 1) {
+      const candidate = { ...sized, x, y };
+      if (!items.some((i) => collides(candidate, i))) {
+        placed = candidate;
+        break search;
+      }
+    }
+  }
+  return compact([...items, placed]);
 }
 
 /** Replace one item's `config` (a custom panel saved from the editor). Unknown id: unchanged. */
