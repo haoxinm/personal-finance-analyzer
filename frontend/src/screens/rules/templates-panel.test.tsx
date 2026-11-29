@@ -90,4 +90,34 @@ describe("TemplatesPanel", () => {
     // Rename / Reset remain available.
     expect(screen.getByRole("button", { name: "Rename layout_a_credit" })).toBeInTheDocument();
   });
+
+  it("asks before replacing an issuer's different default, and leaves it when declined", async () => {
+    const patches: unknown[] = [];
+    setMockHandlers({
+      "GET /parsers": () => templates,
+      "GET /issuers": () => [
+        { id: 2, name: "Chase", slug: "chase", match_terms: [], default_spec_id: 9, default_parser_id: null },
+      ],
+      "PATCH /issuers/2": async (req) => {
+        patches.push(await req.json());
+        return { id: 2, name: "Chase", slug: "chase", match_terms: [], default_spec_id: null, default_parser_id: "layout_a_credit" };
+      },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<TemplatesPanel />, { wrapper: TestProviders });
+    await screen.findByText("Travel card");
+    await user.click(screen.getByRole("button", { name: "Use layout_a_credit for an issuer" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Chase" })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText("Issuer to use layout_a_credit for"), "2");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(patches).toEqual([]);
+
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Use layout_a_credit for an issuer" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Chase" })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText("Issuer to use layout_a_credit for"), "2");
+    await waitFor(() => expect(patches).toEqual([{ default_parser_id: "layout_a_credit" }]));
+    confirm.mockRestore();
+  });
 });

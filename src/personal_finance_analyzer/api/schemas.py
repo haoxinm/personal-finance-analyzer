@@ -921,7 +921,8 @@ class IssuerUpdate(_Model):
     match_terms: list[str] | None = None
     default_spec_id: int | None = None
     #: A template id, `"generic_table"`, `"auto"` or `"llm"`. Setting it clears `default_spec_id`
-    #: and vice versa; give only one.
+    #: and vice versa; give only one. Sending either field as an explicit `null` (with the other
+    #: absent or null) clears the remembered extractor; omitting both leaves it unchanged.
     default_parser_id: str | None = None
 
 

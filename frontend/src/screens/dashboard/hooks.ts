@@ -177,8 +177,11 @@ export interface ImportAttention {
   signature: string;
 }
 
-const ACTIONABLE_CODES = new Set(["no_transactions", "reconciliation_mismatch", "layout_drift"]);
-const STUCK_STATUSES = new Set(["error", "unsupported_layout", "awaiting_extractor", "no_text_layer"]);
+/** The flags and stuck statuses the banner counts; "Dismiss all" sends exactly these to the server. */
+const ACTIONABLE_CODES = ["no_transactions", "reconciliation_mismatch", "layout_drift"] as const;
+const STUCK_STATUSES = ["error", "unsupported_layout", "awaiting_extractor", "no_text_layer"] as const;
+const ACTIONABLE_SET: ReadonlySet<string> = new Set(ACTIONABLE_CODES);
+const STUCK_SET: ReadonlySet<string> = new Set(STUCK_STATUSES);
 
 /**
  * What on the Import page needs a look, for the Overview's hint: statements the server flags
@@ -202,12 +205,12 @@ export function useImportAttention(userId?: number, enabled = true) {
   const attention: ImportAttention = React.useMemo(() => {
     const pairs: string[] = [];
     for (const statement of statements.data ?? []) {
-      if (STUCK_STATUSES.has(statement.status)) {
+      if (STUCK_SET.has(statement.status)) {
         if (!statement.stuck_dismissed) pairs.push(`${statement.id}:${statement.status}`);
       }
       else if (statement.status === "parsed") {
         for (const code of statement.attention ?? []) {
-          if (ACTIONABLE_CODES.has(code)) pairs.push(`${statement.id}:${code}`);
+          if (ACTIONABLE_SET.has(code)) pairs.push(`${statement.id}:${code}`);
         }
       }
     }
@@ -224,28 +227,33 @@ export function useImportAttention(userId?: number, enabled = true) {
 }
 
 /**
- * "Dismiss all" on the Overview's attention hint: dismisses every flag on the imported statements
- * (`POST /statements/attention-dismissals`) and every folder-import problem
- * (`POST /watch/files/dismiss-all`), then refreshes what the hint reads. Both run even if one
- * fails; the failure is thrown afterwards so the caller can say so.
+ * "Dismiss all" on the Overview's attention hint: dismisses what the hint counts, no more: the
+ * flags and stuck statuses it counts on the user's statements (`POST /statements/attention-dismissals`
+ * with those `codes`) and the folder-import problems (`POST /watch/files/dismiss-all`). Folder
+ * problems are global (a watched file belongs to no user), exactly as the hint's folder count is.
+ * Both calls always run; a failure of either is thrown afterwards so the caller can say so. The
+ * mutation stays pending until the refreshed data is in, so the hint does not flicker back.
  */
 export function useDismissAllAttention(userId?: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      const [statements, folder] = await Promise.all([
+      const [statements, folder] = await Promise.allSettled([
         apiClient.POST("/statements/attention-dismissals", {
-          params: { query: { user_id: userId } },
+          params: { query: { user_id: userId, codes: [...ACTIONABLE_CODES, ...STUCK_STATUSES] } },
         }),
         apiClient.POST("/watch/files/dismiss-all"),
       ]);
-      throwIfError(statements.error);
-      throwIfError(folder.error);
+      for (const result of [statements, folder]) {
+        if (result.status === "rejected") throw result.reason;
+        throwIfError(result.value.error);
+      }
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["statements"] });
-      void queryClient.invalidateQueries({ queryKey: ["watch"] });
-      void queryClient.invalidateQueries({ queryKey: ["dashboard", "watch-problems"] });
-    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["statements"] }),
+        queryClient.invalidateQueries({ queryKey: ["watch"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard", "watch-problems"] }),
+      ]),
   });
 }

@@ -381,3 +381,28 @@ def test_confirm_with_auto_records_the_real_parser_and_remembers_auto(
     assert statement.layout_spec_id is None
     session.refresh(issuer)
     assert (issuer.default_parser_id, issuer.default_spec_id) == ("auto", None)
+
+
+def test_remembering_auto_stays_auto_when_a_spec_wins(
+    session: Session, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issuer = add_layout_b_bank(session)
+    spec = add_layout_b_spec(session, issuer, score=0.85)
+    issuer.default_spec_id = None
+    issuer.default_parser_id = "layout_b_credit"
+    session.commit()
+    first = _propose(session, user, _FIRST)
+    # No template is confident here, so the spec is what "auto" resolves to.
+    monkeypatch.setattr(pipeline, "resolve_auto", lambda *_a, **_k: (None, spec.id))
+    result = _confirm(session, first, issuer=issuer, parser_id="auto", layout_spec_id=None)
+    assert result.remembered is True
+    row = session.get(Statement, first.statement_id)
+    assert row is not None and row.layout_spec_id == spec.id  # the statement records the winner
+    session.refresh(issuer)
+    assert (issuer.default_parser_id, issuer.default_spec_id) == ("auto", None)
+
+
+def test_the_confidence_bar_is_one_constant() -> None:
+    from personal_finance_analyzer.ingest import registry
+
+    assert pipeline.CONFIDENT_SCORE_THRESHOLD == registry.TEMPLATE_CONFIDENT_SCORE

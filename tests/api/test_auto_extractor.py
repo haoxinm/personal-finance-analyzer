@@ -6,10 +6,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.db.models import Issuer, Statement
+from personal_finance_analyzer.ingest import pipeline
 from tests.watch.support import add_layout_b_bank, add_layout_b_spec
 
 _PDF = (
@@ -102,6 +104,32 @@ def test_extract_with_an_explicit_template_and_unknown_id(
     assert ok.status_code == 202
 
 
+def test_extract_with_auto_and_remember_stays_auto_when_a_spec_wins(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issuer = add_layout_b_bank(session)
+    spec = add_layout_b_spec(session, issuer, score=0.99)
+    statement_id = _upload(client, issuer)
+    monkeypatch.setattr(pipeline, "resolve_auto", lambda *_a, **_k: (None, spec.id))
+    response = client.post(
+        f"/api/statements/{statement_id}/extract",
+        json={"issuer_id": issuer.id, "parser_id": "auto", "remember": True},
+    )
+    assert _wait(client, response.json()["job_id"])["status"] == "done"
+    session.expire_all()
+    statement = session.get(Statement, statement_id)
+    assert statement is not None and statement.layout_spec_id == spec.id
+    session.refresh(issuer)
+    assert (issuer.default_parser_id, issuer.default_spec_id) == ("auto", None)
+
+    # Re-importing with "auto" records a spec winner as the statement's layout spec too.
+    again = client.post(f"/api/statements/{statement_id}/reparse", json={"parser_id": "auto"})
+    assert _wait(client, again.json()["job_id"])["status"] == "done"
+    session.expire_all()
+    statement = session.get(Statement, statement_id)
+    assert statement is not None and statement.layout_spec_id == spec.id
+
+
 def test_reparse_with_auto_records_the_real_parser(client: TestClient, session: Session) -> None:
     issuer = add_layout_b_bank(session)
     spec = add_layout_b_spec(session, issuer, score=0.99)
@@ -146,6 +174,47 @@ def test_issuer_default_parser_id(client: TestClient, session: Session) -> None:
     both = client.patch(url, json={"default_parser_id": "auto", "default_spec_id": spec.id})
     assert both.status_code == 400
     assert client.get("/api/issuers").json()[0]["default_parser_id"] == "auto"
+
+
+def test_issuer_default_can_be_cleared_with_an_explicit_null(
+    client: TestClient, session: Session
+) -> None:
+    issuer = add_layout_b_bank(session)
+    spec = add_layout_b_spec(session, issuer)
+    url = f"/api/issuers/{issuer.id}"
+    client.patch(url, json={"default_parser_id": "auto"})
+    # Omitted fields leave the default alone.
+    body = client.patch(url, json={"name": "Renamed Bank"}).json()
+    assert (body["default_parser_id"], body["default_spec_id"]) == ("auto", None)
+    body = client.patch(url, json={"default_parser_id": None}).json()
+    assert (body["default_parser_id"], body["default_spec_id"]) == (None, None)
+    client.patch(url, json={"default_spec_id": spec.id})
+    body = client.patch(url, json={"default_spec_id": None}).json()
+    assert (body["default_parser_id"], body["default_spec_id"]) == (None, None)
+    client.patch(url, json={"default_spec_id": spec.id})
+    body = client.patch(url, json={"default_spec_id": None, "default_parser_id": None}).json()
+    assert (body["default_parser_id"], body["default_spec_id"]) == (None, None)
+    # A null next to a real value sets the value.
+    body = client.patch(url, json={"default_spec_id": None, "default_parser_id": "llm"}).json()
+    assert body["default_parser_id"] == "llm"
+
+
+def test_candidates_auto_row_skips_the_extractor_that_just_failed(
+    client: TestClient, session: Session
+) -> None:
+    issuer = add_layout_b_bank(session)
+    statement_id = _upload(client, issuer)
+    row = session.get(Statement, statement_id)
+    assert row is not None
+    row.status = "error"
+    row.parser_id = "layout_b_credit"
+    row.error_detail = "boom"
+    session.commit()
+    rows = client.get(f"/api/statements/{statement_id}/extractors").json()
+    auto = rows[0]
+    assert auto["kind"] == "auto"
+    assert "layout_b_credit" not in auto["label"] and "Layout B" not in auto["label"]
+    assert auto["label"] == "Auto-detect (best template): Generic table"
 
 
 def test_parsers_listing_includes_generic_flagged_as_fallback(client: TestClient) -> None:

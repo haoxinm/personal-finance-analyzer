@@ -56,11 +56,17 @@ function defaultExtractorValue(issuer: Issuer): string {
   return "";
 }
 
+/** Label for a stored default that has no option: an unapproved/archived layout or a template that is gone. */
+function unknownDefaultLabel(value: string): string {
+  const [kind, rest = ""] = value.split(":", 2);
+  return kind === "spec" ? `Layout #${rest} (not approved)` : `${rest.replace(/_/g, " ")} (unavailable)`;
+}
+
 /**
  * "Default extractor" select: what an import for this issuer starts with. Writes `default_parser_id`
  * (a template, Auto-detect or the LLM) or `default_spec_id` (an approved layout) via PATCH; the
- * server keeps the two mutually exclusive. The API has no way to clear it again (a null field means
- * "unchanged"), so "Not set" is only a placeholder until one is chosen.
+ * server keeps the two mutually exclusive. "Not set" sends an explicit null, which clears the
+ * remembered choice.
  */
 function DefaultExtractorSelect({ issuer }: { issuer: Issuer }) {
   const templatesQuery = useParserTemplates();
@@ -76,13 +82,15 @@ function DefaultExtractorSelect({ issuer }: { issuer: Issuer }) {
   const known = new Set(["", "parser:auto", "parser:llm", ...templates.map((t) => `parser:${t.id}`), ...specs.map((s) => `spec:${s.id}`)]);
 
   function change(next: string) {
-    const [kind, rest] = next.split(":", 2);
+    const [kind, rest] = next === "" ? ["", ""] : next.split(":", 2);
     const body =
       kind === "spec" && rest
         ? { default_spec_id: Number(rest) }
         : kind === "parser" && rest
           ? { default_parser_id: rest }
-          : null;
+          : kind === ""
+            ? { default_parser_id: null }
+            : null;
     if (body === null) return;
     updateIssuer.mutate(
       { id: issuer.id, body },
@@ -108,9 +116,7 @@ function DefaultExtractorSelect({ issuer }: { issuer: Issuer }) {
         disabled={updateIssuer.isPending}
         onChange={(event) => change(event.target.value)}
       >
-        <option value="" disabled>
-          Not set
-        </option>
+        <option value="">Not set</option>
         <option value="parser:auto">Auto-detect (best template)</option>
         <optgroup label="Built-in templates">
           {templates.map((t) => (
@@ -129,7 +135,7 @@ function DefaultExtractorSelect({ issuer }: { issuer: Issuer }) {
           </optgroup>
         ) : null}
         <option value="parser:llm">LLM</option>
-        {known.has(value) ? null : <option value={value}>{value.replace(/^\w+:/, "")}</option>}
+        {known.has(value) ? null : <option value={value}>{unknownDefaultLabel(value)}</option>}
       </select>
     </label>
   );

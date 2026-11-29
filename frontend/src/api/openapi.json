@@ -633,7 +633,7 @@
           "statements"
         ],
         "summary": "Dismiss All Attention",
-        "description": "Dismiss every \"needs attention\" flag showing on any statement (of `user_id` when given),\nstuck statements included. Each holds only until its value changes. Returns how many\nstatements had something to dismiss.",
+        "description": "Dismiss the \"needs attention\" flags showing on statements (of `user_id` when given).\n\n`codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses\n(`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner\nsends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every\nflag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its\nvalue changes. Returns how many statements had something to dismiss.",
         "operationId": "dismiss_all_attention_api_statements_attention_dismissals_post",
         "parameters": [
           {
@@ -650,6 +650,25 @@
                 }
               ],
               "title": "User Id"
+            }
+          },
+          {
+            "name": "codes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Codes"
             }
           }
         ],

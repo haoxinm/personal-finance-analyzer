@@ -66,6 +66,13 @@ def update_issuer(
     issuer = crud.get_issuer(session, issuer_id)
     if issuer is None:
         raise HTTPException(status_code=404, detail="issuer not found")
+    # PATCH semantics: an omitted field is unchanged, an explicit null clears the default.
+    sent = body.model_fields_set
+    clear_default = (
+        bool({"default_spec_id", "default_parser_id"} & sent)
+        and body.default_spec_id is None
+        and body.default_parser_id is None
+    )
     if body.default_spec_id is not None and body.default_parser_id is not None:
         raise HTTPException(
             status_code=400, detail="give either default_spec_id or default_parser_id, not both"
@@ -86,6 +93,7 @@ def update_issuer(
             match_terms=body.match_terms,
             default_spec_id=body.default_spec_id,
             default_parser_id=body.default_parser_id,
+            clear_default=clear_default,
         )
     except crud.DuplicateIssuerError as exc:
         session.rollback()

@@ -110,14 +110,23 @@ actual document and the statement always records the *real* winning parser, neve
 
 Precedence when a statement is uploaded or re-proposed:
 
-1. **The issuer's remembered choice** (a spec, a template, or `llm`) wins, if it is confident
-   (score >= 0.8) for this document. Remembering `auto` means "no fixed choice": normal scoring.
+1. **The issuer's remembered choice** (a spec or a template) wins, if it is confident
+   (score >= 0.8) for this document; otherwise normal scoring applies. A remembered `llm` has no
+   score, so it never beats a confident local extractor: it is proposed only when scoring is not
+   confident, and only while the LLM is configured. Remembering `auto` means "no fixed choice":
+   it is stored on the issuer as `default_parser_id = "auto"` (never a spec or template, even when
+   a layout spec happened to win that time), and proposals then use the normal scoring below.
 2. The configured LLM default, if set.
 3. **Template-first scoring.** Built-in templates are scored first. If the best one scores >= 0.8
    it is used and the issuer's layout specs are not consulted: a spec's `detect()` score is a
    constant set by hand, so it must not outvote a template that really matches. Only when no
    template is confident are the issuer's approved specs scored too, and the best overall wins (a
-   template wins ties). Below 0.5 the generic parser runs.
+   template wins ties). Below 0.5 the generic parser runs. The 0.8 bar is one constant
+   (`registry.TEMPLATE_CONFIDENT_SCORE`, which `pipeline.CONFIDENT_SCORE_THRESHOLD` equals).
+
+A re-import's "Auto-detect" row names what it would pick for that statement, never the extractor
+that just failed on it. An issuer's default can be cleared again (`PATCH /api/issuers/{id}` with an
+explicit `null` for `default_parser_id` or `default_spec_id`; an omitted field is left alone).
 
 To force a spec over a matching template, choose it explicitly or remember it for the issuer.
 

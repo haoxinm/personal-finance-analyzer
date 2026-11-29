@@ -394,6 +394,20 @@ describe("extractorChoiceForIssuer", () => {
     expect(extractorChoiceForIssuer(6, issuers, null)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
   });
 
+  it("skips a remembered LLM or spec that cannot be run", () => {
+    const withLlm = [
+      { id: 7, default_spec_id: null, default_parser_id: "llm" },
+      { id: 8, default_spec_id: 5, default_parser_id: null },
+    ];
+    const none = { llmConfigured: false, approvedSpecIds: new Set<number>() };
+    expect(extractorChoiceForIssuer(7, withLlm, "layout_e_credit", none)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
+    expect(extractorChoiceForIssuer(8, withLlm, "layout_e_credit", none)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
+    expect(extractorChoiceForIssuer(8, withLlm, null, none)).toBeNull();
+    const ok = { llmConfigured: true, approvedSpecIds: new Set([5]) };
+    expect(extractorChoiceForIssuer(7, withLlm, "layout_e_credit", ok)).toEqual({ kind: "parser", parserId: "llm" });
+    expect(extractorChoiceForIssuer(8, withLlm, "layout_e_credit", ok)).toEqual({ kind: "spec", layoutSpecId: 5 });
+  });
+
   it("returns null when neither is available", () => {
     expect(extractorChoiceForIssuer(9, issuers, null)).toBeNull();
   });

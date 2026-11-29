@@ -15,7 +15,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, cast, get_args
 
 from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
@@ -86,7 +86,9 @@ STUCK_STATUSES = ("error", "unsupported_layout", "awaiting_extractor", "no_text_
 
 
 def _stuck_fingerprint(statement: Statement) -> str | None:
-    """Set for a stuck statement: a hash of its error, so a dismissal lapses when it fails anew."""
+    """Set for a stuck statement: a hash of its error. A dismissal lapses when the error text
+    changes and whenever a new attempt starts (a re-upload, confirm or re-extract clears
+    `attention_dismissed`; so does recording a fresh failure), even if it fails the same way."""
     if statement.status not in STUCK_STATUSES:
         return None
     return hashlib.sha256((statement.error_detail or "").encode()).hexdigest()[:16]
@@ -283,27 +285,43 @@ def _store_dismissed(
 
 @router.post("/statements/attention-dismissals", response_model=schemas.AttentionDismissAllResponse)
 def dismiss_all_attention(
-    session: SessionDep, user_id: int | None = None
+    session: SessionDep,
+    user_id: int | None = None,
+    codes: Annotated[list[str] | None, Query()] = None,
 ) -> schemas.AttentionDismissAllResponse:
-    """Dismiss every "needs attention" flag showing on any statement (of `user_id` when given),
-    stuck statements included. Each holds only until its value changes. Returns how many
-    statements had something to dismiss."""
+    """Dismiss the "needs attention" flags showing on statements (of `user_id` when given).
+
+    `codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses
+    (`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner
+    sends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every
+    flag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its
+    value changes. Returns how many statements had something to dismiss."""
+    if codes is not None:
+        unknown = set(codes) - set(get_args(schemas.StatementAttention)) - set(STUCK_STATUSES)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"unknown code(s): {sorted(unknown)}")
+    wanted = None if codes is None else set(codes)
     changed = 0
     for statement in crud.list_statements(session, user_id=user_id):
         stuck = _stuck_fingerprint(statement)
         if stuck is not None:
-            if not _stuck_dismissed(statement):
+            if (wanted is None or statement.status in wanted) and not _stuck_dismissed(statement):
                 statement.attention_dismissed = json.dumps({statement.status: stuck})
                 changed += 1
             continue
         if statement.status != "parsed":
             continue
-        flags = _current_flags(session, statement)
+        flags = {
+            c: f
+            for c, f in _current_flags(session, statement).items()
+            if wanted is None or c in wanted
+        }
         dismissed = _load_dismissed(statement)
         if any(dismissed.get(c) != f for c, f in flags.items()):
-            statement.attention_dismissed = json.dumps(
-                {c: f for c, f in {**dismissed, **flags}.items() if c in flags}, sort_keys=True
-            )
+            # Keep earlier dismissals that still hold; add the ones asked for.
+            current = _current_flags(session, statement)
+            kept = {c: f for c, f in dismissed.items() if current.get(c) == f}
+            statement.attention_dismissed = json.dumps({**kept, **flags}, sort_keys=True)
             changed += 1
     session.commit()
     return schemas.AttentionDismissAllResponse(dismissed=changed)

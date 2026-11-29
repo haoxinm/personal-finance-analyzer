@@ -598,6 +598,16 @@ describe("dismissing attention flags", () => {
     expect(calls.some((c) => c.method === "DELETE" && c.url.includes("code=all_duplicates"))).toBe(true);
   });
 
+  it("lets a dismissed stuck statement be restored", async () => {
+    const { fn, calls } = makeFetch({
+      statements: [statement({ status: "error", error_detail: "boom", stuck_dismissed: true, attention: [], attention_dismissed: [] })],
+    });
+    await renderPanel(fn);
+    const row = await screen.findByTestId("imported-statement");
+    await userEvent.click(within(row).getByRole("button", { name: /Show .* on the Overview again/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.includes("/attention-dismissals"))).toBe(true));
+  });
+
   it("offers Dismiss all when several flags show", async () => {
     const { fn, calls } = makeFetch({
       statements: [statement({ ...ZERO_ROW, attention: ["no_transactions", "pdf_missing"], pdf_missing: true, attention_dismissed: [] })],
@@ -669,19 +679,35 @@ describe("re-import panel: extractors, pages and data-loss protection", () => {
       templates: [
         { id: "generic_table", kind: "parser", default_label: "Generic table", display_name: null, is_fallback: true },
         { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card", display_name: "Everyday card", is_fallback: false },
+        { id: "layout_c_credit", kind: "parser", default_label: "Other card", display_name: "Other card", is_fallback: false },
       ],
     });
     await renderPanel(fn);
     await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
     const select = await screen.findByRole("combobox", { name: /Extractor/ });
-    await waitFor(() => expect(screen.getByRole("option", { name: "Everyday card" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("option", { name: "Other card" })).toBeInTheDocument());
     const values = Array.from((select as HTMLSelectElement).options).map((o) => o.value);
-    expect(values.indexOf("parser:layout_a_credit")).toBeLessThan(values.indexOf("parser:generic_table"));
+    expect(values.indexOf("parser:layout_c_credit")).toBeLessThan(values.indexOf("parser:generic_table"));
     expect(values).toContain("parser:auto");
-    await userEvent.selectOptions(select, "parser:layout_a_credit");
+    // The recorded template is "Same as before", not listed a second time.
+    expect(values).not.toContain("parser:layout_a_credit");
+    await userEvent.selectOptions(select, "parser:layout_c_credit");
     await userEvent.click(screen.getByRole("button", { name: "Start re-import" }));
     await waitFor(() => expect(calls.some((c) => c.url.includes("/reparse"))).toBe(true));
-    expect((calls.find((c) => c.url.includes("/reparse"))!.body as { parser_id: string }).parser_id).toBe("layout_a_credit");
+    expect((calls.find((c) => c.url.includes("/reparse"))!.body as { parser_id: string }).parser_id).toBe("layout_c_credit");
+  });
+
+  it("preselects the best concrete candidate, not Auto-detect, when none is recorded", async () => {
+    const none = [
+      { kind: "auto", parser_id: "auto", layout_spec_id: null, label: "Auto-detect (best template): B", score: 0.95, recorded: false, remembered: false },
+      { kind: "parser", parser_id: "layout_a_credit", layout_spec_id: null, label: "A", score: 0.3, recorded: false, remembered: false },
+      { kind: "parser", parser_id: "layout_b_credit", layout_spec_id: null, label: "B", score: 0.95, recorded: false, remembered: false },
+    ];
+    const { fn } = makeFetch({ statements: [statement({ layout_spec_id: null, parser_id: null })], candidates: none });
+    await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
+    const select = await screen.findByRole("combobox", { name: /Extractor/ });
+    await waitFor(() => expect(select).toHaveValue("parser:layout_b_credit"));
   });
 
   it("keeps the recorded extractor preselected when it read rows, and warns before the LLM", async () => {

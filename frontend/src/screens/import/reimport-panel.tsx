@@ -60,11 +60,14 @@ function candidateLabel(c: ExtractorCandidate): string {
 /** What the picker preselects: the recorded extractor, except when it read nothing: then the best
  * scoring other one (never the LLM, which sends text out and needs a deliberate click). */
 function defaultCandidate(candidates: readonly ExtractorCandidate[], noRows: boolean): ExtractorCandidate | undefined {
-  const recorded = candidates.find((c) => c.recorded) ?? candidates[0];
+  // Concrete extractors, best score first. "Auto-detect" is never the default pick: it only
+  // names what the best of them would be.
+  const concrete = candidates
+    .filter((c) => c.kind !== "llm" && c.kind !== "auto")
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const recorded = candidates.find((c) => c.recorded) ?? concrete[0] ?? candidates[0];
   if (!noRows) return recorded;
-  const better = candidates
-    .filter((c) => !c.recorded && c.kind !== "llm" && c.kind !== "auto" && (c.score ?? 0) > 0)
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  const better = concrete.find((c) => !c.recorded && (c.score ?? 0) > 0);
   return better ?? recorded;
 }
 
@@ -283,7 +286,10 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
                   <option value="same">Same as before ({sameLabel})</option>
                   <option value="parser:auto">Auto-detect (best template)</option>
                   <optgroup label="Built-in templates">
-                    {[...templates.filter((t) => !t.is_fallback), ...templates.filter((t) => t.is_fallback)].map((t) => (
+                    {[...templates.filter((t) => !t.is_fallback), ...templates.filter((t) => t.is_fallback)]
+                      // "Same as before" already is the recorded template.
+                      .filter((t) => statement.layout_spec_id != null || t.id !== statement.parser_id)
+                      .map((t) => (
                       <option key={t.id} value={`parser:${t.id}`} title={t.id}>
                         {templateLabel(t)}
                       </option>

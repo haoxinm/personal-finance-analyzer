@@ -46,7 +46,21 @@ export function IssuerExtractorPicker({
   const existingIssuer =
     (existingId !== null ? issuers.find((i) => i.id === existingId) : undefined) ?? nameMatch;
   const selectIssuer = (issuerId: number) =>
-    onIssuerChange(issuerId, extractorChoiceForIssuer(issuerId, issuers, fallbackParserId));
+    onIssuerChange(
+      issuerId,
+      extractorChoiceForIssuer(
+        issuerId,
+        issuers,
+        fallbackParserId,
+        // While the settings or layouts are still loading, nothing is ruled out.
+        settingsQuery.data && specsQuery.data
+          ? {
+              llmConfigured: settingsQuery.data.llm.mode !== "none",
+              approvedSpecIds: new Set(specsQuery.data.filter((s) => s.approved).map((s) => s.id)),
+            }
+          : undefined,
+      ),
+    );
   const closeCreateForm = () => {
     setIsCreatingIssuer(false);
     setNewIssuerName("");

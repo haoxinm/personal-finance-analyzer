@@ -62,6 +62,17 @@ function TemplateRow({ template }: { template: ParserTemplate }) {
   function applyToIssuer(issuerId: number) {
     const issuer = issuersQuery.data?.find((i) => i.id === issuerId);
     if (!issuer) return;
+    const current = issuer.default_spec_id != null ? "a layout" : issuer.default_parser_id;
+    if (
+      current &&
+      current !== template.id &&
+      !window.confirm(
+        `${issuer.name} already uses ${current === "a layout" ? "a saved layout" : `the "${current}" extractor`} by default. Replace it with ${template.display_name ?? template.default_label}?`,
+      )
+    ) {
+      setChoosingIssuer(false);
+      return;
+    }
     updateIssuer.mutate(
       { id: issuerId, body: { default_parser_id: template.id } },
       {

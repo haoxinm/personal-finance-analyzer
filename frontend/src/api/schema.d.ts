@@ -166,9 +166,13 @@ export interface paths {
         put?: never;
         /**
          * Dismiss All Attention
-         * @description Dismiss every "needs attention" flag showing on any statement (of `user_id` when given),
-         *     stuck statements included. Each holds only until its value changes. Returns how many
-         *     statements had something to dismiss.
+         * @description Dismiss the "needs attention" flags showing on statements (of `user_id` when given).
+         *
+         *     `codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses
+         *     (`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner
+         *     sends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every
+         *     flag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its
+         *     value changes. Returns how many statements had something to dismiss.
          */
         post: operations["dismiss_all_attention_api_statements_attention_dismissals_post"];
         delete?: never;
@@ -5859,6 +5863,7 @@ export interface operations {
         parameters: {
             query?: {
                 user_id?: number | null;
+                codes?: string[] | null;
             };
             header?: never;
             path?: never;

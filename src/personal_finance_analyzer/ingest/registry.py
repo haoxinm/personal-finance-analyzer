@@ -58,7 +58,7 @@ DEFAULT_LABELS: dict[str, str] = {
 AUTO_EXTRACTOR_ID = "auto"
 
 #: A template scoring at least this is trusted outright: user layout specs are not even consulted.
-#: (Same value as `pipeline.CONFIDENT_SCORE_THRESHOLD`, the §3.12a confidence bar.)
+#: (This is the §3.12a confidence bar; `pipeline.CONFIDENT_SCORE_THRESHOLD` is this constant.)
 TEMPLATE_CONFIDENT_SCORE = 0.8
 
 
