@@ -55,11 +55,16 @@ $ uv run mypy --strict src
 $ uv run pytest -q
 
 $ cd frontend
-$ npx tsc --noEmit
+$ npm run typecheck            # = tsc -b --noEmit
 $ npx eslint .
 $ npx vitest run
+$ npm run build
 $ npx playwright test          # one happy-path e2e: import fixture -> classify (mocked LLM) -> chart
 ```
+
+Use `npm run typecheck` (`tsc -b --noEmit`), not plain `npx tsc --noEmit`: `frontend/tsconfig.json` has
+`"files": []` and only project references, so plain `tsc --noEmit` checks nothing and passes
+vacuously. CI's `frontend` and `e2e` jobs also run `npm run build` (`tsc -b && vite build`).
 
 Whole-suite `pytest` must stay green after your change, not only the tests you added.
 `mypy --strict` applies to `src/`; test code is not required to satisfy it.
