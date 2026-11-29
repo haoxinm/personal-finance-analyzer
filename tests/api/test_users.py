@@ -54,3 +54,27 @@ def test_user_pii_terms_merges_settings_and_aliases(
     terms = user_pii_terms(session, load_settings(), user.id)
     assert terms == ("Jane Doe", "312-555-0100", "Pat Q")
     assert user_pii_terms(session, load_settings(), None) == ("Jane Doe", "312-555-0100")
+
+
+def test_dashboard_layout_round_trip_per_user(client: TestClient) -> None:
+    a = client.post("/api/users", json={"name": "Lay A"}).json()
+    b = client.post("/api/users", json={"name": "Lay B"}).json()
+    assert client.get(f"/api/users/{a['id']}/dashboard-layout").json() == {"layout": None}
+
+    doc = {"version": 1, "items": [{"id": "trend", "type": "trend", "x": 0, "y": 0, "w": 6, "h": 6}]}
+    put = client.put(f"/api/users/{a['id']}/dashboard-layout", json={"layout": doc})
+    assert put.status_code == 200
+    assert client.get(f"/api/users/{a['id']}/dashboard-layout").json() == {"layout": doc}
+    assert client.get(f"/api/users/{b['id']}/dashboard-layout").json() == {"layout": None}
+
+    assert client.delete(f"/api/users/{a['id']}/dashboard-layout").status_code == 204
+    assert client.get(f"/api/users/{a['id']}/dashboard-layout").json() == {"layout": None}
+
+
+def test_dashboard_layout_rejects_oversized_and_missing_user(client: TestClient) -> None:
+    user = client.post("/api/users", json={"name": "Lay C"}).json()
+    big = {"version": 1, "items": [], "pad": "x" * (70 * 1024)}
+    assert client.put(f"/api/users/{user['id']}/dashboard-layout", json={"layout": big}).status_code == 413
+    assert client.get("/api/users/99999/dashboard-layout").status_code == 404
+    assert client.put("/api/users/99999/dashboard-layout", json={"layout": {}}).status_code == 404
+    assert client.delete("/api/users/99999/dashboard-layout").status_code == 404

@@ -90,6 +90,17 @@ class UserUpdate(_Model):
     is_default: bool | None = None
 
 
+class DashboardLayout(_Model):
+    """A user's saved Overview layout. `layout` is opaque to the backend (the frontend owns its
+    shape and migrates old documents); it is only bounded in size. `null` = the default layout."""
+
+    layout: dict[str, Any] | None = None
+
+
+class DashboardLayoutUpdate(_Model):
+    layout: dict[str, Any]
+
+
 # --- Accounts ------------------------------------------------------------------------------------
 
 
