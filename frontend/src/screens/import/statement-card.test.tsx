@@ -116,6 +116,7 @@ describe("StatementCard", () => {
           manual_count: 0,
           excluded_count: 0,
           sign_flip_suggested: false,
+          stuck_dismissed: false,
         },
         needsReviewCount: 3,
       }),
@@ -148,6 +149,7 @@ describe("StatementCard", () => {
     manual_count: 0,
     excluded_count: 0,
     sign_flip_suggested: false,
+    stuck_dismissed: false,
   };
 
   it("shows 'Already imported' for a duplicate PDF instead of a count of new transactions", () => {
@@ -214,6 +216,7 @@ describe("StatementCard", () => {
       manual_count: 0,
       excluded_count: 0,
       sign_flip_suggested: false,
+      stuck_dismissed: false,
       parsed_row_count: 0,
       attention: ["no_transactions", "layout_drift"],
       ...overrides,

@@ -42,6 +42,7 @@ function makeParsedItem(overrides: Partial<ImportItem> = {}): ImportItem {
       manual_count: 0,
       excluded_count: 0,
       sign_flip_suggested: false,
+      stuck_dismissed: false,
     },
     ...overrides,
   };
