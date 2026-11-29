@@ -165,7 +165,10 @@ def analytics_top_merchants(
     category_keys: Annotated[list[str] | None, Query()] = None,
     currency: str = "USD",
     limit: int = 20,
+    by_user: bool = False,
 ) -> list[schemas.TopMerchantRow]:
+    """Top merchants by spend. With `by_user`, each user gets their own ranking of up to `limit`
+    merchants (rows carry `user`), so a per-user comparison needs one call, not one per user."""
     try:
         query = SpendQuery(
             user_ids=user_ids,
@@ -173,7 +176,7 @@ def analytics_top_merchants(
             date_from=date_from,
             date_to=date_to,
             granularity="all",
-            group_by=["merchant"],
+            group_by=["merchant", "user"] if by_user else ["merchant"],
             category_keys=category_keys,
             currency=currency,
         )
@@ -187,11 +190,21 @@ def analytics_top_merchants(
         key=lambda r: int(r["total_minor"]),  # type: ignore[call-overload]
         reverse=True,
     )
-    top_rows = ranked[: max(min(limit, 100), 1)]
+    cap = max(min(limit, 100), 1)
+    if by_user:
+        top_rows = []
+        taken: dict[object, int] = {}
+        for row in ranked:
+            if taken.get(row["user"], 0) < cap:
+                taken[row["user"]] = taken.get(row["user"], 0) + 1
+                top_rows.append(row)
+    else:
+        top_rows = ranked[:cap]
     display_names = crud.merchant_display_names(session, [str(row["merchant"]) for row in top_rows])
     return [
         schemas.TopMerchantRow(
             merchant=row["merchant"],
+            user=row.get("user"),
             display_name=display_names.get(str(row["merchant"]), str(row["merchant"])),
             total_minor=row["total_minor"],
             txn_count=row["txn_count"],

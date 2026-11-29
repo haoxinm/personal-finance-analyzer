@@ -13,6 +13,8 @@ export interface Pivot {
   series: Series[];
   /** One row per x: `{ x: label, [series key]: value }`. */
   data: Record<string, string | number | null>[];
+  /** The group the series come from (two groups only); `undefined` for a single series. */
+  seriesBy?: string;
 }
 
 const SINGLE = "value";
@@ -64,5 +66,5 @@ export function pivot(result: CustomQueryResult): Pivot {
     for (const s of series) row[s.key] = cells.get(`${keyOf(x.key)}\u0000${s.key}`) ?? null;
     return row;
   });
-  return { xs, series, data };
+  return { xs, series, data, seriesBy: result.group_by[sIdx] };
 }

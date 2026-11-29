@@ -8,6 +8,8 @@ import { computePeriodComparison, formatRange } from "../period-comparison";
 import { lastDays, localToday } from "./dates";
 import { panelTitle, parseCustomConfig, type CustomConfig } from "./config";
 import { parseQuery, type QueryAst, type Vocabulary } from "./lang";
+import type { SplitUser } from "../split";
+import { planSplit, previousByUser, withUserGroup } from "./split";
 import { useCustomQuery, type CustomScope } from "./use-custom-query";
 import { Viz, type Comparison } from "./viz";
 
@@ -20,13 +22,16 @@ export interface CustomPanelProps {
   enabled?: boolean;
   /** Today's ISO date; injectable for tests. */
   today?: string;
+  /** "By user" mode: the users to show. The panel's query is evaluated with an extra `by user`
+   * group when it has room for one; otherwise it shows the combined result with a note. */
+  splitUsers?: readonly SplitUser[];
 }
 
 /**
  * A user-defined panel. It never throws into the page: an unreadable config, a query that does not
  * parse and a query the server rejects each show an explanatory card in the panel's own box.
  */
-export function CustomPanel({ config, scope, vocab, enabled = true, today }: CustomPanelProps) {
+export function CustomPanel({ config, scope, vocab, enabled = true, today, splitUsers }: CustomPanelProps) {
   const todayIso = today ?? localToday();
   const title = panelTitle(config);
   const categoryOrder = React.useMemo(() => vocab?.categories.map((c) => c.key) ?? [], [vocab]);
@@ -34,6 +39,10 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today }: Cus
   const cfg: CustomConfig | null = parsed.ok ? parsed.config : null;
   const query = React.useMemo(() => (cfg ? parseQuery(cfg.expr, vocab) : null), [cfg, vocab]);
   const ast: QueryAst | null = query?.ok ? query.ast : null;
+
+  const plan = splitUsers && ast ? planSplit(ast) : null;
+  const implicit = plan?.kind === "implicit";
+  const queryAst: QueryAst | null = ast && implicit ? withUserGroup(ast) : ast;
 
   const compareOn = cfg?.viz === "stat" && cfg.options.compare;
   const pinned = cfg?.options.pinnedDays ?? null;
@@ -43,8 +52,8 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today }: Cus
 
   const currentScope: CustomScope = { ...scope, dateFrom: currentRange.from, dateTo: currentRange.to };
   const previousScope: CustomScope = { ...scope, dateFrom: comparison?.previous.from, dateTo: comparison?.previous.to };
-  const current = useCustomQuery(ast, currentScope, enabled);
-  const previous = useCustomQuery(ast, previousScope, enabled && comparison !== null);
+  const current = useCustomQuery(queryAst, currentScope, enabled);
+  const previous = useCustomQuery(queryAst, previousScope, enabled && comparison !== null);
 
   let description: string | null = null;
   if (pinned !== null) description = `Last ${pinned} days`;
@@ -77,9 +86,31 @@ export function CustomPanel({ config, scope, vocab, enabled = true, today }: Cus
   } else {
     const cmp: Comparison | undefined =
       comparison && !previous.error
-        ? { value: previous.data?.rows[0]?.value ?? null, label: formatRange(comparison.previous, todayIso) }
+        ? {
+            value: implicit ? null : (previous.data?.rows[0]?.value ?? null),
+            label: formatRange(comparison.previous, todayIso),
+            ...(implicit ? { values: previousByUser(previous.data) } : {}),
+          }
         : undefined;
-    body = <Viz result={current.data} viz={cfg!.viz} currency={scope.currency} comparison={cmp} categoryOrder={categoryOrder} />;
+    body = (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="min-h-0 flex-1">
+          <Viz
+            result={current.data}
+            viz={cfg!.viz}
+            currency={scope.currency}
+            comparison={cmp}
+            categoryOrder={categoryOrder}
+            splitUsers={implicit ? splitUsers : undefined}
+          />
+        </div>
+        {plan?.kind === "impossible" ? (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="custom-split-note">
+            Shown combined for all selected users: {plan.reason}.
+          </p>
+        ) : null}
+      </div>
+    );
   }
 
   return (

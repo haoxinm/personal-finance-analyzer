@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 
 import { Money } from "@/components/primitives/money";
 import { EmptyState, ErrorState, LoadingState } from "@/components/primitives/states";
+import { UserChip } from "@/components/primitives/user-chip";
 import { usePersistentChoice } from "@/hooks/use-persistent-choice";
 import { cn } from "@/utils";
 
 import { type DashboardFilters, useRangeTotal } from "../hooks";
 import { computePeriodDelta, sumTotals } from "../logic";
+import { periodDeltasByUser, type SplitUser, type UserPeriodDelta } from "../split";
 import {
   COMPARISON_BASELINES,
   COMPARISON_BASELINE_LABELS,
@@ -25,6 +27,10 @@ export interface MonthOverMonthProps {
   /** Today's ISO date; injectable for tests. */
   today?: string;
   enabled?: boolean;
+  /** "By user" mode: one row per user (current, previous, change) plus a total row. */
+  users?: readonly SplitUser[];
+  /** Label of the total row in "By user" mode ("Total (selected users)" when some are switched off). */
+  totalLabel?: string;
 }
 
 function localToday(): string {
@@ -39,7 +45,8 @@ function localToday(): string {
  * throughout: the arrow, its colour and the delta amount's sign all agree. `deltaMinor` is
  * `current - previous` over positive (outflow) sums, so a negative one means spend fell, which
  * `<Money>` already renders as a plain `-` in the inflow colour. */
-export function MonthOverMonth({ filters, dateFrom, dateTo, currency, today, enabled = true }: MonthOverMonthProps) {
+export function MonthOverMonth({ filters, dateFrom, dateTo, currency, today, enabled = true, users, totalLabel }: MonthOverMonthProps) {
+  const split = users !== undefined;
   const todayIso = today ?? localToday();
   const [baseline, setBaseline] = usePersistentChoice<ComparisonBaseline>(
     "pfa:overview:comparison-baseline",
@@ -47,8 +54,8 @@ export function MonthOverMonth({ filters, dateFrom, dateTo, currency, today, ena
     "previous",
   );
   const comparison = computePeriodComparison({ from: dateFrom, to: dateTo }, todayIso, baseline);
-  const currentQuery = useRangeTotal(filters, comparison.current.from, comparison.current.to, enabled);
-  const previousQuery = useRangeTotal(filters, comparison.previous.from, comparison.previous.to, enabled);
+  const currentQuery = useRangeTotal(filters, comparison.current.from, comparison.current.to, enabled, split);
+  const previousQuery = useRangeTotal(filters, comparison.previous.from, comparison.previous.to, enabled, split);
 
   const selector = (
     <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -89,6 +96,14 @@ export function MonthOverMonth({ filters, dateFrom, dateTo, currency, today, ena
         description="There is nothing to compare for these dates."
       />
     );
+  } else if (users) {
+    body = (
+      <UserDeltaTable
+        data={periodDeltasByUser(currentQuery.data ?? [], previousQuery.data ?? [], users)}
+        currency={currency}
+        totalLabel={totalLabel ?? "Total"}
+      />
+    );
   } else {
     const delta = computePeriodDelta(sumTotals(currentQuery.data ?? []), sumTotals(previousQuery.data ?? []));
     const increased = delta.deltaMinor > 0;
@@ -127,6 +142,91 @@ export function MonthOverMonth({ filters, dateFrom, dateTo, currency, today, ena
         {selector}
       </div>
       {body}
+    </div>
+  );
+}
+
+function DeltaCell({ row, currency }: { row: UserPeriodDelta; currency: string }) {
+  const increased = row.deltaMinor > 0;
+  const unchanged = row.deltaMinor === 0;
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <span
+        aria-hidden="true"
+        className={cn(unchanged ? "text-muted-foreground" : increased ? "text-outflow" : "text-inflow")}
+      >
+        {unchanged ? "→" : increased ? "▲" : "▼"}
+      </span>
+      <Money minorUnits={row.deltaMinor} currency={currency} className="font-medium" />
+      <span className="w-14 text-right text-xs text-muted-foreground">
+        {row.deltaPct === null ? "no prior" : `${(row.deltaPct * 100).toFixed(1)}%`}
+      </span>
+    </span>
+  );
+}
+
+/** One row per user plus a total: this period, the baseline period and the change between them. */
+function UserDeltaTable({
+  data,
+  currency,
+  totalLabel,
+}: {
+  data: { rows: UserPeriodDelta[]; total: UserPeriodDelta };
+  currency: string;
+  totalLabel: string;
+}) {
+  return (
+    <div className="overflow-x-auto" data-testid="month-over-month-by-user">
+      <table className="w-full min-w-[26rem] text-sm">
+        <thead className="text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="py-1.5 pr-2 font-medium">
+              User
+            </th>
+            <th scope="col" className="px-2 py-1.5 text-right font-medium">
+              This period
+            </th>
+            <th scope="col" className="px-2 py-1.5 text-right font-medium">
+              Previous
+            </th>
+            <th scope="col" className="py-1.5 pl-2 text-right font-medium">
+              Change
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((row) => (
+            <tr key={row.user!.id} className="border-t border-border">
+              <th scope="row" className="py-1.5 pr-2 text-left font-normal">
+                <UserChip userId={row.user!.id} name={row.user!.name} size="sm" />
+              </th>
+              <td className="px-2 py-1.5 text-right tabular-nums">
+                <Money tone="neutral" minorUnits={row.currentMinor} currency={currency} />
+              </td>
+              <td className="px-2 py-1.5 text-right tabular-nums">
+                <Money tone="neutral" minorUnits={row.previousMinor} currency={currency} />
+              </td>
+              <td className="py-1.5 pl-2 text-right">
+                <DeltaCell row={row} currency={currency} />
+              </td>
+            </tr>
+          ))}
+          <tr className="border-t-2 border-border font-semibold">
+            <th scope="row" className="py-1.5 pr-2 text-left">
+              {totalLabel}
+            </th>
+            <td className="px-2 py-1.5 text-right tabular-nums">
+              <Money tone="neutral" minorUnits={data.total.currentMinor} currency={currency} />
+            </td>
+            <td className="px-2 py-1.5 text-right tabular-nums">
+              <Money tone="neutral" minorUnits={data.total.previousMinor} currency={currency} />
+            </td>
+            <td className="py-1.5 pl-2 text-right">
+              <DeltaCell row={data.total} currency={currency} />
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 }

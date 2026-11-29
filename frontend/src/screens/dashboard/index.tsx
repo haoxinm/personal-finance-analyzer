@@ -9,7 +9,7 @@ import { useTaxonomy } from "@/api/hooks";
 import { ChartTypeToggle } from "@/components/primitives/chart-type-toggle";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
-import { usePersistentChoice } from "@/hooks/use-persistent-choice";
+import { usePersistentChoice, usePersistentIdSelection } from "@/hooks/use-persistent-choice";
 import { COMPARE_USER_PARAM, SELECTED_USER_PARAM, useSelectedUser } from "@/hooks/use-selected-user";
 import { useSpendQueryParams } from "@/hooks/use-spend-query-params";
 
@@ -19,7 +19,10 @@ import { CategoryPie } from "./components/category-pie";
 import { CategoryStackedBar } from "./components/category-stacked-bar";
 import { AttentionHint } from "./components/attention-hint";
 import { CurrencyBanner } from "./components/currency-banner";
-import { FiltersBar } from "./components/filters-bar";
+import { CategoryBarsByUser, CategoryLinesByUser, CategoryPiesByUser } from "./components/category-by-user";
+import { FiltersBar, OVERVIEW_MODES, type OverviewMode } from "./components/filters-bar";
+import { TopMerchantsByUser } from "./components/top-merchants-by-user";
+import { TrendByUser } from "./components/trend-by-user";
 import { MonthOverMonth } from "./components/month-over-month";
 import { TopMerchants } from "./components/top-merchants";
 import { TrendBars } from "./components/trend-bars";
@@ -56,6 +59,7 @@ import {
   useTrend,
   useUserBreakdown,
 } from "./hooks";
+import { MIN_SPLIT_USERS, resolveSplitUsers, splitUserIds } from "./split";
 import {
   buildCategoryDrillParams,
   defaultCategoryLabel,
@@ -84,25 +88,50 @@ export default function DashboardScreen() {
   const granularity = params.granularity ?? "month";
   const currency = params.currency ?? "USD";
 
+  const scopeUserIds = sel.userIds ?? params.userIds;
+  const users = sel.users;
+
+  // "By user" mode: every panel shows each (selected) user's data side by side. Offered when two or
+  // more users are in scope (everyone, or a multi-user selection); one selected user has nothing to compare.
+  const scopeUsers = React.useMemo(
+    () => users.filter((u) => !scopeUserIds || scopeUserIds.includes(u.id)),
+    [users, scopeUserIds],
+  );
+  const scopeUserKey = scopeUsers.map((u) => u.id);
+  const splitAvailable = scopeUsers.length >= MIN_SPLIT_USERS;
+  const [overviewMode, setOverviewMode] = usePersistentChoice<OverviewMode>(
+    "pfa:overview:mode",
+    OVERVIEW_MODES,
+    "combined",
+  );
+  const [selectedSplitIds, setSelectedSplitIds] = usePersistentIdSelection("pfa:overview:split-users", scopeUserKey);
+  const splitActive = splitAvailable && overviewMode === "by-user";
+  const splitUsers = React.useMemo(
+    () => resolveSplitUsers(users, scopeUserIds, selectedSplitIds),
+    [users, scopeUserIds, selectedSplitIds],
+  );
+  const splitIdsFilter = splitUserIds(splitUsers, scopeUserIds, users);
+
   const filters: DashboardFilters = React.useMemo(
     () => ({
-      userIds: sel.userIds ?? params.userIds,
+      userIds: splitActive ? splitIdsFilter : scopeUserIds,
       dateFrom: params.dateFrom,
       dateTo: params.dateTo,
       currency,
     }),
-    [sel.userIds, params.userIds, params.dateFrom, params.dateTo, currency],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [splitActive, splitIdsFilter?.join(","), scopeUserIds?.join(","), params.dateFrom, params.dateTo, currency],
   );
 
-  const users = sel.users;
   // The by-user comparison only makes sense across everyone; one selected user is a single bar.
-  const showUserComparison = users.length > 1 && sel.selectedUserId === null;
+  // (By user mode shows the same thing in every panel, so the extra panel is redundant there.)
+  const showUserComparison = users.length > 1 && sel.selectedUserId === null && !splitActive;
   const ready = !sel.isLoading;
 
   const importAttention = useImportAttention(sel.selectedUserId ?? undefined, ready);
-  const categoryQuery = useCategoryBreakdown(filters, granularity, ready);
-  const trendQuery = useTrend(filters, granularity, ready);
-  const topMerchantsQuery = useTopMerchants(filters, 8, ready);
+  const categoryQuery = useCategoryBreakdown(filters, granularity, ready, splitActive);
+  const trendQuery = useTrend(filters, granularity, ready, splitActive);
+  const topMerchantsQuery = useTopMerchants(filters, splitActive ? (splitUsers.length > 2 ? 3 : 5) : 8, ready, splitActive);
   const userBreakdownQuery = useUserBreakdown(filters, showUserComparison && ready);
 
   const dateRange: DateRange = { from: params.dateFrom ?? null, to: params.dateTo ?? null };
@@ -147,10 +176,10 @@ export default function DashboardScreen() {
   }, [taxonomyQuery.data]);
 
   // Pie slice / legend click: the Transactions grid for that category in the current range.
-  function showCategoryTransactions(key: string) {
+  function showCategoryTransactions(key: string, userId?: number) {
     const next = buildCategoryDrillParams(key, {
       currency,
-      userIds: filters.userIds,
+      userIds: userId !== undefined ? [userId] : filters.userIds,
       dateFrom: params.dateFrom,
       dateTo: params.dateTo,
     });
@@ -287,7 +316,33 @@ export default function DashboardScreen() {
               />
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              {categoryChart === "pie" ? (
+              {splitActive ? (
+                categoryChart === "pie" ? (
+                  <CategoryPiesByUser
+                    rows={categoryQuery.data ?? []}
+                    users={splitUsers}
+                    currency={currency}
+                    colors={categoryColors}
+                    labelFor={labelFor}
+                    onSelectCategory={showCategoryTransactions}
+                  />
+                ) : categoryChart === "line" ? (
+                  <CategoryLinesByUser
+                    rows={categoryQuery.data ?? []}
+                    users={splitUsers}
+                    currency={currency}
+                    colors={categoryColors}
+                    labelFor={labelFor}
+                  />
+                ) : (
+                  <CategoryBarsByUser
+                    rows={categoryQuery.data ?? []}
+                    users={splitUsers}
+                    currency={currency}
+                    labelFor={labelFor}
+                  />
+                )
+              ) : categoryChart === "pie" ? (
                 <CategoryPie
                   rows={categoryQuery.data ?? []}
                   currency={currency}
@@ -326,7 +381,9 @@ export default function DashboardScreen() {
               />
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              {trendChart === "bar" ? (
+              {splitActive ? (
+                <TrendByUser rows={trendQuery.data ?? []} users={splitUsers} currency={currency} kind={trendChart} />
+              ) : trendChart === "bar" ? (
                 <TrendBars rows={trendQuery.data ?? []} currency={currency} />
               ) : (
                 <TrendLine rows={trendQuery.data ?? []} currency={currency} />
@@ -347,6 +404,8 @@ export default function DashboardScreen() {
                 dateTo={params.dateTo}
                 currency={currency}
                 enabled={ready}
+                users={splitActive ? splitUsers : undefined}
+                totalLabel={splitUsers.length < scopeUsers.length ? "Total (selected users)" : "Total"}
               />
             </CardContent>
           </Card>
@@ -358,7 +417,16 @@ export default function DashboardScreen() {
               <CardTitle>Top merchants</CardTitle>
             </CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-auto">
-              <TopMerchants rows={topMerchantsQuery.data ?? []} currency={currency} />
+              {splitActive ? (
+                <TopMerchantsByUser
+                  rows={topMerchantsQuery.data ?? []}
+                  users={splitUsers}
+                  currency={currency}
+                  limit={splitUsers.length > 2 ? 3 : 5}
+                />
+              ) : (
+                <TopMerchants rows={topMerchantsQuery.data ?? []} currency={currency} />
+              )}
             </CardContent>
           </Card>
         );
@@ -378,7 +446,13 @@ export default function DashboardScreen() {
           </Card>
         );
       case "custom":
-        return <CustomPanel config={item.config} scope={customScope} vocab={vocab} enabled={ready} />;
+        return <CustomPanel
+            config={item.config}
+            scope={customScope}
+            vocab={vocab}
+            enabled={ready}
+            splitUsers={splitActive ? splitUsers : undefined}
+          />;
     }
   }
 
@@ -386,9 +460,9 @@ export default function DashboardScreen() {
   function stackedMinHeight(item: LayoutItem): number {
     switch (item.type) {
       case "category-spend":
-        return 340;
+        return splitActive ? 460 : 340;
       case "trend":
-        return 280;
+        return splitActive ? 320 : 280;
       case "period-compare":
         return 150;
       case "top-merchants":
@@ -522,6 +596,17 @@ export default function DashboardScreen() {
         currency={currency}
         currencyOptions={currencyOptions}
         onCurrencyChange={(c) => setParams({ currency: c })}
+        split={
+          splitAvailable
+            ? {
+                users: scopeUsers,
+                mode: overviewMode,
+                onModeChange: setOverviewMode,
+                selectedIds: splitUsers.map((u) => u.id),
+                onSelectedChange: setSelectedSplitIds,
+              }
+            : undefined
+        }
       />
 
       <CurrencyBanner currencies={otherCurrencies} selectedCurrency={currency} />

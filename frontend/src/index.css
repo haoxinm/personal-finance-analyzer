@@ -62,6 +62,16 @@
     --chart-pink: 336 74% 42%;
     --chart-teal: 175 77% 26%;
 
+    /* Per-user series colours: the same hues as the user avatars (user-colors.ts), 700 in light. */
+    --user-0: 175 77% 26%;
+    --user-1: 263 70% 50%;
+    --user-2: 345 83% 41%;
+    --user-3: 224 76% 48%;
+    --user-4: 21 90% 48%;
+    --user-5: 162 94% 24%;
+    --user-6: 295 72% 40%;
+    --user-7: 192 82% 31%;
+
     color-scheme: light;
   }
 
@@ -101,6 +111,16 @@
     --chart-yellow: 48 96% 53%;
     --chart-pink: 330 81% 70%;
     --chart-teal: 172 66% 50%;
+
+    /* ...and the 300 shades in dark. */
+    --user-0: 171 77% 64%;
+    --user-1: 255 92% 76%;
+    --user-2: 351 95% 71%;
+    --user-3: 212 96% 78%;
+    --user-4: 31 97% 72%;
+    --user-5: 156 72% 67%;
+    --user-6: 292 91% 73%;
+    --user-7: 188 86% 67%;
 
     color-scheme: dark;
   }
