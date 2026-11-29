@@ -56,6 +56,27 @@ _MONEY_TOKEN_RE = re.compile(
     r"^[-(]?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?-?(?:CR)?$|^[-(]?\$?\d+\.\d{2}\)?-?$"
 )
 _NUMERIC_DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}(?:/\d{2,4})?$")
+#: Numeric (slash) date formats read by default: US order, as the seed layouts print them.
+DEFAULT_DATE_FORMATS: tuple[str, ...] = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
+
+
+def engine_date_formats(hints: Sequence[str] | None) -> tuple[str, ...]:
+    """The numeric-date formats the engine tries, from the configured date-format hints.
+
+    Only slash-separated numeric formats apply (month-name dates have their own path); each one
+    with a four-digit year also gets its two-digit-year twin right after it, so ``%d/%m/%Y`` reads
+    ``05/06/26`` day-first as well. No usable hint means the US-order defaults."""
+    out: list[str] = []
+    for fmt in hints or ():
+        if "/" not in fmt or fmt in out:
+            continue
+        out.append(fmt)
+        twin = fmt.replace("%Y", "%y")
+        if twin != fmt and twin not in out:
+            out.append(twin)
+    return tuple(out) or DEFAULT_DATE_FORMATS
+
+
 _MONTHS = {
     name: i
     for i, name in enumerate(
@@ -418,9 +439,13 @@ class TableScan:
     month_name_dates: bool = False
     has_debit_credit: bool = False
     warnings: list[str] = field(default_factory=list)
+    #: Numeric date formats this scan read its rows with (see `engine_date_formats`).
+    date_formats: tuple[str, ...] = DEFAULT_DATE_FORMATS
 
 
-def _take_dates(words: Sequence[Word]) -> tuple[list[tuple[PartialDate, float]], int, bool]:
+def _take_dates(
+    words: Sequence[Word], date_formats: Sequence[str] = DEFAULT_DATE_FORMATS
+) -> tuple[list[tuple[PartialDate, float]], int, bool]:
     """Consume up to two leading date tokens: ``(dates with their x0, words used, month_name)``."""
     out: list[tuple[PartialDate, float]] = []
     i = 0
@@ -428,7 +453,7 @@ def _take_dates(words: Sequence[Word]) -> tuple[list[tuple[PartialDate, float]],
     while i < len(words) and len(out) < 2:
         w = words[i].text
         if _NUMERIC_DATE_RE.match(w):
-            partial = parse_date(w, ("%m/%d/%Y", "%m/%d/%y", "%m/%d"))
+            partial = parse_date(w, date_formats)
             if partial is None:
                 break
             out.append((partial, words[i].x0))
@@ -462,10 +487,11 @@ def _money_value(text: str) -> tuple[int, bool] | None:
     return parsed.magnitude_minor, parsed.printed_negative
 
 
-def scan_document(doc: ExtractedDoc) -> TableScan:
+def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = None) -> TableScan:
     """Scan every page for header-anchored tables and read their rows. Never raises on content;
-    a document with no recognisable header simply yields an empty scan."""
-    scan = TableScan()
+    a document with no recognisable header simply yields an empty scan. `date_formats` are the
+    configured date-format hints (default: US month/day order)."""
+    scan = TableScan(date_formats=engine_date_formats(date_formats))
     active: TableHeader | None = None
     for page in doc.pages:
         words = repair_words(page.words)
@@ -496,7 +522,11 @@ def scan_document(doc: ExtractedDoc) -> TableScan:
                 continue
             if not in_table or state.header is None:
                 # A heading printed above the (first) column header still names its section.
-                heading = classify_section(row.text) if not _take_dates(row.words)[0] else None
+                heading = (
+                    classify_section(row.text)
+                    if not _take_dates(row.words, scan.date_formats)[0]
+                    else None
+                )
                 if heading is not None:
                     state.section, state.section_kind = heading[0], heading[1]
                     scan.section_headings.append(heading[0])
@@ -547,7 +577,7 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
         state.reset_continuity()
         return True
 
-    dates, used, month_name = _take_dates(row.words)
+    dates, used, month_name = _take_dates(row.words, scan.date_formats)
     section = classify_section(text) if not dates else None
     if section is not None:
         label, kind, holder = section
@@ -701,7 +731,22 @@ def _assign_dates(
     date and there is no separate transaction date."""
     post_cols = [c for c in date_cols if c.role == "post_date"]
     if len(dates) == 2:
-        return dates[1][0], dates[0][0]
+        (first, first_x), (second, second_x) = dates
+        # The header says which column is which; with no usable labels, keep the common
+        # ``Trans Date | Post Date`` left-to-right order.
+        post_x = [c.x0 for c in post_cols]
+        trans_x = [c.x0 for c in date_cols if c.role != "post_date"]
+        if post_x and trans_x:
+            first_is_post = abs(first_x - post_x[0]) + abs(second_x - trans_x[0]) < abs(
+                first_x - trans_x[0]
+            ) + abs(second_x - post_x[0])
+        elif post_x:
+            first_is_post = abs(first_x - post_x[0]) < abs(second_x - post_x[0])
+        else:
+            first_is_post = False
+        if first_is_post:
+            return first, second
+        return second, first
     only, x0 = dates[0]
     if post_cols and len(date_cols) > 1:
         nearest = min(date_cols, key=lambda c: abs(c.x0 - x0))
@@ -736,7 +781,7 @@ class Period:
     year_hint: int | None
 
 
-def resolve_period(doc: ExtractedDoc) -> Period:
+def resolve_period(doc: ExtractedDoc, date_formats: Sequence[str] = DEFAULT_DATE_FORMATS) -> Period:
     summary = extract_period_and_balances(doc)
     if summary.period_start and summary.period_end:
         return Period(summary.period_start, summary.period_end, None)
@@ -753,7 +798,7 @@ def resolve_period(doc: ExtractedDoc) -> Period:
                 pass
     match = _STATEMENT_DATE_RE.search(text)
     if match:
-        parsed = parse_date(match.group(1), ("%m/%d/%Y", "%m/%d/%y"))
+        parsed = parse_date(match.group(1), [f for f in date_formats if "%Y" in f or "%y" in f])
         if parsed is not None and parsed.year is not None:
             end = date(parsed.year, parsed.month, parsed.day)
             cycle = _CYCLE_DAYS_RE.search(text)
@@ -787,15 +832,22 @@ def _resolve(partial: PartialDate, period: Period, rolls_back: bool) -> date:
 
 
 def build_statement(
-    doc: ExtractedDoc, scan: TableScan, *, parser_id: str, require_rows: bool = True
+    doc: ExtractedDoc,
+    scan: TableScan,
+    *,
+    parser_id: str,
+    require_rows: bool = True,
+    currency: str = "USD",
 ) -> ParsedStatement:
     """Turn a scan into a `ParsedStatement`: resolve years, attach kind hints, reconcile section
-    totals, and read the mask."""
+    totals, and read the mask. `currency` is what the statement is in (the seed layouts, like
+    layouts A-D, are US statements and keep USD; the generic parser passes its configured
+    default)."""
     if not scan.headers:
         raise UnsupportedLayoutError(f"{parser_id}: no column-header row found")
     if require_rows and not scan.rows:
         raise ParserError(f"{parser_id}: header found but no transaction row could be read")
-    period = resolve_period(doc)
+    period = resolve_period(doc, scan.date_formats)
     summary = extract_period_and_balances(doc)
     warnings = list(scan.warnings)
     months = {r.posted.month for r in scan.rows if r.posted.year is None}
@@ -827,7 +879,7 @@ def build_statement(
                 transaction_date=trans,
                 description=r.description,
                 amount_minor=r.amount_minor,
-                currency="USD",
+                currency=currency,
                 kind_hint=_kind_hint(r.section_kind, r.amount_minor),
                 section=r.section,
                 issuer_category=r.category,
@@ -849,7 +901,7 @@ def build_statement(
     debit_credit = scan.has_debit_credit
     return ParsedStatement(
         account_hint=AccountHint(
-            account_type="checking" if debit_credit else "credit", mask=mask, currency="USD"
+            account_type="checking" if debit_credit else "credit", mask=mask, currency=currency
         ),
         period_start=period.start,
         period_end=period.end,
