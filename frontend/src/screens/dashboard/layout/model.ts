@@ -17,6 +17,8 @@ export const ROW_HEIGHT = 40;
 export const GRID_GAP = 16;
 /** Below this container width (px) the grid collapses to one stacked column and is not editable. */
 export const STACK_BREAKPOINT = 768;
+/** Largest `config` (serialized, in characters) kept on a loaded item; a bigger one is dropped. */
+export const MAX_CONFIG_CHARS = 8_000;
 /** Bump when the stored shape changes in a way `parseLayout` can't absorb. */
 export const LAYOUT_VERSION = 1;
 
@@ -207,19 +209,47 @@ export function addPanel(
   items: readonly LayoutItem[],
   type: PanelType,
   config?: Record<string, unknown>,
+  size?: { w: number; h: number },
 ): LayoutItem[] {
   const def = PANEL_DEFS[type];
   if (def.singleton && items.some((i) => i.type === type)) return [...items];
-  const item: LayoutItem = {
+  const item = clampItem({
     id: newId(type, items),
     type,
     x: 0,
     y: layoutRows(items),
-    w: def.defaultW,
-    h: def.defaultH,
+    w: size?.w ?? def.defaultW,
+    h: size?.h ?? def.defaultH,
     ...(config ? { config } : {}),
-  };
+  });
   return compact([...items, item]);
+}
+
+/** Replace one item's `config` (a custom panel saved from the editor). Unknown id: unchanged. */
+export function setItemConfig(
+  items: readonly LayoutItem[],
+  id: string,
+  config: Record<string, unknown>,
+): LayoutItem[] {
+  return items.map((i) => (i.id === id ? { ...i, config } : i));
+}
+
+/** A copy of a non-singleton item, directly below the original (the rest flow around it). The
+ * copy's config comes from `config` when given (e.g. a title marked as a copy). */
+export function duplicateItem(
+  items: readonly LayoutItem[],
+  id: string,
+  config?: Record<string, unknown>,
+): LayoutItem[] {
+  const source = items.find((i) => i.id === id);
+  if (!source || PANEL_DEFS[source.type].singleton) return [...items];
+  const copy: LayoutItem = {
+    ...source,
+    id: newId(source.type, items),
+    y: source.y + source.h,
+    ...(config ?? source.config ? { config: config ?? source.config } : {}),
+  };
+  return compact([...items, copy], [copy.id]);
 }
 
 // --- Serialization -----------------------------------------------------------------------------
@@ -232,12 +262,21 @@ function finite(v: unknown, fallback: number): number {
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+function configSize(config: Record<string, unknown>): number {
+  try {
+    return JSON.stringify(config).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
 /**
  * Turn whatever was stored (server JSON, localStorage, an older/newer app version, garbage) into a
  * valid layout, or `null` if there is nothing usable (callers then use the default). Items with an
  * unknown `type` (a panel removed in this version, or added by a newer one), non-string or
  * duplicate ids, or a second instance of a singleton are dropped; sizes are clamped to the type's
- * limits; overlaps are resolved by compaction. An empty `items` list is valid: the user hid
+ * limits; a `config` is kept as stored (only the panel type interprets it) unless it is not an
+ * object or is larger than `MAX_CONFIG_CHARS`; overlaps are resolved by compaction. An empty `items` list is valid: the user hid
  * everything.
  */
 export function parseLayout(raw: unknown): Layout | null {
@@ -261,7 +300,7 @@ export function parseLayout(raw: unknown): Layout | null {
       y: finite(entry.y, Number.MAX_SAFE_INTEGER),
       w: finite(entry.w, PANEL_DEFS[panelType].defaultW),
       h: finite(entry.h, PANEL_DEFS[panelType].defaultH),
-      ...(isRecord(entry.config) ? { config: entry.config } : {}),
+      ...(isRecord(entry.config) && configSize(entry.config) <= MAX_CONFIG_CHARS ? { config: entry.config } : {}),
     });
     items.push(item);
   }
