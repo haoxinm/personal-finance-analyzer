@@ -860,6 +860,15 @@ class StatementPreviewWord(_Model):
     bottom: float
 
 
+class StatementPageText(_Model):
+    """`GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for
+    reading amounts and dates when the thumbnail is too small. Local-only."""
+
+    page_number: int
+    char_count: int
+    text: str
+
+
 class StatementPreviewPage(_Model):
     page_number: int
     width: float

@@ -30,12 +30,15 @@ export interface PagePickerProps {
   onChange: (pages: number[]) => void;
   /** URL of a page thumbnail (`<img>` cannot send headers; the caller adds any token). */
   imageUrl: (pageNumber: number, width: number) => string;
-  /** Shown (as an alert) while nothing is selected. */
-  emptyMessage?: string;
+  /** Shown (as an alert) while nothing is selected; `null` when the caller shows its own. */
+  emptyMessage?: string | null;
   /** Section title; defaults to "Pages". */
   label?: string;
   /** Hide the "1-3,5" range input. */
   showRangeInput?: boolean;
+  /** When set, each thumbnail gets an "Enlarge" button that renders this (e.g. a readable page
+   * viewer) for that page; `close` dismisses it. */
+  renderViewer?: (pageNumber: number, close: () => void) => React.ReactNode;
   className?: string;
 }
 
@@ -53,8 +56,10 @@ export function PagePicker({
   emptyMessage = "Select at least one page.",
   label = "Pages",
   showRangeInput = true,
+  renderViewer,
   className,
 }: PagePickerProps) {
+  const [enlarged, setEnlarged] = React.useState<number | null>(null);
   const allPages = React.useMemo(() => Array.from({ length: total }, (_, i) => i + 1), [total]);
   const info = React.useMemo(() => new Map(pages.map((p) => [p.pageNumber, p])), [pages]);
   const selectable = React.useMemo(
@@ -105,7 +110,7 @@ export function PagePicker({
           />
         ) : null}
       </div>
-      {selected.length === 0 ? (
+      {selected.length === 0 && emptyMessage !== null ? (
         <p role="alert" className="text-xs text-destructive">
           {emptyMessage}
         </p>
@@ -160,12 +165,28 @@ export function PagePicker({
                   <span className="text-muted-foreground">· {page.charCount} chars</span>
                 ) : null}
                 {page?.suggested ? <span className="text-muted-foreground">· suggested</span> : null}
+                {renderViewer ? (
+                  <button
+                    type="button"
+                    aria-label={`Enlarge page ${pageNumber}`}
+                    title="Enlarge to read"
+                    className="ml-auto rounded bg-background/90 px-1.5 py-0.5 text-xs font-medium shadow ring-1 ring-border hover:bg-background"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setEnlarged(pageNumber);
+                    }}
+                  >
+                    ⤢ Enlarge
+                  </button>
+                ) : null}
               </span>
               {disabled ? <span className="text-muted-foreground">{page?.disabledReason}</span> : null}
             </label>
           );
         })}
       </div>
+      {renderViewer && enlarged !== null ? renderViewer(enlarged, () => setEnlarged(null)) : null}
     </div>
   );
 }

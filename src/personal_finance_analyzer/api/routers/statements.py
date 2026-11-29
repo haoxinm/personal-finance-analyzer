@@ -39,6 +39,11 @@ from personal_finance_analyzer.db.models import Account, Issuer, LayoutSpec, Sta
 from personal_finance_analyzer.ingest.extract import extract
 from personal_finance_analyzer.ingest.pages import load_pages, parse_page_spec, validate_pages
 
+#: Bounds on a rendered page image's width in pixels: thumbnails are ~160-400, the readable page
+#: viewer asks for the maximum (a letter page at 1600 px is ~190 dpi, enough to read small print).
+MIN_PAGE_IMAGE_WIDTH = 100
+MAX_PAGE_IMAGE_WIDTH = 1600
+
 router = APIRouter(tags=["statements"])
 
 
@@ -565,13 +570,30 @@ def list_statement_pages(statement_id: int, session: SessionDep) -> list[schemas
     ]
 
 
+@router.get(
+    "/statements/{statement_id}/pages/{page_number}/text", response_model=schemas.StatementPageText
+)
+def statement_page_text(
+    statement_id: int, page_number: int, session: SessionDep, response: Response
+) -> schemas.StatementPageText:
+    """One page's extracted text, for the readable page viewer (copy a date or amount, search the
+    page). Local-only, like the thumbnails; read from the same stored PDF."""
+    _statement, pdf_path = _pdf_or_404(statement_id, session)
+    try:
+        char_count, text = statement_preview.page_text(pdf_path, page_number)
+    except statement_preview.PagePreviewNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    response.headers["Cache-Control"] = "private, max-age=300"
+    return schemas.StatementPageText(page_number=page_number, char_count=char_count, text=text)
+
+
 @router.get("/statements/{statement_id}/pages/{page_number}/image")
 def statement_page_image(
     statement_id: int, page_number: int, session: SessionDep, width: int = 400
 ) -> Response:
     """PNG thumbnail of one page (loaded via `<img src=...?token=...>`; local-only)."""
     _statement, pdf_path = _pdf_or_404(statement_id, session)
-    width = max(100, min(1600, width))
+    width = max(MIN_PAGE_IMAGE_WIDTH, min(MAX_PAGE_IMAGE_WIDTH, width))
     try:
         png = statement_preview.render_page_png(pdf_path, page_number, width)
     except statement_preview.PagePreviewNotFound as exc:

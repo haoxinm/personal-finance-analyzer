@@ -94,3 +94,32 @@ describe("PagePicker", () => {
     expect(onChange).toHaveBeenLastCalledWith([1]);
   });
 });
+
+describe("PagePicker enlarge", () => {
+  it("offers an Enlarge button per page only when a viewer is supplied, without toggling the page", async () => {
+    const { rerender } = render(
+      <PagePicker total={2} selected={[1, 2]} onChange={vi.fn()} imageUrl={(n) => `/i/${n}`} />,
+    );
+    expect(screen.queryByLabelText("Enlarge page 1")).not.toBeInTheDocument();
+    const onChange = vi.fn();
+    rerender(
+      <PagePicker
+        total={2}
+        selected={[1, 2]}
+        onChange={onChange}
+        imageUrl={(n) => `/i/${n}`}
+        renderViewer={(n, close) => (
+          <div>
+            viewer for {n}
+            <button onClick={close}>close viewer</button>
+          </div>
+        )}
+      />,
+    );
+    await userEvent.click(screen.getByLabelText("Enlarge page 2"));
+    expect(screen.getByText("viewer for 2")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("close viewer"));
+    expect(screen.queryByText("viewer for 2")).not.toBeInTheDocument();
+  });
+});

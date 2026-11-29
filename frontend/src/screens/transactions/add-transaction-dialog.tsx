@@ -2,6 +2,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import { useStatements, useUsers } from "@/api/hooks";
+import { StatementPageViewer } from "@/components/page-viewer";
 import { SegmentedControl } from "@/components/primitives/segmented-control";
 import { Button } from "@/components/ui/button";
 import {
@@ -222,6 +223,7 @@ export function AddTransactionDialog({
         if (!pending) onClose();
       }}
       aria-labelledby={`${ids}-title`}
+      className={statement ? "lg:max-w-6xl" : undefined}
     >
       <DialogHeader>
         <DialogTitle id={`${ids}-title`}>Add transaction</DialogTitle>
@@ -230,7 +232,24 @@ export function AddTransactionDialog({
           in totals like any other row.
         </DialogDescription>
       </DialogHeader>
-      <DialogBody>
+      <DialogBody className="lg:flex-row lg:gap-6">
+        {statement ? (
+          <section
+            aria-label="Statement pages"
+            data-testid="statement-pages"
+            className="flex min-w-0 flex-col gap-1 lg:sticky lg:top-0 lg:w-3/5 lg:self-start"
+          >
+            <h3 className="text-xs font-medium text-muted-foreground">
+              Statement pages: read the line to add, or search its text
+            </h3>
+            <StatementPageViewer
+              key={statement.id}
+              statementId={statement.id}
+              heightClassName="h-[40vh] lg:h-[calc(100dvh-26rem)]"
+            />
+          </section>
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
         {statementsQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">Loading statements…</p>
         ) : statementsQuery.isError ? (
@@ -445,6 +464,7 @@ export function AddTransactionDialog({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
+        </div>
         </div>
       </DialogBody>
       <DialogFooter className="items-center">

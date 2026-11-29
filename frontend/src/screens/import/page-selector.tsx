@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { PdfNotFoundNote, StatementPageViewerDialog } from "@/components/page-viewer";
 import { LlmEgressNotice, LlmRequestPreview, PagePicker, type PagePickerPage } from "@/components/llm-preview";
 
 import { fetchStatementLlmPreview, isPdfNotFound, useImportSettings, useStatementPages } from "./api";
@@ -62,12 +63,7 @@ export function PageSelector({ item, dispatch }: PageSelectorProps) {
   const statementId = item.statementId;
 
   if (isPdfNotFound(pagesQuery.error)) {
-    return (
-      <p role="alert" className="text-sm text-destructive" data-testid="pdf-not-found">
-        PDF not found. The copy of this statement is no longer in your documents folder (it was moved out or
-        deleted). Put it back, or import the file again.
-      </p>
-    );
+    return <PdfNotFoundNote />;
   }
 
   return (
@@ -84,6 +80,9 @@ export function PageSelector({ item, dispatch }: PageSelectorProps) {
           })
         }
         imageUrl={(pageNumber, width) => pageImageUrl(statementId, pageNumber, width)}
+        renderViewer={(pageNumber, close) => (
+          <StatementPageViewerDialog statementId={statementId} initialPage={pageNumber} onClose={close} />
+        )}
         emptyMessage="Select at least one page to import."
       />
       {isLlm ? <LlmNotice item={item} pages={item.selectedPages ?? null} total={total} /> : null}
