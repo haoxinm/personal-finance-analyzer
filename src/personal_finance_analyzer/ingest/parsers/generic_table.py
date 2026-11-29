@@ -141,9 +141,12 @@ class GenericTableParser:
             legacy_error = exc
         modern: ParsedStatement | None = None
         try:
-            scan = scan_document(doc)
+            settings = load_settings().ingest
+            scan = scan_document(doc, date_formats=settings.date_format_hints)
             if _header_pass_usable(scan):
-                modern = build_statement(doc, scan, parser_id=self.id)
+                modern = build_statement(
+                    doc, scan, parser_id=self.id, currency=settings.default_currency
+                )
         except (UnsupportedLayoutError, ParserError):
             modern = None
         if modern is not None and (

@@ -3,6 +3,7 @@ use of it. Fixtures are the synthetic seed-layout PDFs."""
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from personal_finance_analyzer.core.types import Word
 from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
 from personal_finance_analyzer.ingest.table_engine import (
+    build_statement,
     classify_label,
     classify_section,
     is_money_token,
@@ -119,3 +121,97 @@ def test_scan_finds_stacked_header_roles() -> None:
     header = scan.headers[0]
     assert header.stack_height == 2
     assert header.roles[:3] == ("trans_date", "post_date", "description")
+
+
+# --- Currency and date-format hints, date-column order -----------------------------------------
+
+
+def _with_ingest_settings(monkeypatch: pytest.MonkeyPatch, **update: object) -> None:
+    import personal_finance_analyzer.ingest.parsers.generic_table as module
+
+    real = module.load_settings
+
+    def patched() -> object:
+        settings = real()
+        return settings.model_copy(update={"ingest": settings.ingest.model_copy(update=update)})
+
+    monkeypatch.setattr(module, "load_settings", patched)
+
+
+def _day_first_doc(tmp_path: Path) -> object:
+    widths = [12, 12, 40, 12]
+    lines = [
+        "Activity   Period: Mar 1 - Mar 31, 2026",
+        fmt(["Trans Date", "Post Date", "Description", "Amount"], widths, "lllr"),
+        "Purchases",
+        fmt(["13/03/2026", "14/03/2026", "SAMPLE SHOP ONE", "12.34"], widths, "lllr"),
+        fmt(["05/03/2026", "06/03/2026", "SAMPLE SHOP TWO", "45.00"], widths, "lllr"),
+        fmt(["25/03/2026", "26/03/2026", "SAMPLE SHOP THREE", "7.50"], widths, "lllr"),
+    ]
+    render_lines_pdf(tmp_path / "dd.pdf", [lines], font_size=7.0, line_height=11.0)
+    return _extract(tmp_path / "dd.pdf")
+
+
+def test_generic_parser_uses_the_configured_currency_on_the_header_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with_ingest_settings(monkeypatch, default_currency="EUR")
+    parsed = generic_table.parse(_doc("layout_e_credit", "normal"))
+    assert parsed.transactions and {t.currency for t in parsed.transactions} == {"EUR"}
+    assert parsed.account_hint.currency == "EUR"
+
+
+def test_engine_reads_day_first_dates_and_currency_from_hints(tmp_path: Path) -> None:
+    doc = _day_first_doc(tmp_path)
+    scan = scan_document(doc, date_formats=("%d/%m/%Y", "%d/%m"))  # type: ignore[arg-type]
+    parsed = build_statement(doc, scan, parser_id="t", currency="EUR")  # type: ignore[arg-type]
+    assert {t.currency for t in parsed.transactions} == {"EUR"}
+    assert [(t.transaction_date, t.posted_date) for t in parsed.transactions] == [
+        (date(2026, 3, 13), date(2026, 3, 14)),
+        (date(2026, 3, 5), date(2026, 3, 6)),
+        (date(2026, 3, 25), date(2026, 3, 26)),
+    ]
+    # The seed layouts' defaults stay US-order USD.
+    assert (
+        build_statement(
+            _doc("layout_e_credit", "normal"),
+            scan_document(_doc("layout_e_credit", "normal")),
+            parser_id="t",
+        ).account_hint.currency
+        == "USD"
+    )
+
+
+def test_generic_parser_reads_a_day_first_eur_statement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_ingest_settings(
+        monkeypatch, default_currency="EUR", date_format_hints=("%d/%m/%Y", "%d/%m")
+    )
+    parsed = generic_table.parse(_day_first_doc(tmp_path))  # type: ignore[arg-type]
+    assert {t.currency for t in parsed.transactions} == {"EUR"}
+    assert sorted(t.posted_date for t in parsed.transactions) == [
+        date(2026, 3, 6),
+        date(2026, 3, 14),
+        date(2026, 3, 26),
+    ]
+
+
+def test_post_date_column_before_trans_date_column(tmp_path: Path) -> None:
+    widths = [12, 12, 40, 12]
+    lines = [
+        "Activity   Period: Mar 1 - Mar 31, 2026",
+        fmt(["Post Date", "Trans Date", "Description", "Amount"], widths, "lllr"),
+        "Purchases",
+        fmt(["03/14", "03/13", "SAMPLE SHOP ONE", "12.34"], widths, "lllr"),
+        fmt(["03/06", "03/05", "SAMPLE SHOP TWO", "45.00"], widths, "lllr"),
+        fmt(["03/26", "03/25", "SAMPLE SHOP THREE", "7.50"], widths, "lllr"),
+    ]
+    render_lines_pdf(tmp_path / "rev.pdf", [lines], font_size=7.0, line_height=11.0)
+    doc = _extract(tmp_path / "rev.pdf")
+    parsed = build_statement(doc, scan_document(doc), parser_id="t")
+    assert [(t.posted_date, t.transaction_date) for t in parsed.transactions] == [
+        (date(2026, 3, 14), date(2026, 3, 13)),
+        (date(2026, 3, 6), date(2026, 3, 5)),
+        (date(2026, 3, 26), date(2026, 3, 25)),
+    ]

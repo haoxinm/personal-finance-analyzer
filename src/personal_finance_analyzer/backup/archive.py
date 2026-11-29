@@ -810,7 +810,11 @@ _USER_DATA_TABLES = (
     "net_worth_history",
     "forecast_presets",
     "tax_profiles",
+    "template_names",
 )
+
+#: Per-user columns that hold the user's own choices (a saved dashboard layout) rather than a seed.
+_USER_DATA_COLUMNS = (("users", "dashboard_layout"),)
 
 
 def _db_is_pristine(db_file: Path) -> bool:
@@ -833,6 +837,12 @@ def _db_is_pristine(db_file: Path) -> bool:
                 con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
                 for table in _USER_DATA_TABLES
                 if table in tables
+            ) and not any(
+                con.execute(f"SELECT 1 FROM {table} WHERE {column} IS NOT NULL LIMIT 1").fetchone()
+                is not None
+                for table, column in _USER_DATA_COLUMNS
+                if table in tables
+                and any(r[1] == column for r in con.execute(f"PRAGMA table_info({table})"))
             )
         finally:
             con.close()

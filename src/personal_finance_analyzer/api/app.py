@@ -27,12 +27,14 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from personal_finance_analyzer.analytics.custom_query import QUERY_MAX_BODY_BYTES
 from personal_finance_analyzer.api.auth import (
     AuthConfig,
     AuthMiddleware,
     AuthState,
     register_auth_routes,
 )
+from personal_finance_analyzer.api.body_limit import BodyLimitMiddleware
 from personal_finance_analyzer.api.clients import (
     BlockLog,
     ClientGuardMiddleware,
@@ -147,6 +149,7 @@ def create_app(
     app.state.job_runner.start()
     app.state.restore_gate = restore_gate
 
+    app.add_middleware(BodyLimitMiddleware, limits={"/api/analytics/query": QUERY_MAX_BODY_BYTES})
     # Added first so it sits inside the localhost guard: unauthenticated requests are rejected
     # before a restore in progress can count (or turn away) them.
     app.add_middleware(RestoreGateMiddleware, gate=app.state.restore_gate)
