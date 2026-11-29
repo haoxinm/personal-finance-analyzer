@@ -94,7 +94,7 @@ describe("parseQuery: valid queries", () => {
   });
 
   it("supports every comparison operator", () => {
-    const ops = (q: string) => (ok(q).ast.where[0] as { op: string }).op;
+    const ops = (q: string) => (ok(q).ast.where?.[0] as { op: string }).op;
     expect(ops("sum(spend) where category != Dining")).toBe("ne");
     expect(ops("sum(spend) where category not in (a, b)")).toBe("not_in");
     expect(ops("sum(spend) where merchant !~ amazon")).toBe("not_contains");
@@ -120,10 +120,10 @@ describe("parseQuery: valid queries", () => {
     expect(ok("txns").ast.expr).toMatchObject({ fn: "count", metric: "txns" });
     expect(ok("average(spending)").ast.expr).toMatchObject({ fn: "avg", metric: "spend" });
     expect(ok("count(transactions)").ast.expr).toMatchObject({ fn: "count", metric: "txns" });
-    expect(ok("sum(spend) where category = 'Online Shopping'").ast.where[0]!.values).toEqual(["Online Shopping"]);
-    expect(ok('sum(spend) where merchant = "a \\"b\\" c"').ast.where[0]!.values).toEqual(['a "b" c']);
-    expect(ok("sum(spend) where merchant = 7eleven").ast.where[0]!.values).toEqual(["7eleven"]);
-    expect(ok("sum(spend) where merchant ~ trader-joes").ast.where[0]!.values).toEqual(["trader-joes"]);
+    expect(ok("sum(spend) where category = 'Online Shopping'").ast.where?.[0]?.values).toEqual(["Online Shopping"]);
+    expect(ok('sum(spend) where merchant = "a \\"b\\" c"').ast.where?.[0]?.values).toEqual(['a "b" c']);
+    expect(ok("sum(spend) where merchant = 7eleven").ast.where?.[0]?.values).toEqual(["7eleven"]);
+    expect(ok("sum(spend) where merchant ~ trader-joes").ast.where?.[0]?.values).toEqual(["trader-joes"]);
   });
 
   it("lets clauses come in any order", () => {

@@ -242,6 +242,10 @@ class Parser {
   private get tok(): Token {
     return this.tokens[this.pos]!;
   }
+  /** Current token kind, re-read on every call so TS does not keep a stale narrowed literal across `next()`. */
+  private kind(): TokenKind {
+    return this.tokens[this.pos]!.kind;
+  }
   private next(): Token {
     const t = this.tokens[this.pos]!;
     if (t.kind !== "eof") this.pos += 1;
@@ -272,14 +276,15 @@ class Parser {
         this.tokens[Math.max(this.pos - 1, 0)]!.end,
       );
     }
-    const ast: QueryAst = { expr, group_by: [], where: [], top: null, rollup: false };
+    const groupBy: GroupName[] = [];
+    const ast: QueryAst = { expr, group_by: groupBy, where: [], top: null, rollup: false };
     let seenBy = false;
     let seenWhere = false;
     let seenTop = false;
     const groupTokens: Token[] = [];
     let topToken: Token | null = null;
     let rollupToken: Token | null = null;
-    while (this.tok.kind !== "eof") {
+    while (this.kind() !== "eof") {
       const t = this.tok;
       const word = t.kind === "word" ? t.text.toLowerCase() : "";
       if (word === "by") {
@@ -293,9 +298,9 @@ class Parser {
           const group = (GROUPS as readonly string[]).includes(name) ? (name as GroupName) : GROUP_ALIASES[name];
           if (!group) this.fail(`Unknown group "${g.text}".${hint(g.text, GROUPS, "Group by")}`);
           this.next();
-          ast.group_by.push(group);
+          groupBy.push(group);
           groupTokens.push(g);
-        } while (this.tok.kind === "comma" && this.next());
+        } while (this.kind() === "comma" && this.next());
       } else if (word === "where") {
         if (seenWhere) this.fail('"where" is already used once; join filters with "and"');
         seenWhere = true;
@@ -322,18 +327,18 @@ class Parser {
         this.fail(`Unexpected ${this.describe(t)}; expected ${CLAUSES.slice(0, 3).join(", ")} or an operator.${hint(t.text, CLAUSES, "Try")}`);
       }
     }
-    this.checkGroups(ast, groupTokens, topToken, rollupToken);
+    this.checkGroups(ast, groupBy, groupTokens, topToken, rollupToken);
     return ast;
   }
 
-  private checkGroups(ast: QueryAst, groupTokens: Token[], topToken: Token | null, rollupToken: Token | null) {
+  private checkGroups(ast: QueryAst, groupBy: GroupName[], groupTokens: Token[], topToken: Token | null, rollupToken: Token | null) {
     const isTime = (g: GroupName) => (TIME_GROUPS as readonly string[]).includes(g);
-    if (ast.group_by.length > 2) this.fail("Group by at most two things, for example: by category, month", groupTokens[2]);
-    const dup = ast.group_by.findIndex((g, i) => ast.group_by.indexOf(g) !== i);
-    if (dup >= 0) this.fail(`"${ast.group_by[dup]}" appears twice in the group list`, groupTokens[dup]);
-    const times = groupTokens.filter((_, i) => isTime(ast.group_by[i]!));
+    if (groupBy.length > 2) this.fail("Group by at most two things, for example: by category, month", groupTokens[2]);
+    const dup = groupBy.findIndex((g, i) => groupBy.indexOf(g) !== i);
+    if (dup >= 0) this.fail(`"${groupBy[dup]}" appears twice in the group list`, groupTokens[dup]);
+    const times = groupTokens.filter((_, i) => isTime(groupBy[i]!));
     if (times.length > 1) this.fail("Use only one time bucket (day, week, month, quarter or year)", times[1]);
-    const nonTime = ast.group_by.filter((g) => !isTime(g));
+    const nonTime = groupBy.filter((g) => !isTime(g));
     if (topToken && nonTime.length === 0) {
       this.fail("top ranks groups, so group by something other than time first, e.g. by merchant top 10", topToken);
     }
@@ -417,7 +422,7 @@ class Parser {
       this.next();
       where = this.parseConds();
     }
-    if (this.tok.kind !== "rparen") {
+    if (this.kind() !== "rparen") {
       this.fail(`Expected ")" to close the "(" at position ${open.start + 1}, found ${this.describe(this.tok)}`);
     }
     this.next();
@@ -486,16 +491,16 @@ class Parser {
       this.next();
       for (;;) {
         values.push(this.parseValue(field));
-        if (this.tok.kind === "comma") {
+        if (this.kind() === "comma") {
           this.next();
           continue;
         }
         break;
       }
-      if (this.tok.kind !== "rparen") this.fail(`Expected "," or ")" in the list, found ${this.describe(this.tok)}`);
+      if (this.kind() !== "rparen") this.fail(`Expected "," or ")" in the list, found ${this.describe(this.tok)}`);
       this.next();
     } else {
-      if (this.tok.kind === "lparen") this.fail(`A list needs "in": ${field} in (a, b)`);
+      if (this.kind() === "lparen") this.fail(`A list needs "in": ${field} in (a, b)`);
       values.push(this.parseValue(field));
     }
     return { field, op, values };
@@ -583,11 +588,12 @@ export interface QueryShape {
 }
 
 export function shapeOf(ast: QueryAst): QueryShape {
-  const time = ast.group_by.find((g) => (TIME_GROUPS as readonly string[]).includes(g)) as QueryShape["time"] | undefined;
+  const groupBy = ast.group_by ?? [];
+  const time = groupBy.find((g) => (TIME_GROUPS as readonly string[]).includes(g)) as QueryShape["time"] | undefined;
   return {
-    dimensions: ast.group_by.length as 0 | 1 | 2,
+    dimensions: groupBy.length as 0 | 1 | 2,
     time: time ?? null,
-    keyed: ast.group_by.filter((g) => !(TIME_GROUPS as readonly string[]).includes(g)),
+    keyed: groupBy.filter((g) => !(TIME_GROUPS as readonly string[]).includes(g)),
     ranked: ast.top !== null,
   };
 }

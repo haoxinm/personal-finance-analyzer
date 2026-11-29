@@ -3,6 +3,7 @@ import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DashboardGrid } from "./grid";
+import type { LayoutItem } from "./model";
 import { useContainerWidth } from "./use-container-width";
 
 interface Instance {
@@ -97,7 +98,7 @@ describe("useContainerWidth", () => {
 });
 
 describe("DashboardGrid width across stacked <-> grid", () => {
-  const items = [{ id: "a", x: 0, y: 0, w: 6, h: 4 }];
+  const items: LayoutItem[] = [{ id: "a", type: "trend", x: 0, y: 0, w: 6, h: 4 }];
   const grid = (stacked: boolean) => (
     <DashboardGrid
       items={items}
