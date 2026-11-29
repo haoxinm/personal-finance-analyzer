@@ -10,7 +10,10 @@ import {
   collides,
   columnWidth,
   compact,
+  MAX_CONFIG_CHARS,
   defaultLayout,
+  duplicateItem,
+  setItemConfig,
   hasOverlap,
   layoutsEqual,
   moveItem,
@@ -203,5 +206,71 @@ describe("parseLayout", () => {
     const b = { ...defaultLayout(), items: [...defaultLayout().items].reverse() };
     expect(layoutsEqual(a, b)).toBe(true);
     expect(layoutsEqual(a, { ...a, items: a.items.slice(1) })).toBe(false);
+  });
+});
+
+describe("custom panel helpers", () => {
+  const custom = (id: string, y: number, config?: Record<string, unknown>): LayoutItem => ({
+    id,
+    type: "custom",
+    x: 0,
+    y,
+    w: 6,
+    h: 4,
+    ...(config ? { config } : {}),
+  });
+
+  it("addPanel takes a size, clamped to the type's limits", () => {
+    const added = addPanel([], "custom", { v: 1 }, { w: 4, h: 4 }).find((i) => i.type === "custom")!;
+    expect(added).toMatchObject({ w: 4, h: 4 });
+    const big = addPanel([], "custom", { v: 1 }, { w: 99, h: 99 }).find((i) => i.type === "custom")!;
+    expect(big).toMatchObject({ w: PANEL_DEFS.custom.maxW, h: PANEL_DEFS.custom.maxH });
+  });
+
+  it("setItemConfig replaces only that item's config", () => {
+    const items = [custom("c1", 0, { a: 1 }), custom("c2", 4, { b: 2 })];
+    const next = setItemConfig(items, "c1", { a: 9 });
+    expect(next.find((i) => i.id === "c1")!.config).toEqual({ a: 9 });
+    expect(next.find((i) => i.id === "c2")!.config).toEqual({ b: 2 });
+    expect(setItemConfig(items, "nope", {})).toEqual(items);
+  });
+
+  it("duplicateItem copies a custom panel under the original with a fresh id", () => {
+    const items = [custom("c1", 0, { title: "A" }), custom("c2", 4, { title: "B" })];
+    const next = duplicateItem(items, "c1", { title: "A (copy)" });
+    expect(next).toHaveLength(3);
+    const copy = next.find((i) => i.id !== "c1" && i.id !== "c2")!;
+    expect(copy).toMatchObject({ type: "custom", w: 6, h: 4, config: { title: "A (copy)" } });
+    expect(copy.y).toBe(4);
+    expect(next.find((i) => i.id === "c2")!.y).toBe(8);
+    expect(hasOverlap(next)).toBe(false);
+    expect(new Set(next.map((i) => i.id)).size).toBe(3);
+  });
+
+  it("duplicateItem keeps the config when none is given, and refuses singletons and unknown ids", () => {
+    const next = duplicateItem([custom("c1", 0, { title: "A" })], "c1");
+    expect(next.map((i) => i.config)).toEqual([{ title: "A" }, { title: "A" }]);
+    expect(duplicateItem(defaultLayout().items, "trend")).toHaveLength(defaultLayout().items.length);
+    expect(duplicateItem([], "x")).toEqual([]);
+  });
+
+  it("parseLayout keeps unknown config keys but drops a config that is oversized or not an object", () => {
+    const config = { v: 7, expr: "x", future: { nested: [1, 2, 3] } };
+    const huge = { v: 1, expr: "y".repeat(MAX_CONFIG_CHARS) };
+    const parsed = parseLayout({
+      version: 1,
+      items: [
+        { id: "c1", type: "custom", x: 0, y: 0, w: 6, h: 4, config },
+        { id: "c2", type: "custom", x: 6, y: 0, w: 6, h: 4, config: huge },
+        { id: "c3", type: "custom", x: 0, y: 4, w: 6, h: 4, config: "text" },
+        { id: "c4", type: "custom", x: 6, y: 4, w: 6, h: 4, config: [1] },
+      ],
+    })!;
+    const byId = Object.fromEntries(parsed.items.map((i) => [i.id, i]));
+    expect(byId.c1!.config).toEqual(config);
+    expect(byId.c2).toBeDefined();
+    expect(byId.c2!.config).toBeUndefined();
+    expect(byId.c3!.config).toBeUndefined();
+    expect(byId.c4!.config).toBeUndefined();
   });
 });

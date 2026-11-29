@@ -44,6 +44,13 @@ export interface DashboardGridProps {
   onChange: (items: LayoutItem[]) => void;
   onHide: (id: string) => void;
   titleFor: (item: LayoutItem) => string;
+  /** Extra buttons in a panel's edit-mode title bar, next to Hide (e.g. Edit, Duplicate). */
+  renderActions?: (item: LayoutItem) => React.ReactNode;
+  /** Narrow screens: the least height (px) a panel keeps; it grows with its content beyond that.
+   * Defaults to the panel's grid height, capped, which suits a chart; lists and numbers pass less. */
+  stackedMinHeight?: (item: LayoutItem) => number;
+  /** Panels (charts) whose content needs a definite height to size itself: the floor becomes the height. */
+  stackedFixedHeight?: (item: LayoutItem) => boolean;
   /** The panel body. It must fill its box (`h-full`); the grid decides the size. */
   renderPanel: (item: LayoutItem) => React.ReactNode;
 }
@@ -58,7 +65,30 @@ export interface DashboardGridProps {
  * keys move the focused panel one cell, Shift+arrows resize it, Delete/Backspace hides it,
  * Escape cancels a drag in progress; changes are announced in a live region.
  */
-export function DashboardGrid({ items, editing, stacked, onChange, onHide, titleFor, renderPanel }: DashboardGridProps) {
+/** Largest default floor for a stacked panel: a chart needs room, but never the full grid height. */
+const STACKED_MAX_MIN_HEIGHT = 320;
+const STACKED_MIN_HEIGHT = 120;
+
+function defaultStackedMinHeight(item: LayoutItem): number {
+  return Math.max(STACKED_MIN_HEIGHT, Math.min(spanPx(item.h, ROW_HEIGHT), STACKED_MAX_MIN_HEIGHT));
+}
+
+/** Hides a card's own header (its first child) while editing: the edit-mode title bar sits over
+ * that spot instead, so the title is never drawn twice. The header keeps its space. */
+const HIDE_CARD_HEADER = "[&>*>:first-child]:invisible";
+
+export function DashboardGrid({
+  items,
+  editing,
+  stacked,
+  onChange,
+  onHide,
+  titleFor,
+  renderActions,
+  stackedMinHeight = defaultStackedMinHeight,
+  stackedFixedHeight = () => true,
+  renderPanel,
+}: DashboardGridProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const measured = useContainerWidth(containerRef);
   const width = measured > 0 ? measured : FALLBACK_WIDTH;
@@ -74,7 +104,16 @@ export function DashboardGrid({ items, editing, stacked, onChange, onHide, title
     return (
       <div ref={containerRef} className="flex flex-col gap-4" data-testid="dashboard-grid" data-mode="stacked">
         {ordered.map((item) => (
-          <div key={item.id} style={{ height: spanPx(item.h, ROW_HEIGHT) }} data-panel-id={item.id}>
+          <div
+            key={item.id}
+            className="flex flex-col [&>*]:flex-1"
+            style={
+              stackedFixedHeight(item)
+                ? { height: stackedMinHeight(item) }
+                : { minHeight: stackedMinHeight(item) }
+            }
+            data-panel-id={item.id}
+          >
             {renderPanel(item)}
           </div>
         ))}
@@ -175,12 +214,12 @@ export function DashboardGrid({ items, editing, stacked, onChange, onHide, title
         data-mode={canEdit ? "edit" : "view"}
       >
         {canEdit ? (
-          <div aria-hidden className="pointer-events-none absolute inset-0 z-[5]" data-testid="grid-guides">
+          <div aria-hidden className="pointer-events-none absolute inset-0" data-testid="grid-guides">
             {Array.from({ length: rows }, (_, row) =>
               Array.from({ length: GRID_COLS }, (_, col) => (
                 <div
                   key={`${row}-${col}`}
-                  className="absolute rounded-sm ring-1 ring-inset ring-primary/25"
+                  className="absolute rounded border border-dashed border-foreground/10 bg-foreground/[0.02]"
                   style={{ left: col * pitchX, top: row * pitchY, width: cell, height: ROW_HEIGHT }}
                 />
               )),
@@ -227,7 +266,10 @@ export function DashboardGrid({ items, editing, stacked, onChange, onHide, title
               style={box}
               data-panel-id={item.id}
             >
-              <div className="h-full" {...(canEdit ? { inert: "", "aria-hidden": true } : {})}>
+              <div
+                className={cn("h-full", canEdit && HIDE_CARD_HEADER)}
+                {...(canEdit ? { inert: "", "aria-hidden": true } : {})}
+              >
                 {renderPanel(item)}
               </div>
               {canEdit ? (
@@ -238,8 +280,8 @@ export function DashboardGrid({ items, editing, stacked, onChange, onHide, title
                   aria-describedby="dashboard-grid-help"
                   data-testid={`panel-handle-${item.id}`}
                   className={cn(
-                    "absolute inset-0 flex touch-none select-none items-start justify-between rounded-lg border-2 border-dashed",
-                    "border-primary/60 bg-background/75 p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "absolute inset-0 touch-none select-none rounded-lg border-2 border-dashed border-primary/50",
+                    "bg-background/55 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active ? "cursor-grabbing" : "cursor-grab",
                   )}
                   onPointerDown={(e) => begin(e, item, "move")}
@@ -248,20 +290,25 @@ export function DashboardGrid({ items, editing, stacked, onChange, onHide, title
                   onPointerCancel={() => finish(false)}
                   onKeyDown={(e) => onKeyDown(e, item)}
                 >
-                  <span className="pointer-events-none flex min-w-0 items-center gap-1 rounded bg-card px-2 py-1 text-xs font-medium shadow-sm">
-                    <span aria-hidden className="shrink-0 text-muted-foreground">⠿</span>
-                    <span className="truncate">{title}</span>
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Hide ${title}`}
-                    className="rounded bg-card p-1 shadow-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    onClick={() => onHide(item.id)}
-                  >
-                    <span aria-hidden className="block h-3.5 w-3.5 text-center text-sm leading-[14px]">×</span>
-                  </button>
+                  {/* The title bar stands in for the card's own (hidden) header. */}
+                  <div className="flex items-center justify-between gap-2 rounded-t-md border-b border-dashed border-primary/40 bg-card/95 px-3 py-2.5">
+                    <span className="pointer-events-none flex min-w-0 items-center gap-2 text-sm font-medium">
+                      <span aria-hidden className="shrink-0 text-muted-foreground">⠿</span>
+                      <span className="truncate">{title}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      {renderActions?.(item)}
+                      <button
+                        type="button"
+                        aria-label={`Hide ${title}`}
+                        title="Hide"
+                        className="grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => onHide(item.id)}
+                      >
+                        <span aria-hidden className="text-base leading-none">×</span>
+                      </button>
+                    </span>
+                  </div>
                   <span
                     aria-hidden
                     data-testid={`resize-handle-${item.id}`}

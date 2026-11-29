@@ -25,6 +25,10 @@ import { TopMerchants } from "./components/top-merchants";
 import { TrendBars } from "./components/trend-bars";
 import { TrendLine } from "./components/trend-line";
 import { UserComparison } from "./components/user-comparison";
+import { CustomPanelEditor } from "./custom/editor-dialog";
+import { BLANK_CONFIG, TEMPLATES, panelTitle, parseCustomConfig, sizeForViz, toRecord, type CustomConfig } from "./custom/config";
+import { CustomPanel } from "./custom/panel";
+import type { Vocabulary } from "./custom/lang";
 import { DashboardGrid } from "./layout/grid";
 import { useContainerWidth } from "./layout/use-container-width";
 import {
@@ -34,8 +38,10 @@ import {
   addablePanels,
   compact,
   defaultLayout,
+  duplicateItem,
   layoutsEqual,
   removeItem,
+  setItemConfig,
   type Layout,
   type LayoutItem,
   type PanelType,
@@ -168,6 +174,8 @@ export default function DashboardScreen() {
   const [draft, setDraft] = React.useState<Layout | null>(null);
   const [addOpen, setAddOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  // The custom-panel editor: adding a new panel (`itemId` null) or editing one on the layout.
+  const [editor, setEditor] = React.useState<{ itemId: string | null; initial: CustomConfig } | null>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const gridWidth = useContainerWidth(gridRef);
   // Narrow containers (phones, a compare pane): one stacked column, no editing.
@@ -187,6 +195,39 @@ export default function DashboardScreen() {
   );
   const gridItems = React.useMemo(() => (editing ? visibleItems : compact(visibleItems)), [editing, visibleItems]);
   const addable = draft ? addablePanels(draft.items).filter(isAvailable) : [];
+
+  const customScope = React.useMemo(
+    () => ({ currency, userIds: filters.userIds, dateFrom: filters.dateFrom, dateTo: filters.dateTo }),
+    [currency, filters.userIds, filters.dateFrom, filters.dateTo],
+  );
+  const vocab: Vocabulary = React.useMemo(
+    () => ({
+      categories: Array.isArray(taxonomyQuery.data) ? taxonomyQuery.data.map((c) => ({ key: c.key, name: c.name })) : [],
+      users: users.map((u) => u.name),
+    }),
+    [taxonomyQuery.data, users],
+  );
+
+  function saveCustomPanel(config: CustomConfig) {
+    const target = editor?.itemId ?? null;
+    setDraft((d) => {
+      if (!d) return d;
+      return {
+        ...d,
+        items: target
+          ? setItemConfig(d.items, target, toRecord(config))
+          : addPanel(d.items, "custom", toRecord(config), sizeForViz(config.viz)),
+      };
+    });
+    setEditor(null);
+  }
+  function duplicatePanel(item: LayoutItem) {
+    const parsed = parseCustomConfig(item.config);
+    const config = parsed.ok
+      ? toRecord({ ...parsed.config, title: `${parsed.config.title || panelTitle(item.config)} (copy)`.slice(0, 80) })
+      : item.config;
+    setDraft((d) => (d ? { ...d, items: duplicateItem(d.items, item.id, config) } : d));
+  }
 
   function updateVisible(next: LayoutItem[]) {
     setDraft((d) =>
@@ -336,17 +377,37 @@ export default function DashboardScreen() {
             </CardContent>
           </Card>
         );
-      default:
-        // `custom` panels (a saved `config` payload) arrive in a later change; keep the slot.
-        return (
-          <Card className="flex h-full flex-col">
-            <CardHeader>
-              <CardTitle>{PANEL_DEFS[item.type].title}</CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm text-muted-foreground">This panel type is not available yet.</CardContent>
-          </Card>
-        );
+      case "custom":
+        return <CustomPanel config={item.config} scope={customScope} vocab={vocab} enabled={ready} />;
     }
+  }
+
+  /** Stacked (narrow) layout: lists and numbers size to their content, charts keep some height. */
+  function stackedMinHeight(item: LayoutItem): number {
+    switch (item.type) {
+      case "category-spend":
+        return 340;
+      case "trend":
+        return 280;
+      case "period-compare":
+        return 150;
+      case "top-merchants":
+      case "by-user":
+        return 120;
+      case "custom": {
+        const cfg = parseCustomConfig(item.config);
+        if (!cfg.ok) return 120;
+        return cfg.config.viz === "stat" ? 140 : cfg.config.viz === "table" || cfg.config.viz === "toplist" ? 200 : 300;
+      }
+    }
+  }
+
+  /** Charts need a definite height; lists, numbers and tables grow with their content. */
+  function stackedFixedHeight(item: LayoutItem): boolean {
+    if (item.type === "category-spend" || item.type === "trend") return true;
+    if (item.type !== "custom") return false;
+    const cfg = parseCustomConfig(item.config);
+    return cfg.ok && !["stat", "table", "toplist"].includes(cfg.config.viz);
   }
 
   const anyError = categoryQuery.error ?? trendQuery.error ?? topMerchantsQuery.error;
@@ -368,31 +429,65 @@ export default function DashboardScreen() {
           variant="outline"
           aria-expanded={addOpen}
           aria-haspopup="true"
-          disabled={addable.length === 0}
           onClick={() => setAddOpen((o) => !o)}
         >
           Add panel
         </Button>
-        {addOpen && addable.length > 0 ? (
-          <ul
-            aria-label="Hidden panels"
-            className="absolute right-0 z-30 mt-1 min-w-48 rounded-md border border-border bg-card p-1 shadow-md"
-          >
-            {addable.map((type) => (
-              <li key={type}>
+        {addOpen ? (
+          <div className="absolute right-0 z-30 mt-1 w-72 rounded-md border border-border bg-card p-1 shadow-md">
+            {addable.length > 0 ? (
+              <>
+                <p className="px-3 pb-0.5 pt-1.5 text-xs font-medium text-muted-foreground">Hidden panels</p>
+                <ul aria-label="Hidden panels">
+                  {addable.map((type) => (
+                    <li key={type}>
+                      <button
+                        type="button"
+                        className="w-full rounded px-3 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => {
+                          setDraft((d) => (d ? { ...d, items: addPanel(d.items, type) } : d));
+                          setAddOpen(false);
+                        }}
+                      >
+                        {PANEL_DEFS[type].title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <hr className="my-1 border-border" />
+              </>
+            ) : null}
+            <p className="px-3 pb-0.5 pt-1.5 text-xs font-medium text-muted-foreground">Custom panels</p>
+            <ul aria-label="Custom panels">
+              <li>
                 <button
                   type="button"
-                  className="w-full rounded px-3 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="w-full rounded px-3 py-1.5 text-left text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
-                    setDraft((d) => (d ? { ...d, items: addPanel(d.items, type) } : d));
+                    setEditor({ itemId: null, initial: BLANK_CONFIG });
                     setAddOpen(false);
                   }}
                 >
-                  {PANEL_DEFS[type].title}
+                  Custom panel…
                 </button>
               </li>
-            ))}
-          </ul>
+              {TEMPLATES.map((t) => (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    className="w-full rounded px-3 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      setDraft((d) => (d ? { ...d, items: addPanel(d.items, "custom", toRecord(t.config), t.size) } : d));
+                      setAddOpen(false);
+                    }}
+                  >
+                    <span className="block text-sm">{t.name}</span>
+                    <span className="block text-xs text-muted-foreground">{t.description}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </div>
       <Button size="sm" variant="outline" onClick={() => setDraft(defaultLayout())}>
@@ -461,11 +556,50 @@ export default function DashboardScreen() {
           stacked={stacked}
           onChange={updateVisible}
           onHide={(id) => setDraft((d) => (d ? { ...d, items: removeItem(d.items, id) } : d))}
-          titleFor={(item) => PANEL_DEFS[item.type].title}
+          titleFor={(item) => (item.type === "custom" ? panelTitle(item.config) : PANEL_DEFS[item.type].title)}
+          renderActions={(item) =>
+            item.type === "custom" ? (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Edit ${panelTitle(item.config)}`}
+                  title="Edit"
+                  className="grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    const parsed = parseCustomConfig(item.config);
+                    setEditor({ itemId: item.id, initial: parsed.ok ? parsed.config : BLANK_CONFIG });
+                  }}
+                >
+                  <span aria-hidden className="text-sm leading-none">✎</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Duplicate ${panelTitle(item.config)}`}
+                  title="Duplicate"
+                  className="grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => duplicatePanel(item)}
+                >
+                  <span aria-hidden className="text-sm leading-none">⧉</span>
+                </button>
+              </>
+            ) : null
+          }
+          stackedMinHeight={stackedMinHeight}
+          stackedFixedHeight={stackedFixedHeight}
           renderPanel={renderPanel}
         />
       )}
       </div>
+      {editor ? (
+        <CustomPanelEditor
+          mode={editor.itemId ? "edit" : "add"}
+          initial={editor.initial}
+          scope={customScope}
+          vocab={vocab}
+          onSave={saveCustomPanel}
+          onCancel={() => setEditor(null)}
+        />
+      ) : null}
     </Page>
   );
 }

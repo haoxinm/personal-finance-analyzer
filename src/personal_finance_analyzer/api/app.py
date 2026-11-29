@@ -18,7 +18,9 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine, text
@@ -135,6 +137,7 @@ def create_app(
             watch_service.stop()
 
     app = FastAPI(title="Personal Finance Analyzer API", version="0.1.0", lifespan=lifespan)
+    _register_validation_handler(app)
     app.state.watch = watch_service
     app.state.engine = resolved_engine
     app.state.session_factory = session_factory
@@ -269,3 +272,22 @@ def _inject_token(html: str, token: str, *, signed_in_only: bool = False) -> str
     if "</head>" in html:
         return html.replace("</head>", f"{meta_tag}</head>", 1)
     return meta_tag + html
+
+
+#: Routes whose request bodies can be arbitrarily deep (a recursive expression tree): their
+#: validation errors must not echo the offending input back, which is itself that deep tree and
+#: would blow the stack while being serialised.
+_NO_ECHO_PATHS = frozenset({"/api/analytics/query"})
+
+
+def _register_validation_handler(app: FastAPI) -> None:
+    async def handler(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path in _NO_ECHO_PATHS:
+            detail = [
+                {k: v for k, v in err.items() if k in ("type", "loc", "msg")}
+                for err in exc.errors()[:20]
+            ]
+            return JSONResponse(status_code=422, content={"detail": detail})
+        return await request_validation_exception_handler(request, exc)
+
+    app.add_exception_handler(RequestValidationError, handler)  # type: ignore[arg-type]

@@ -730,6 +730,99 @@ class AnalyticsRow(_Model):
     avg_minor: int
 
 
+# --- Custom dashboard queries (`POST /analytics/query`) ------------------------------------------
+# The parsed form of a panel expression such as `sum(spend where category = Dining) / sum(spend) * 100
+# by month`; see `analytics/custom_query.py` for the semantics and the limits.
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class QueryCond(_StrictModel):
+    """`field op values`. Names (categories, users, accounts) are resolved by the server;
+    `amount` takes numbers in major units."""
+
+    field: Literal["category", "subcategory", "merchant", "user", "account", "amount"]
+    op: Literal["eq", "ne", "in", "not_in", "contains", "not_contains", "gt", "gte", "lt", "lte"]
+    values: list[str | float] = Field(min_length=1, max_length=50)
+
+
+class QueryNum(_StrictModel):
+    type: Literal["num"]
+    value: float
+
+
+class QueryAgg(_StrictModel):
+    type: Literal["agg"]
+    fn: Literal["sum", "avg", "count"]
+    metric: Literal["spend", "refunds", "txns"]
+    where: list[QueryCond] = Field(default_factory=list, max_length=16)
+
+
+class QueryBin(_StrictModel):
+    type: Literal["bin"]
+    op: Literal["+", "-", "*", "/"]
+    left: QueryNode
+    right: QueryNode
+
+
+QueryNode = Annotated[QueryNum | QueryAgg | QueryBin, Field(discriminator="type")]
+
+
+class CustomQueryBody(_StrictModel):
+    expr: QueryNode
+    group_by: list[
+        Literal[
+            "category",
+            "subcategory",
+            "merchant",
+            "user",
+            "account",
+            "day",
+            "week",
+            "month",
+            "quarter",
+            "year",
+        ]
+    ] = Field(default_factory=list, max_length=2)
+    where: list[QueryCond] = Field(default_factory=list, max_length=16)
+    top: int | None = Field(default=None, ge=1, le=100)
+    rollup: bool = False
+
+
+class CustomQueryScope(_StrictModel):
+    """The dashboard's own filters; they bound every aggregate in the expression."""
+
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    user_ids: list[int] | None = Field(default=None, max_length=100)
+    account_ids: list[int] | None = Field(default=None, max_length=100)
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+class CustomQueryRequest(_StrictModel):
+    query: CustomQueryBody
+    scope: CustomQueryScope = Field(default_factory=CustomQueryScope)
+
+
+class CustomQueryRow(_Model):
+    #: One entry per `group_by` key. `null` = no category; `"__other__"` = the rolled-up rest.
+    keys: list[str | None]
+    labels: list[str]
+    value: float | None
+
+
+class CustomQueryResult(_Model):
+    group_by: list[str]
+    #: `money` (minor units), `count`, `ratio` (a fraction), `percent` (0-100) or `number`.
+    unit: Literal["money", "count", "ratio", "percent", "number"]
+    currency: str
+    rows: list[CustomQueryRow]
+    #: Groups were dropped by `top` or the default cap.
+    truncated: bool
+
+
 class TopMerchantRow(_Model):
     merchant: str
     #: A friendlier label for `merchant` (a lowercase `merchant_key`): the most common

@@ -3299,6 +3299,48 @@
         }
       }
     },
+    "/analytics/query": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Analytics Query",
+        "description": "Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is\nuntrusted: it is validated again here and bounded in size, groups and time. Every aggregate\nruns through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound.",
+        "operationId": "analytics_query_api_analytics_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomQueryResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/taxonomy": {
       "get": {
         "tags": [
@@ -8813,6 +8855,258 @@
         ],
         "title": "ConflictResponse"
       },
+      "CustomQueryBody": {
+        "properties": {
+          "expr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Expr",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          },
+          "group_by": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "category",
+                "subcategory",
+                "merchant",
+                "user",
+                "account",
+                "day",
+                "week",
+                "month",
+                "quarter",
+                "year"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Group By"
+          },
+          "where": {
+            "items": {
+              "$ref": "#/components/schemas/QueryCond"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Where"
+          },
+          "top": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top"
+          },
+          "rollup": {
+            "type": "boolean",
+            "title": "Rollup",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expr"
+        ],
+        "title": "CustomQueryBody"
+      },
+      "CustomQueryRequest": {
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/CustomQueryBody"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/CustomQueryScope"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "CustomQueryRequest"
+      },
+      "CustomQueryResult": {
+        "properties": {
+          "group_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Group By"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "money",
+              "count",
+              "ratio",
+              "percent",
+              "number"
+            ],
+            "title": "Unit"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CustomQueryRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_by",
+          "unit",
+          "currency",
+          "rows",
+          "truncated"
+        ],
+        "title": "CustomQueryResult"
+      },
+      "CustomQueryRow": {
+        "properties": {
+          "keys": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Keys"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Labels"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys",
+          "labels",
+          "value"
+        ],
+        "title": "CustomQueryRow"
+      },
+      "CustomQueryScope": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "default": "USD"
+          },
+          "user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Ids"
+          },
+          "account_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Ids"
+          },
+          "date_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From"
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CustomQueryScope",
+        "description": "The dashboard's own filters; they bound every aggregate in the expression."
+      },
       "DashboardLayout": {
         "properties": {
           "layout": {
@@ -11453,6 +11747,198 @@
           "pii_terms"
         ],
         "title": "PrivacySettings"
+      },
+      "QueryAgg": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "agg",
+            "title": "Type"
+          },
+          "fn": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "avg",
+              "count"
+            ],
+            "title": "Fn"
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "spend",
+              "refunds",
+              "txns"
+            ],
+            "title": "Metric"
+          },
+          "where": {
+            "items": {
+              "$ref": "#/components/schemas/QueryCond"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Where"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "fn",
+          "metric"
+        ],
+        "title": "QueryAgg"
+      },
+      "QueryBin": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "bin",
+            "title": "Type"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "+",
+              "-",
+              "*",
+              "/"
+            ],
+            "title": "Op"
+          },
+          "left": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Left",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          },
+          "right": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueryNum"
+              },
+              {
+                "$ref": "#/components/schemas/QueryAgg"
+              },
+              {
+                "$ref": "#/components/schemas/QueryBin"
+              }
+            ],
+            "title": "Right",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "agg": "#/components/schemas/QueryAgg",
+                "bin": "#/components/schemas/QueryBin",
+                "num": "#/components/schemas/QueryNum"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "op",
+          "left",
+          "right"
+        ],
+        "title": "QueryBin"
+      },
+      "QueryCond": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "category",
+              "subcategory",
+              "merchant",
+              "user",
+              "account",
+              "amount"
+            ],
+            "title": "Field"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "in",
+              "not_in",
+              "contains",
+              "not_contains",
+              "gt",
+              "gte",
+              "lt",
+              "lte"
+            ],
+            "title": "Op"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field",
+          "op",
+          "values"
+        ],
+        "title": "QueryCond",
+        "description": "`field op values`. Names (categories, users, accounts) are resolved by the server;\n`amount` takes numbers in major units."
+      },
+      "QueryNum": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "num",
+            "title": "Type"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "value"
+        ],
+        "title": "QueryNum"
       },
       "ReparseRequest": {
         "properties": {

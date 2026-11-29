@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from personal_finance_analyzer.analytics import custom_query
 from personal_finance_analyzer.analytics.query import Granularity, GroupKey, SpendQuery, run_query
 from personal_finance_analyzer.api import schemas
 from personal_finance_analyzer.api.deps import SessionDep
@@ -197,3 +198,59 @@ def analytics_top_merchants(
         )
         for row in top_rows
     ]
+
+
+def _node(node: schemas.QueryNum | schemas.QueryAgg | schemas.QueryBin) -> custom_query.Node:
+    if isinstance(node, schemas.QueryNum):
+        return custom_query.Num(node.value)
+    if isinstance(node, schemas.QueryAgg):
+        return custom_query.Agg(node.fn, node.metric, _conds(node.where))
+    return custom_query.Bin(node.op, _node(node.left), _node(node.right))
+
+
+def _conds(conds: list[schemas.QueryCond]) -> tuple[custom_query.Cond, ...]:
+    return tuple(custom_query.Cond(c.field, c.op, tuple(c.values)) for c in conds)
+
+
+@router.post("/analytics/query", response_model=schemas.CustomQueryResult)
+def analytics_query(
+    body: schemas.CustomQueryRequest, session: SessionDep
+) -> schemas.CustomQueryResult:
+    """Run a parsed custom-panel expression (see `analytics/custom_query.py`). The request is
+    untrusted: it is validated again here and bounded in size, groups and time. Every aggregate
+    runs through `SpendQuery`, so there is no SQL in this route and no text reaches SQL unbound."""
+    query = custom_query.CustomQuery(
+        expr=_node(body.query.expr),
+        group_by=tuple(body.query.group_by),
+        where=_conds(body.query.where),
+        top=body.query.top,
+        rollup=body.query.rollup,
+    )
+    scope = custom_query.Scope(
+        currency=body.scope.currency,
+        user_ids=body.scope.user_ids,
+        account_ids=body.scope.account_ids,
+        date_from=body.scope.date_from,
+        date_to=body.scope.date_to,
+    )
+    try:
+        result = custom_query.evaluate(
+            session,
+            query,
+            scope,
+            merchant_labels=lambda keys: crud.merchant_display_names(session, keys),
+        )
+    except custom_query.CustomQueryLimitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except custom_query.CustomQueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return schemas.CustomQueryResult(
+        group_by=list(result.group_by),
+        unit=result.unit,
+        currency=result.currency,
+        rows=[
+            schemas.CustomQueryRow(keys=list(r.keys), labels=list(r.labels), value=r.value)
+            for r in result.rows
+        ],
+        truncated=result.truncated,
+    )
