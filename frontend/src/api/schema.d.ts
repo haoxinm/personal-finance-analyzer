@@ -175,6 +175,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/statements/{statement_id}/pages/{page_number}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Statement Page Text
+         * @description One page's extracted text, for the readable page viewer (copy a date or amount, search the
+         *     page). Local-only, like the thumbnails; read from the same stored PDF.
+         */
+        get: operations["statement_page_text_api_statements__statement_id__pages__page_number__text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}/pages/{page_number}/image": {
         parameters: {
             query?: never;
@@ -3461,6 +3482,19 @@ export interface components {
             /** Selected */
             selected: boolean;
         };
+        /**
+         * StatementPageText
+         * @description `GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for
+         *     reading amounts and dates when the thumbnail is too small. Local-only.
+         */
+        StatementPageText: {
+            /** Page Number */
+            page_number: number;
+            /** Char Count */
+            char_count: number;
+            /** Text */
+            text: string;
+        };
         /** StatementPatch */
         StatementPatch: {
             /** User Id */
@@ -5415,6 +5449,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementPageInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    statement_page_text_api_statements__statement_id__pages__page_number__text_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                statement_id: number;
+                page_number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatementPageText"];
                 };
             };
             /** @description Validation Error */

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +45,7 @@ type Handler = (request: Request) => Response | Promise<Response>;
 async function mount(
   opts: {
     initialStatementId?: number;
+    pdfMissing?: boolean;
     post?: Handler;
     statements?: unknown[];
     userId?: number;
@@ -59,6 +60,15 @@ async function mount(
       const all = (opts.statements ?? STATEMENTS) as { user_id?: number }[];
       const owner = url.searchParams.get("user_id");
       return json(owner ? all.filter((st) => String(st.user_id) === owner) : all);
+    }
+    if (/^\/api\/statements\/\d+\/pages$/.test(url.pathname)) {
+      return opts.pdfMissing
+        ? json({ detail: { code: "pdf_not_found", message: "PDF not found" } }, 404)
+        : json([1, 2].map((n) => ({ page_number: n, char_count: 50, snippet: `page ${n}`, selected: true })));
+    }
+    if (/^\/api\/statements\/\d+\/pages\/\d+\/text$/.test(url.pathname)) {
+      const n = Number(url.pathname.split("/")[5]);
+      return json({ page_number: n, char_count: 30, text: `01/05 COFFEE SHOP 12.34\npage ${n} line` });
     }
     if (url.pathname === "/api/users") return json([{ id: 1, name: "Alex" }, { id: 2, name: "Sam" }]);
     if (url.pathname === "/api/accounts") return json([{ id: 5, user_id: 1, issuer_id: 1, account_type: "credit" }]);
@@ -96,6 +106,38 @@ async function mount(
 
 const posts = (fetchMock: ReturnType<typeof vi.fn>) =>
   (fetchMock.mock.calls as [Request][]).map(([r]) => r).filter((r) => r.method === "POST");
+
+describe("AddTransactionDialog statement pages", () => {
+  beforeEach(() => vi.resetModules());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the statement's pages next to the form and lets the user read the text", async () => {
+    await mount({ initialStatementId: 1 });
+    const pane = await screen.findByTestId("statement-pages");
+    expect(await within(pane).findByAltText("Page 1 of 2")).toHaveAttribute(
+      "src",
+      expect.stringContaining("/api/statements/1/pages/1/image?width=1600"),
+    );
+    await userEvent.click(within(pane).getByRole("tab", { name: "Extracted text" }));
+    expect(await within(pane).findByTestId("page-viewer-text")).toHaveTextContent("COFFEE SHOP 12.34");
+    await userEvent.type(within(pane).getByLabelText("Search this page"), "12.34");
+    expect(within(pane).getByRole("status")).toHaveTextContent("1 match");
+    // The form is still there, and unaffected.
+    expect(screen.getByLabelText("Description")).toBeInTheDocument();
+  });
+
+  it("says the PDF is gone instead of showing broken pages", async () => {
+    await mount({ initialStatementId: 1, pdfMissing: true });
+    expect(await screen.findByTestId("pdf-not-found")).toHaveTextContent(/PDF not found/);
+    expect(screen.getByLabelText("Description")).toBeInTheDocument();
+  });
+
+  it("shows no page pane until a statement is chosen", async () => {
+    await mount();
+    await screen.findByText(/jan\.pdf/);
+    expect(screen.queryByTestId("statement-pages")).not.toBeInTheDocument();
+  });
+});
 
 describe("outsideStatementPeriod", () => {
   it("allows a week of slack either side and flags anything further", () => {

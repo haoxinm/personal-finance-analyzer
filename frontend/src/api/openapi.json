@@ -601,6 +601,58 @@
         }
       }
     },
+    "/statements/{statement_id}/pages/{page_number}/text": {
+      "get": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Statement Page Text",
+        "description": "One page's extracted text, for the readable page viewer (copy a date or amount, search the\npage). Local-only, like the thumbnails; read from the same stored PDF.",
+        "operationId": "statement_page_text_api_statements__statement_id__pages__page_number__text_get",
+        "parameters": [
+          {
+            "name": "statement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Statement Id"
+            }
+          },
+          {
+            "name": "page_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Page Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementPageText"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/statements/{statement_id}/pages/{page_number}/image": {
       "get": {
         "tags": [
@@ -11924,6 +11976,30 @@
         ],
         "title": "StatementPageInfo",
         "description": "`GET /api/statements/{id}/pages` row: enough to choose pages without opening the PDF.\nA thumbnail is at `GET /api/statements/{id}/pages/{page_number}/image`."
+      },
+      "StatementPageText": {
+        "properties": {
+          "page_number": {
+            "type": "integer",
+            "title": "Page Number"
+          },
+          "char_count": {
+            "type": "integer",
+            "title": "Char Count"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page_number",
+          "char_count",
+          "text"
+        ],
+        "title": "StatementPageText",
+        "description": "`GET /api/statements/{id}/pages/{page_number}/text`: the page's extracted text layer, for\nreading amounts and dates when the thumbnail is too small. Local-only."
       },
       "StatementPatch": {
         "properties": {
