@@ -269,6 +269,17 @@ describe("DashboardScreen", () => {
       expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
     });
 
+    it("does not count a lone sign-flip note (only its reconciliation mismatch does)", async () => {
+      mockGet({
+        ...base,
+        "/statements": [{ id: 1, status: "parsed", attention: ["sign_flip"], attention_dismissed: [] }],
+        "/watch/files": { items: [], total: 0 },
+      });
+      render(<DashboardScreen />, { wrapper });
+      await screen.findByText("No data yet");
+      expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    });
+
     it("shows no hint when nothing needs attention", async () => {
       mockGet({ ...base, "/statements": [{ id: 1, status: "parsed", attention: [] }], "/watch/files": { items: [], total: 0 } });
       render(<DashboardScreen />, { wrapper });

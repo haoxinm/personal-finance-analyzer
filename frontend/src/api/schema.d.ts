@@ -169,7 +169,8 @@ export interface paths {
          * @description Dismiss one "needs attention" flag (`code`), or all that are showing (`code` omitted).
          *
          *     The dismissal is remembered with the flag's current value, so it holds only until that value
-         *     changes (another reconciliation delta, other layout warnings). Dismissed flags move to
+         *     changes (another reconciliation delta, other layout warnings, other totals behind a suggested
+         *     sign flip). Dismissed flags move to
          *     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
          *     that is not imported, 400 for a flag the statement is not showing.
          */
@@ -2107,7 +2108,7 @@ export interface components {
          */
         AttentionDismissal: {
             /** Code */
-            code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing") | null;
+            code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip") | null;
         };
         /**
          * BackupExportRequest
@@ -3576,9 +3577,9 @@ export interface components {
             /** Parsed Row Count */
             parsed_row_count?: number | null;
             /** Attention */
-            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
-            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -3722,9 +3723,9 @@ export interface components {
             /** Parsed Row Count */
             parsed_row_count?: number | null;
             /** Attention */
-            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
-            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing")[];
+            attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Currency */
             currency?: string | null;
             /**
@@ -5682,7 +5683,7 @@ export interface operations {
     restore_attention_api_statements__statement_id__attention_dismissals_delete: {
         parameters: {
             query?: {
-                code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing") | null;
+                code?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip") | null;
             };
             header?: never;
             path: {

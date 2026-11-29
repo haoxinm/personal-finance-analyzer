@@ -1060,9 +1060,30 @@ describe("statement edit features", () => {
     expect(describeReimport({ inserted: 5, absorbed_manual: 1 } as never).notes[0]).toMatch(/1 hand-added transaction matched a row/);
   });
 
-  it("adds the sign-flip note only when the server suggests it", () => {
+  it("adds the sign-flip note from the server's active flag, and lists it as dismissed once dismissed", () => {
     expect(attentionNotes(statement() as never).map((n) => n.code)).not.toContain("sign_flip");
-    expect(attentionNotes(statement({ sign_flip_suggested: true }) as never).map((n) => n.code)).toContain("sign_flip");
+    expect(attentionNotes(statement({ attention: ["sign_flip"] }) as never).map((n) => n.code)).toContain("sign_flip");
+    const hidden = statement({ sign_flip_suggested: true, attention: [], attention_dismissed: ["sign_flip"] }) as never;
+    expect(attentionNotes(hidden).map((n) => n.code)).not.toContain("sign_flip");
+    expect(attentionNotes(hidden, "dismissed").map((n) => n.code)).toEqual(["sign_flip"]);
+  });
+
+  it("dismisses and restores the sign-flip note, keeps its re-import action, and includes it in Dismiss all", async () => {
+    const { fn } = makeFetch({
+      statements: [statement({ sign_flip_suggested: true, attention: ["sign_flip", "all_duplicates"], parsed_row_count: 3, txn_count: 0, attention_dismissed: [] })],
+    });
+    await renderPanel(fn);
+    const row = await screen.findByTestId("attention-sign_flip");
+    expect(within(row).getByRole("button", { name: /^Re-import .* with signs flipped/ })).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: /^Dismiss: .*sign/i }));
+    await waitFor(() => expect(screen.queryByTestId("attention-sign_flip")).not.toBeInTheDocument());
+    const details = screen.getByTestId("dismissed-attention");
+    expect(details).toHaveTextContent("1 dismissed");
+    await userEvent.click(within(details).getByRole("button", { name: /^Restore: .*sign/i }));
+    await waitFor(() => expect(screen.getByTestId("attention-sign_flip")).toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: /^Dismiss all notes/ }));
+    await waitFor(() => expect(screen.getByTestId("dismissed-attention")).toHaveTextContent("2 dismissed"));
+    expect(screen.queryByTestId("attention-sign_flip")).not.toBeInTheDocument();
   });
 
   it("shows counts, the Corrected badge, the add link and the card anchor", async () => {
@@ -1098,7 +1119,7 @@ describe("statement edit features", () => {
   });
 
   it("the sign-flip suggestion opens the re-import panel with the flip box ticked and sends flip_sign", async () => {
-    const { fn, calls } = makeFetch({ statements: [statement({ sign_flip_suggested: true, flip_sign: false })] });
+    const { fn, calls } = makeFetch({ statements: [statement({ sign_flip_suggested: true, attention: ["sign_flip"], flip_sign: false })] });
     await renderPanel(fn);
     await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf with signs flipped" }));
     const panel = screen.getByRole("region", { name: /Re-import chase-march.pdf/ });

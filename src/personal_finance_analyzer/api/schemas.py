@@ -138,7 +138,12 @@ MAX_CORRECTED_AMOUNT_MINOR = 100_000_000_000
 
 #: Why a parsed statement needs a second look (`Statement.attention`).
 StatementAttention = Literal[
-    "no_transactions", "all_duplicates", "reconciliation_mismatch", "layout_drift", "pdf_missing"
+    "no_transactions",
+    "all_duplicates",
+    "reconciliation_mismatch",
+    "layout_drift",
+    "pdf_missing",
+    "sign_flip",
 ]
 
 
