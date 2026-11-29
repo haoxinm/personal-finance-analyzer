@@ -27,6 +27,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from personal_finance_analyzer.analytics.custom_query import QUERY_MAX_BODY_BYTES
 from personal_finance_analyzer.api.auth import (
     AuthConfig,
     AuthMiddleware,
@@ -41,7 +42,6 @@ from personal_finance_analyzer.api.clients import (
     TrustedProxies,
     default_gateway,
 )
-from personal_finance_analyzer.analytics.custom_query import QUERY_MAX_BODY_BYTES
 from personal_finance_analyzer.api.restore_gate import RestoreGate, RestoreGateMiddleware
 from personal_finance_analyzer.api.routers import (
     accounts,
