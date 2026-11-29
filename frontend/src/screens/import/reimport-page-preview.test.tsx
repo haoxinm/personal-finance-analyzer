@@ -25,7 +25,7 @@ const STATEMENT = {
 };
 
 /** `openapi-fetch` binds `fetch` when the client module loads, so stub it first and import after. */
-async function renderPanel(pdfMissing: boolean) {
+async function renderPanel(pdfMissing: boolean, onClose: () => void = vi.fn()) {
   vi.resetModules();
   const calls: string[] = [];
   vi.stubGlobal(
@@ -51,7 +51,7 @@ async function renderPanel(pdfMissing: boolean) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
-        <ReimportPanel statement={STATEMENT as never} specs={[]} llmConfigured={false} onClose={vi.fn()} />
+        <ReimportPanel statement={STATEMENT as never} specs={[]} llmConfigured={false} onClose={onClose} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -59,7 +59,9 @@ async function renderPanel(pdfMissing: boolean) {
 }
 
 describe("Re-import page previews", () => {
+  const onClose = vi.fn();
   afterEach(() => {
+    onClose.mockReset();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -90,6 +92,18 @@ describe("Re-import page previews", () => {
     expect(await within(dialog).findByText(/RENT 900\.00/)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes only the enlarged page on Escape, not the whole panel", async () => {
+    await renderPanel(false, onClose);
+    await screen.findByLabelText("Page 2");
+    await userEvent.click(screen.getByLabelText("Enlarge page 2"));
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText(/^Pages \(of 3\)/), "{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("says the PDF is missing instead of showing thumbnails, and the form still works", async () => {

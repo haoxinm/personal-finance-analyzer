@@ -237,7 +237,9 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
       className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 text-sm"
       data-testid="reimport-panel"
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !running) {
+        // A dialog opened from inside (the enlarged page) is portalled out of the panel but its
+        // key events still bubble here: Escape there closes only the dialog.
+        if (e.key === "Escape" && !running && e.currentTarget.contains(e.target as Node)) {
           e.stopPropagation();
           onClose();
         }

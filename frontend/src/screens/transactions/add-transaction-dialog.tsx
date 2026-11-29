@@ -245,7 +245,7 @@ export function AddTransactionDialog({
             <StatementPageViewer
               key={statement.id}
               statementId={statement.id}
-              heightClassName="h-[40vh] lg:h-[calc(100dvh-20rem)]"
+              heightClassName="h-[40vh] lg:h-[calc(100dvh-26rem)]"
             />
           </section>
         ) : null}

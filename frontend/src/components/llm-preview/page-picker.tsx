@@ -142,21 +142,6 @@ export function PagePicker({
                 width={THUMB_WIDTH}
                 className={cn("w-full bg-muted", !checked && !disabled && "opacity-70")}
               />
-              {renderViewer ? (
-                <button
-                  type="button"
-                  aria-label={`Enlarge page ${pageNumber}`}
-                  title="Enlarge to read"
-                  className="absolute bottom-9 right-2 rounded bg-background/90 px-1.5 py-0.5 text-xs font-medium shadow ring-1 ring-border hover:bg-background"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setEnlarged(pageNumber);
-                  }}
-                >
-                  ⤢ Enlarge
-                </button>
-              ) : null}
               {checked ? (
                 <span
                   aria-hidden="true"
@@ -180,6 +165,21 @@ export function PagePicker({
                   <span className="text-muted-foreground">· {page.charCount} chars</span>
                 ) : null}
                 {page?.suggested ? <span className="text-muted-foreground">· suggested</span> : null}
+                {renderViewer ? (
+                  <button
+                    type="button"
+                    aria-label={`Enlarge page ${pageNumber}`}
+                    title="Enlarge to read"
+                    className="ml-auto rounded bg-background/90 px-1.5 py-0.5 text-xs font-medium shadow ring-1 ring-border hover:bg-background"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setEnlarged(pageNumber);
+                    }}
+                  >
+                    ⤢ Enlarge
+                  </button>
+                ) : null}
               </span>
               {disabled ? <span className="text-muted-foreground">{page?.disabledReason}</span> : null}
             </label>
