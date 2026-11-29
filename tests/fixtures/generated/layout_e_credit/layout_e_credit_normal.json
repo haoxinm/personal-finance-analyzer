@@ -1,0 +1,86 @@
+{
+  "mask": "2642",
+  "period_end": "2026-03-31",
+  "period_start": "2026-03-01",
+  "section_totals": [
+    [
+      "Payments and Other Credits",
+      -19930
+    ],
+    [
+      "Purchases and Adjustments",
+      15370
+    ],
+    [
+      "Interest Charged",
+      0
+    ]
+  ],
+  "transactions": [
+    {
+      "amount_minor": -19930,
+      "currency": "USD",
+      "description": "ONLINE PAYMENT FROM CHK",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "payment_or_refund",
+      "posted_date": "2026-03-24",
+      "section": "Payments and Other Credits",
+      "transaction_date": "2026-03-24"
+    },
+    {
+      "amount_minor": 4494,
+      "currency": "USD",
+      "description": "FIXTURE FUEL STOP 12 SPRINGFIELD",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2026-03-03",
+      "section": "Purchases and Adjustments",
+      "transaction_date": "2026-03-02"
+    },
+    {
+      "amount_minor": 12376,
+      "currency": "USD",
+      "description": "SAMPLE GROCER 88 SHELBYVILLE",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2026-03-06",
+      "section": "Purchases and Adjustments",
+      "transaction_date": "2026-03-05"
+    },
+    {
+      "amount_minor": -1500,
+      "currency": "USD",
+      "description": "DEMO HARDWARE RETURN",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "adjustment",
+      "posted_date": "2026-03-10",
+      "section": "Purchases and Adjustments",
+      "transaction_date": "2026-03-09"
+    },
+    {
+      "amount_minor": 0,
+      "currency": "USD",
+      "description": "INTEREST CHARGED ON PURCHASES",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "interest",
+      "posted_date": "2026-03-31",
+      "section": "Interest Charged",
+      "transaction_date": "2026-03-31"
+    }
+  ]
+}

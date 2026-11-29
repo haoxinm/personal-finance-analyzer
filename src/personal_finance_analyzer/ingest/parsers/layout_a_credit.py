@@ -103,7 +103,8 @@ class LayoutACredit:
     def detect(self, doc: ExtractedDoc) -> float:
         """Score confidence per §2c: ``0.9`` when at least 3 of the 4 section headings and the
         ``Reference Number``/``Account Number`` column pair are present; ``0.6`` when only the
-        ``TOTAL … FOR THIS PERIOD`` terminator pattern is found; ``0.0`` otherwise. Never raises.
+        ``TOTAL … FOR THIS PERIOD`` terminator pattern is found *and* the single-line
+        ``Reference Number``/``Account Number`` header row is present; ``0.0`` otherwise. Never raises.
         """
         try:
             text = doc.full_text
@@ -116,7 +117,11 @@ class LayoutACredit:
         if heading_hits >= 3 and has_columns:
             return 0.9
         if _DETECT_HEADING_RE.search(text):
-            return 0.6
+            # A terminator line alone is not a fingerprint (other layouts print one too): claim
+            # the document only when `parse()` could actually find this layout's header row.
+            rows = [row for page in doc.pages for row in cluster_rows(page.words)]
+            if _find_header_row(rows) is not None:
+                return 0.6
         return 0.0
 
     def parse(self, doc: ExtractedDoc) -> ParsedStatement:

@@ -27,6 +27,11 @@ from personal_finance_analyzer.ingest.parsers.layout_a_credit import LayoutACred
 from personal_finance_analyzer.ingest.parsers.layout_b_credit import LayoutBCreditParser
 from personal_finance_analyzer.ingest.parsers.layout_c_credit import LayoutCCreditParser
 from personal_finance_analyzer.ingest.parsers.layout_d_bank import LayoutDBankParser
+from personal_finance_analyzer.ingest.parsers.layout_e_credit import parser as layout_e_parser
+from personal_finance_analyzer.ingest.parsers.layout_f_credit import parser as layout_f_parser
+from personal_finance_analyzer.ingest.parsers.layout_g_credit import parser as layout_g_parser
+from personal_finance_analyzer.ingest.parsers.layout_h_credit import parser as layout_h_parser
+from personal_finance_analyzer.ingest.parsers.layout_i_credit import parser as layout_i_parser
 
 _FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "generated"
 
@@ -37,11 +42,24 @@ _PARSERS: dict[str, StatementParser] = {
     "layout_b_credit": LayoutBCreditParser(),
     "layout_c_credit": LayoutCCreditParser(),
     "layout_d_bank": LayoutDBankParser(),
+    "layout_e_credit": layout_e_parser,
+    "layout_f_credit": layout_f_parser,
+    "layout_g_credit": layout_g_parser,
+    "layout_h_credit": layout_h_parser,
+    "layout_i_credit": layout_i_parser,
 }
 
 #: Every variant every layout's generator produces (§2c common requirements: the same six
 #: variants are generated for all four layouts, per `tests/fixtures/gen/`).
-_VARIANTS = ("normal", "multiline", "fx", "refund_and_payment", "malformed", "no_summary")
+_VARIANTS = (
+    "normal",
+    "multiline",
+    "fx",
+    "refund_and_payment",
+    "malformed",
+    "no_summary",
+    "ocr_spacing",
+)
 
 
 def _extract_doc(pdf_path: Path) -> ExtractedDoc:

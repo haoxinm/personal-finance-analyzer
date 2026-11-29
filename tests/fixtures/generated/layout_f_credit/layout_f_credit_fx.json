@@ -1,0 +1,56 @@
+{
+  "mask": "4321",
+  "period_end": null,
+  "period_start": null,
+  "section_totals": [
+    [
+      "Fees Charged",
+      0
+    ],
+    [
+      "Interest Charged",
+      0
+    ]
+  ],
+  "transactions": [
+    {
+      "amount_minor": -15042,
+      "currency": "USD",
+      "description": "AUTOPAY AUTO-PMT",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "payment_or_refund",
+      "posted_date": "2026-01-10",
+      "section": "Payments, Credits and Adjustments",
+      "transaction_date": null
+    },
+    {
+      "amount_minor": 2435,
+      "currency": "USD",
+      "description": "FIXTURE GAS 1097 SPRINGFIELD",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2025-12-19",
+      "section": "Promo Purchase-Offer 4 (9.990%)",
+      "transaction_date": "2025-12-19"
+    },
+    {
+      "amount_minor": 4500,
+      "currency": "USD",
+      "description": "PARIS CAFE 7 PARIS FR",
+      "fx_amount_minor": 4000,
+      "fx_currency": "EUR",
+      "fx_rate": 1.125,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2025-12-30",
+      "section": "Promo Purchase-Offer 4 (9.990%)",
+      "transaction_date": "2025-12-28"
+    }
+  ]
+}

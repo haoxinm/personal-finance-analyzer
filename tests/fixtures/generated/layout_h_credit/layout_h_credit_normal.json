@@ -1,0 +1,60 @@
+{
+  "mask": null,
+  "period_end": "2026-08-14",
+  "period_start": "2026-07-15",
+  "section_totals": [],
+  "transactions": [
+    {
+      "amount_minor": -5131,
+      "currency": "USD",
+      "description": "AUTOMATIC PAYMENT THANK YOU",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "payment_or_refund",
+      "posted_date": "2026-08-11",
+      "section": "PAYMENTS AND OTHER CREDITS",
+      "transaction_date": null
+    },
+    {
+      "amount_minor": 1500,
+      "currency": "USD",
+      "description": "FIXTURE DELIVERY STORE A 555-0100 CA",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2026-07-16",
+      "section": "PURCHASE",
+      "transaction_date": null
+    },
+    {
+      "amount_minor": 2985,
+      "currency": "USD",
+      "description": "FIXTURE DELIVERY STORE B 555-0100 CA",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2026-07-18",
+      "section": "PURCHASE",
+      "transaction_date": null
+    },
+    {
+      "amount_minor": 5201,
+      "currency": "USD",
+      "description": "FIXTURE DELIVERY STORE C 555-0100 CA",
+      "fx_amount_minor": null,
+      "fx_currency": null,
+      "fx_rate": null,
+      "issuer_category": null,
+      "kind_hint": "purchase",
+      "posted_date": "2026-07-24",
+      "section": "PURCHASE",
+      "transaction_date": null
+    }
+  ]
+}
