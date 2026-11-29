@@ -22,6 +22,7 @@ from personal_finance_analyzer.ingest.parsers import (
     layout_h_credit,
     layout_i_credit,
 )
+from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
 from tests.fixtures.gen import layout_e, layout_f, layout_g, layout_h, layout_i
 
 _FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "generated"
@@ -233,3 +234,37 @@ def test_e_reference_and_account_never_leak_into_description() -> None:
         assert "2642" not in t.description
         assert not any(tok.isdigit() and len(tok) == 4 for tok in t.description.split())
     assert parsed.account_hint.mask == "2642"
+
+
+@pytest.mark.parametrize(
+    ("layout_id", "expected"),
+    [
+        (
+            "layout_h_credit",
+            [
+                "AUTOMATIC PAYMENT THANK YOU",
+                "FIXTURE DELIVERY STORE A 555-0100 CA",
+                "FIXTURE DELIVERY STORE B 555-0100 CA",
+                "FIXTURE DELIVERY STORE C 555-0100 CA",
+            ],
+        ),
+        (
+            "layout_f_credit",
+            ["AUTOPAY AUTO-PMT", "FIXTURE GAS 1097 SPRINGFIELD", "SAMPLE OUTLET 55 SHELBYVILLE"],
+        ),
+    ],
+)
+def test_centered_description_header_keeps_full_descriptions(
+    layout_id: str, expected: list[str]
+) -> None:
+    """The description header label is centred, so row text starts left of the label's x0; the
+    description band is bounded by the neighbouring columns, not by the label."""
+    parser, _ = _LAYOUTS[layout_id]
+    doc = _doc(layout_id, "centered_header")
+    parsed = parser.parse(doc)
+    assert [t.description for t in parsed.transactions] == expected
+    assert [_txn(t) for t in parsed.transactions] == _golden(layout_id, "centered_header")[
+        "transactions"
+    ]
+    generic = generic_table.parse(doc)
+    assert [t.description for t in generic.transactions] == expected
