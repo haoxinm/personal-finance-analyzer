@@ -65,6 +65,32 @@ def update_user(session: Session, user: User, *, name: str | None, is_default: b
     return user
 
 
+#: Upper bound for a saved dashboard layout document (a few dozen panels is ~5 KB).
+MAX_DASHBOARD_LAYOUT_BYTES = 64 * 1024
+
+
+def get_dashboard_layout(user: User) -> dict[str, Any] | None:
+    if not user.dashboard_layout:
+        return None
+    try:
+        loaded = json.loads(user.dashboard_layout)
+    except ValueError:
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def set_dashboard_layout(session: Session, user: User, layout: dict[str, Any] | None) -> None:
+    """Store (or, with `None`, clear) the user's layout. Raises `ValueError` if it is too large."""
+    if layout is None:
+        user.dashboard_layout = None
+    else:
+        text = json.dumps(layout, separators=(",", ":"))
+        if len(text.encode("utf-8")) > MAX_DASHBOARD_LAYOUT_BYTES:
+            raise ValueError("dashboard layout is too large")
+        user.dashboard_layout = text
+    session.flush()
+
+
 def delete_user(session: Session, user: User) -> None:
     session.delete(user)
     session.flush()

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useTaxonomy } from "@/api/hooks";
 import { ChartTypeToggle } from "@/components/primitives/chart-type-toggle";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/components/ui/use-toast";
 import { usePersistentChoice } from "@/hooks/use-persistent-choice";
 import { COMPARE_USER_PARAM, SELECTED_USER_PARAM, useSelectedUser } from "@/hooks/use-selected-user";
 import { useSpendQueryParams } from "@/hooks/use-spend-query-params";
@@ -24,6 +25,22 @@ import { TopMerchants } from "./components/top-merchants";
 import { TrendBars } from "./components/trend-bars";
 import { TrendLine } from "./components/trend-line";
 import { UserComparison } from "./components/user-comparison";
+import { DashboardGrid } from "./layout/grid";
+import { useContainerWidth } from "./layout/use-container-width";
+import {
+  PANEL_DEFS,
+  STACK_BREAKPOINT,
+  addPanel,
+  addablePanels,
+  compact,
+  defaultLayout,
+  layoutsEqual,
+  removeItem,
+  type Layout,
+  type LayoutItem,
+  type PanelType,
+} from "./layout/model";
+import { useDashboardLayout } from "./layout/use-dashboard-layout";
 import {
   type DashboardFilters,
   useAccounts,
@@ -144,59 +161,78 @@ export default function DashboardScreen() {
       ? `Share of spending, ${params.dateFrom ?? "start"} – ${params.dateTo ?? "today"}`
       : "Share of spending, all dates";
 
-  const anyError = categoryQuery.error ?? trendQuery.error ?? topMerchantsQuery.error;
-  const anyLoading =
-    categoryQuery.isLoading || trendQuery.isLoading || topMerchantsQuery.isLoading || sel.isLoading;
+  // --- Layout: saved per user; `draft` is non-null exactly while editing. ---------------------------
+  const { toast } = useToast();
+  const layoutOwner = sel.selectedUserId ?? users.find((u) => u.is_default)?.id ?? users[0]?.id ?? null;
+  const saved = useDashboardLayout(layoutOwner);
+  const [draft, setDraft] = React.useState<Layout | null>(null);
+  const [addOpen, setAddOpen] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const gridWidth = useContainerWidth(gridRef);
+  // Narrow containers (phones, a compare pane): one stacked column, no editing.
+  const stacked = gridWidth > 0 && gridWidth < STACK_BREAKPOINT;
+  const editing = draft !== null && !stacked;
 
-  const hasAnyData =
-    (categoryQuery.data?.length ?? 0) > 0 ||
-    (trendQuery.data?.length ?? 0) > 0 ||
-    (topMerchantsQuery.data?.length ?? 0) > 0;
+  // Panels that have nothing to show for the current selection (By user with one user) are
+  // neither drawn nor offered, but keep their saved slot.
+  const isAvailable = React.useCallback(
+    (type: PanelType) => type !== "by-user" || showUserComparison,
+    [showUserComparison],
+  );
+  const shownLayout = editing && draft ? draft : saved.layout;
+  const visibleItems = React.useMemo(
+    () => shownLayout.items.filter((i) => isAvailable(i.type)),
+    [shownLayout, isAvailable],
+  );
+  const gridItems = React.useMemo(() => (editing ? visibleItems : compact(visibleItems)), [editing, visibleItems]);
+  const addable = draft ? addablePanels(draft.items).filter(isAvailable) : [];
 
-  return (
-    <Page>
-      <PageHeader
-        title="Spending overview"
-        description="Spending by category over time, top merchants, and how this period compares to the last."
-      />
+  function updateVisible(next: LayoutItem[]) {
+    setDraft((d) =>
+      d ? { ...d, items: [...next, ...d.items.filter((i) => !isAvailable(i.type))] } : d,
+    );
+  }
+  function startEditing() {
+    setDraft({ ...saved.layout, items: compact(saved.layout.items.filter((i) => isAvailable(i.type))).concat(saved.layout.items.filter((i) => !isAvailable(i.type))) });
+  }
+  function stopEditing() {
+    setDraft(null);
+    setAddOpen(false);
+  }
+  async function finishEditing() {
+    if (!draft) return;
+    const next: Layout = { ...draft, items: compact(draft.items) };
+    setSaving(true);
+    try {
+      if (layoutsEqual(next, saved.layout)) {
+        // Nothing changed.
+      } else if (layoutsEqual(next, defaultLayout())) {
+        await saved.reset();
+      } else {
+        await saved.save(next);
+      }
+      stopEditing();
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Couldn't save the layout",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+  React.useEffect(() => {
+    // Squeezing the page narrow while editing drops the draft rather than saving half an edit.
+    if (stacked && draft) setDraft(null);
+  }, [stacked, draft]);
 
-      <FiltersBar
-        dateRange={dateRange}
-        onDateRangeChange={(range) => setParams({ dateFrom: range.from ?? undefined, dateTo: range.to ?? undefined })}
-        granularity={granularity}
-        onGranularityChange={(g) => setParams({ granularity: g })}
-        currency={currency}
-        currencyOptions={currencyOptions}
-        onCurrencyChange={(c) => setParams({ currency: c })}
-      />
-
-      <CurrencyBanner currencies={otherCurrencies} selectedCurrency={currency} />
-      <AttentionHint attention={importAttention} />
-
-      {anyError ? (
-        <ErrorState
-          description={anyError instanceof Error ? anyError.message : String(anyError)}
-          onRetry={() => {
-            void categoryQuery.refetch();
-            void trendQuery.refetch();
-            void topMerchantsQuery.refetch();
-          }}
-        />
-      ) : anyLoading ? (
-        <LoadingState rows={4} />
-      ) : !hasAnyData ? (
-        <EmptyState
-          title="No data yet"
-          description="Import a statement and classify its transactions to see your spending overview."
-          action={
-            <Button asChild size="sm" variant="outline">
-              <Link to="/spending/import">Import statements</Link>
-            </Button>
-          }
-        />
-      ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card className="lg:col-span-2">
+  function renderPanel(item: LayoutItem): React.ReactNode {
+    switch (item.type) {
+      case "category-spend":
+        return (
+          <Card className="flex h-full flex-col">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <div className="flex flex-col gap-1">
                 <CardTitle>Spending by category</CardTitle>
@@ -209,7 +245,7 @@ export default function DashboardScreen() {
                 onChange={setCategoryChart}
               />
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-0 flex-1 overflow-auto">
               {categoryChart === "pie" ? (
                 <CategoryPie
                   rows={categoryQuery.data ?? []}
@@ -235,8 +271,10 @@ export default function DashboardScreen() {
               )}
             </CardContent>
           </Card>
-
-          <Card>
+        );
+      case "trend":
+        return (
+          <Card className="flex h-full flex-col">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <CardTitle>Trend</CardTitle>
               <ChartTypeToggle
@@ -246,7 +284,7 @@ export default function DashboardScreen() {
                 onChange={setTrendChart}
               />
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-0 flex-1 overflow-auto">
               {trendChart === "bar" ? (
                 <TrendBars rows={trendQuery.data ?? []} currency={currency} />
               ) : (
@@ -254,12 +292,14 @@ export default function DashboardScreen() {
               )}
             </CardContent>
           </Card>
-
-          <Card>
+        );
+      case "period-compare":
+        return (
+          <Card className="flex h-full flex-col">
             <CardHeader>
               <CardTitle>This period vs. last</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-0 flex-1 overflow-auto">
               <MonthOverMonth
                 filters={filters}
                 dateFrom={params.dateFrom}
@@ -269,32 +309,163 @@ export default function DashboardScreen() {
               />
             </CardContent>
           </Card>
-
-          <Card>
+        );
+      case "top-merchants":
+        return (
+          <Card className="flex h-full flex-col">
             <CardHeader>
               <CardTitle>Top merchants</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-0 flex-1 overflow-auto">
               <TopMerchants rows={topMerchantsQuery.data ?? []} currency={currency} />
             </CardContent>
           </Card>
+        );
+      case "by-user":
+        return (
+          <Card className="flex h-full flex-col">
+            <CardHeader>
+              <CardTitle>By user</CardTitle>
+            </CardHeader>
+            <CardContent className="min-h-0 flex-1 overflow-auto">
+              {userBreakdownQuery.isLoading ? (
+                <LoadingState rows={2} />
+              ) : (
+                <UserComparison totals={userTotals} users={users} currency={currency} />
+              )}
+            </CardContent>
+          </Card>
+        );
+      default:
+        // `custom` panels (a saved `config` payload) arrive in a later change; keep the slot.
+        return (
+          <Card className="flex h-full flex-col">
+            <CardHeader>
+              <CardTitle>{PANEL_DEFS[item.type].title}</CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">This panel type is not available yet.</CardContent>
+          </Card>
+        );
+    }
+  }
 
-          {showUserComparison ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>By user</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {userBreakdownQuery.isLoading ? (
-                  <LoadingState rows={2} />
-                ) : (
-                  <UserComparison totals={userTotals} users={users} currency={currency} />
-                )}
-              </CardContent>
-            </Card>
-          ) : null}
-        </div>
+  const anyError = categoryQuery.error ?? trendQuery.error ?? topMerchantsQuery.error;
+  const anyLoading =
+    categoryQuery.isLoading || trendQuery.isLoading || topMerchantsQuery.isLoading || sel.isLoading;
+
+  const hasAnyData =
+    (categoryQuery.data?.length ?? 0) > 0 ||
+    (trendQuery.data?.length ?? 0) > 0 ||
+    (topMerchantsQuery.data?.length ?? 0) > 0;
+
+  const gridShown = !anyError && !anyLoading && hasAnyData;
+
+  const layoutActions = !gridShown || stacked ? undefined : editing ? (
+    <>
+      <div className="relative">
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={addOpen}
+          aria-haspopup="true"
+          disabled={addable.length === 0}
+          onClick={() => setAddOpen((o) => !o)}
+        >
+          Add panel
+        </Button>
+        {addOpen && addable.length > 0 ? (
+          <ul
+            aria-label="Hidden panels"
+            className="absolute right-0 z-30 mt-1 min-w-48 rounded-md border border-border bg-card p-1 shadow-md"
+          >
+            {addable.map((type) => (
+              <li key={type}>
+                <button
+                  type="button"
+                  className="w-full rounded px-3 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    setDraft((d) => (d ? { ...d, items: addPanel(d.items, type) } : d));
+                    setAddOpen(false);
+                  }}
+                >
+                  {PANEL_DEFS[type].title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <Button size="sm" variant="outline" onClick={() => setDraft(defaultLayout())}>
+        Reset to default
+      </Button>
+      <Button size="sm" variant="ghost" onClick={stopEditing} disabled={saving}>
+        Cancel
+      </Button>
+      <Button size="sm" onClick={() => void finishEditing()} disabled={saving}>
+        {saving ? "Saving..." : "Done"}
+      </Button>
+    </>
+  ) : (
+    <Button size="sm" variant="outline" onClick={startEditing}>
+      Edit layout
+    </Button>
+  );
+
+  return (
+    <Page>
+      <PageHeader
+        title="Spending overview"
+        description="Spending by category over time, top merchants, and how this period compares to the last."
+        actions={layoutActions}
+      />
+
+      <FiltersBar
+        dateRange={dateRange}
+        onDateRangeChange={(range) => setParams({ dateFrom: range.from ?? undefined, dateTo: range.to ?? undefined })}
+        granularity={granularity}
+        onGranularityChange={(g) => setParams({ granularity: g })}
+        currency={currency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={(c) => setParams({ currency: c })}
+      />
+
+      <CurrencyBanner currencies={otherCurrencies} selectedCurrency={currency} />
+      <AttentionHint attention={importAttention} />
+
+      <div ref={gridRef}>
+      {anyError ? (
+        <ErrorState
+          description={anyError instanceof Error ? anyError.message : String(anyError)}
+          onRetry={() => {
+            void categoryQuery.refetch();
+            void trendQuery.refetch();
+            void topMerchantsQuery.refetch();
+          }}
+        />
+      ) : anyLoading ? (
+        <LoadingState rows={4} />
+      ) : !hasAnyData ? (
+        <EmptyState
+          title="No data yet"
+          description="Import a statement and classify its transactions to see your spending overview."
+          action={
+            <Button asChild size="sm" variant="outline">
+              <Link to="/spending/import">Import statements</Link>
+            </Button>
+          }
+        />
+      ) : (
+        <DashboardGrid
+          items={gridItems}
+          editing={editing}
+          stacked={stacked}
+          onChange={updateVisible}
+          onHide={(id) => setDraft((d) => (d ? { ...d, items: removeItem(d.items, id) } : d))}
+          titleFor={(item) => PANEL_DEFS[item.type].title}
+          renderPanel={renderPanel}
+        />
       )}
+      </div>
     </Page>
   );
 }

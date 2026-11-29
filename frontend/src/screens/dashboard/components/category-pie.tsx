@@ -49,7 +49,7 @@ export function CategoryPie({
 
   if (slices.length === 0) {
     return (
-      <div className="flex flex-col gap-3" data-testid="category-pie">
+      <div className="flex h-full flex-col gap-3" data-testid="category-pie">
         <EmptyState
           title="No spending to chart"
           description="Categories need net spending above zero to appear in a pie."
@@ -63,10 +63,10 @@ export function CategoryPie({
   const data = slices.map((s) => ({ ...s, label: labelFor(s.key) }));
 
   return (
-    <div className="flex flex-col gap-3" data-testid="category-pie">
-      <div className="flex flex-col items-center gap-4 sm:flex-row">
+    <div className="flex h-full flex-col gap-3" data-testid="category-pie">
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-4 sm:flex-row">
         <div
-          className="relative h-56 w-56 shrink-0"
+          className="relative aspect-square h-full max-h-72 min-h-40 shrink-0"
           role="img"
           aria-label={`Spending by category: ${summary}`}
         >

@@ -52,6 +52,9 @@ class User(Base):
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pii_aliases: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # A11: JSON list
+    #: The Overview page's panel layout for this user, an opaque JSON document the frontend owns
+    #: (NULL = the built-in default layout). Validated for shape/size only at the API boundary.
+    dashboard_layout: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=utcnow_iso)
 
 

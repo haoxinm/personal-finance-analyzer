@@ -40,3 +40,36 @@ def delete_user(user_id: int, session: SessionDep) -> None:
         raise HTTPException(status_code=404, detail="user not found")
     crud.delete_user(session, user)
     session.commit()
+
+
+@router.get("/users/{user_id}/dashboard-layout", response_model=schemas.DashboardLayout)
+def get_dashboard_layout(user_id: int, session: SessionDep) -> schemas.DashboardLayout:
+    user = crud.get_user(session, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    return schemas.DashboardLayout(layout=crud.get_dashboard_layout(user))
+
+
+@router.put("/users/{user_id}/dashboard-layout", response_model=schemas.DashboardLayout)
+def put_dashboard_layout(
+    user_id: int, body: schemas.DashboardLayoutUpdate, session: SessionDep
+) -> schemas.DashboardLayout:
+    user = crud.get_user(session, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    try:
+        crud.set_dashboard_layout(session, user, body.layout)
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    session.commit()
+    return schemas.DashboardLayout(layout=body.layout)
+
+
+@router.delete("/users/{user_id}/dashboard-layout", status_code=204)
+def reset_dashboard_layout(user_id: int, session: SessionDep) -> None:
+    """Back to the built-in default layout."""
+    user = crud.get_user(session, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    crud.set_dashboard_layout(session, user, None)
+    session.commit()

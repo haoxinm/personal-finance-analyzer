@@ -29,7 +29,7 @@ export function TrendBars({ rows, currency }: TrendBarsProps) {
 
   return (
     <div
-      className="h-56 w-full"
+      className="h-full min-h-40 w-full"
       data-testid="trend-bars"
       role="img"
       aria-label={`Bar chart of total spending: ${points.length} ${points.length === 1 ? "period" : "periods"}`}
