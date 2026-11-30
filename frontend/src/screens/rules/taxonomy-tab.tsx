@@ -30,6 +30,23 @@ export function TaxonomyTab() {
   const reorder = useReorderCategories();
   const { toast } = useToast();
   const [dialog, setDialog] = React.useState<Dialogs | null>(null);
+  const addButtonRef = React.useRef<HTMLButtonElement>(null);
+  const refocusAfterClose = React.useRef(false);
+
+  // After a dialog's action succeeds its opener may be gone (archived, merged away), so the
+  // dialog's own focus restore lands on <body>. Park focus on "Add category" instead.
+  React.useEffect(() => {
+    if (dialog === null && refocusAfterClose.current) {
+      refocusAfterClose.current = false;
+      addButtonRef.current?.focus();
+    }
+  }, [dialog]);
+
+  const closeDialog = () => setDialog(null);
+  const finishDialog = () => {
+    refocusAfterClose.current = true;
+    setDialog(null);
+  };
 
   const categories = React.useMemo(() => taxonomyQuery.data ?? [], [taxonomyQuery.data]);
   const active = React.useMemo(() => categories.filter((c) => c.archived !== true), [categories]);
@@ -41,6 +58,7 @@ export function TaxonomyTab() {
   );
 
   function moveCategory(key: string, delta: -1 | 1) {
+    if (reorder.isPending) return;
     const keys = active.map((c) => c.key);
     const from = keys.indexOf(key);
     const to = from + delta;
@@ -57,7 +75,7 @@ export function TaxonomyTab() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" size="sm" onClick={() => setDialog({ kind: "add" })}>
+        <Button ref={addButtonRef} type="button" size="sm" onClick={() => setDialog({ kind: "add" })}>
           Add category
         </Button>
         <label className="flex items-center gap-2 text-sm">
@@ -98,13 +116,14 @@ export function TaxonomyTab() {
           onArchiveSub={(c, sub) => setDialog({ kind: "archive-sub", category: c, sub })}
         />
       ))}
-      {dialog?.kind === "add" ? <AddCategoryDialog onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === "add" ? <AddCategoryDialog onClose={closeDialog} onDone={finishDialog} /> : null}
       {dialog?.kind === "archive" || dialog?.kind === "merge" ? (
         <ArchiveCategoryDialog
           category={dialog.category}
           categories={categories}
           mode={dialog.kind}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
+          onDone={finishDialog}
         />
       ) : null}
       {dialog?.kind === "archive-sub" ? (
@@ -112,7 +131,8 @@ export function TaxonomyTab() {
           category={dialog.category}
           subcategory={dialog.sub}
           categories={categories}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
+          onDone={finishDialog}
         />
       ) : null}
     </div>

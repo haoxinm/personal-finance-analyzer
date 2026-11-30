@@ -20,17 +20,12 @@ import {
   useCreateCategory,
   useMergeCategory,
   type Category,
-  type CategoryImpact,
   type Subcategory,
 } from "./taxonomy-hooks";
+import { activeTargets, isInUse, type Counts } from "./taxonomy-utils";
 
 const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm";
 
-type Counts = Pick<CategoryImpact, "transactions" | "merchant_map" | "rules" | "learned">;
-
-export function isInUse(c: Counts): boolean {
-  return c.transactions + c.merchant_map + c.rules + c.learned > 0;
-}
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -57,20 +52,9 @@ function ErrorText({ message }: { message: string | null }) {
   ) : null;
 }
 
-/** Active (not archived, not merged) categories, with their active subcategories. */
-export function activeTargets(categories: Category[], excludeCategoryKey?: string): Category[] {
-  return categories
-    .filter((c) => !c.archived && c.key !== excludeCategoryKey)
-    .map((c) => ({
-      ...c,
-      subcategories: c.subcategories.filter((s) => !s.archived && !s.pending && !s.merged_into),
-    }))
-    .filter((c) => c.subcategories.length > 0);
-}
-
 // --- Add category ----------------------------------------------------------------------------
 
-export function AddCategoryDialog({ onClose }: { onClose: () => void }) {
+export function AddCategoryDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [name, setName] = React.useState("");
   const [subs, setSubs] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -91,7 +75,7 @@ export function AddCategoryDialog({ onClose }: { onClose: () => void }) {
       {
         onSuccess: () => {
           toast({ title: `Added category "${trimmed}"`, variant: "success" });
-          onClose();
+          onDone();
         },
         onError: (err) => setError(taxonomyErrorMessage(err)),
       },
@@ -197,11 +181,14 @@ export function ArchiveCategoryDialog({
   categories,
   mode,
   onClose,
+  onDone,
 }: {
   category: Category;
   categories: Category[];
   mode: "archive" | "merge";
   onClose: () => void;
+  /** Called after the action succeeded (the dialog is closed by the parent). */
+  onDone: () => void;
 }) {
   const impact = useCategoryImpact(category.key);
   const archive = useArchiveCategory();
@@ -228,7 +215,7 @@ export function ArchiveCategoryDialog({
     setError(null);
     const done = (title: string) => () => {
       toast({ title, variant: "success" });
-      onClose();
+      onDone();
     };
     if (merging) {
       merge.mutate(
@@ -300,11 +287,13 @@ export function ArchiveSubcategoryDialog({
   subcategory,
   categories,
   onClose,
+  onDone,
 }: {
   category: Category;
   subcategory: Subcategory;
   categories: Category[];
   onClose: () => void;
+  onDone: () => void;
 }) {
   const impact = useCategoryImpact(category.key);
   const archive = useArchiveSubcategory();
@@ -328,7 +317,7 @@ export function ArchiveSubcategoryDialog({
       {
         onSuccess: () => {
           toast({ title: `Archived "${subcategory.name}"`, variant: "success" });
-          onClose();
+          onDone();
         },
         onError: (err) => setError(taxonomyErrorMessage(err)),
       },
