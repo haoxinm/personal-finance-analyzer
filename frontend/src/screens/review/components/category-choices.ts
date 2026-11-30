@@ -3,10 +3,10 @@ import type { Category, CategoryChoice } from "../types";
 /** A category's first non-pending, non-merged subcategory — the default target for its digit. */
 function defaultSubcategoryFor(category: Category): CategoryChoice["subcategoryKey"] | undefined {
   const sameKey = category.subcategories.find(
-    (sub) => sub.key === category.key && !sub.pending && sub.merged_into == null,
+    (sub) => sub.key === category.key && !sub.pending && sub.merged_into == null && !sub.archived,
   );
   if (sameKey) return sameKey.key;
-  const firstActive = category.subcategories.find((sub) => !sub.pending && sub.merged_into == null);
+  const firstActive = category.subcategories.find((sub) => !sub.pending && sub.merged_into == null && !sub.archived);
   return firstActive?.key;
 }
 
@@ -21,6 +21,7 @@ function defaultSubcategoryFor(category: Category): CategoryChoice["subcategoryK
 export function buildCategoryChoices(categories: Category[]): CategoryChoice[] {
   const choices: CategoryChoice[] = [];
   for (const category of categories) {
+    if (category.archived) continue; // hidden by default; guards a response that includes them
     const subcategoryKey = defaultSubcategoryFor(category);
     if (!subcategoryKey) continue; // a category with no active subcategory has nothing to pick
     const subcategoryLabel =
