@@ -43,8 +43,8 @@ describe("TaxonomyTab", () => {
   it("renders every category with its subcategories", async () => {
     render(<TaxonomyTab />, { wrapper: TestProviders });
 
-    expect(await screen.findByText("Food")).toBeInTheDocument();
-    expect(screen.getByText("Others")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Rename Food" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename Others" })).toBeInTheDocument();
     expect(screen.getByText("Groceries")).toBeInTheDocument();
     expect(screen.getByText("Warehouse club")).toBeInTheDocument();
     expect(screen.getByText("Uncategorized")).toBeInTheDocument();

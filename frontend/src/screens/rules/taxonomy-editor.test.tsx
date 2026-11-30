@@ -1,0 +1,260 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { components } from "@/api/client";
+
+import { TaxonomyTab } from "./taxonomy-tab";
+import { jsonResponse, setMockHandlers, TestProviders, type ApiHandler } from "./test-utils";
+
+vi.mock("@/api/client", async () => {
+  const { dynamicMockFetch } = await import("./test-utils");
+  vi.stubGlobal("fetch", dynamicMockFetch);
+  return vi.importActual("@/api/client");
+});
+
+type Category = components["schemas"]["Category"];
+
+const base = { archived: false, dynamic: false, origin: "seed" };
+const TAXONOMY: Category[] = [
+  {
+    ...base,
+    key: "food",
+    name: "Food",
+    id: 1,
+    sort_order: 0,
+    protected: false,
+    subcategories: [
+      { id: 1, key: "groceries", name: "Groceries", pending: false, protected: false, origin: "seed" },
+      { id: 2, key: "dining", name: "Dining", pending: false, protected: false, origin: "seed" },
+    ],
+  },
+  {
+    ...base,
+    key: "travel",
+    name: "Travel",
+    id: 2,
+    sort_order: 1,
+    protected: false,
+    origin: "user",
+    subcategories: [{ id: 4, key: "general", name: "General", pending: false, protected: false, origin: "user" }],
+  },
+  {
+    ...base,
+    key: "others",
+    name: "Others",
+    id: 3,
+    sort_order: 2,
+    protected: true,
+    subcategories: [
+      { id: 3, key: "uncategorized", name: "Uncategorized", pending: false, protected: true, origin: "seed" },
+    ],
+  },
+];
+
+const IMPACT_USED = {
+  category_key: "food",
+  transactions: 12,
+  merchant_map: 2,
+  rules: 3,
+  learned: 4,
+  subcategories: [
+    { id: 1, key: "groceries", name: "Groceries", transactions: 10, merchant_map: 1, rules: 2, learned: 3 },
+    { id: 2, key: "dining", name: "Dining", transactions: 0, merchant_map: 0, rules: 0, learned: 0 },
+  ],
+};
+
+interface Call {
+  method: string;
+  path: string;
+  search: string;
+  body?: unknown;
+}
+
+function setUp(extra: Record<string, ApiHandler> = {}) {
+  const calls: Call[] = [];
+  const record =
+    (result: unknown): ApiHandler =>
+    async (req) => {
+      const url = new URL(req.url);
+      const text = await req.clone().text();
+      calls.push({
+        method: req.method,
+        path: url.pathname,
+        search: url.search,
+        body: text ? JSON.parse(text) : undefined,
+      });
+      return result;
+    };
+  setMockHandlers({
+    "GET /taxonomy/categories": record(IMPACT_USED),
+    "GET /taxonomy": record(TAXONOMY),
+    "POST /taxonomy/categories/reorder": record([]),
+    "POST /taxonomy/categories": record(TAXONOMY[0]),
+    "PATCH /taxonomy": record(TAXONOMY[0]),
+    "DELETE /taxonomy": record(TAXONOMY[0]),
+    ...extra,
+  });
+  return calls;
+}
+
+describe("TaxonomyTab editor", () => {
+  beforeEach(() => {
+    setUp();
+  });
+
+  it("adds a category with initial subcategories", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Add category" }));
+    await userEvent.type(screen.getByLabelText("Category name"), "Pets");
+    await userEvent.type(screen.getByLabelText(/Subcategories/), "Vet, Food ");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add category" }));
+
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+        name: "Pets",
+        subcategory_names: ["Vet", "Food"],
+      }),
+    );
+  });
+
+  it("renames a category on Enter and cancels on Escape", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename Food" }));
+    await userEvent.type(screen.getByLabelText("New name for Food"), "x{Escape}");
+    expect(screen.queryByLabelText("New name for Food")).not.toBeInTheDocument();
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename Food" }));
+    const input = screen.getByLabelText("New name for Food");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Eating{Enter}");
+
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === "PATCH");
+      expect(patch?.path).toBe("/api/taxonomy/categories/food");
+      expect(patch?.body).toEqual({ name: "Eating" });
+    });
+  });
+
+  it("shows the server's message when a rename conflicts (409)", async () => {
+    setUp({
+      "PATCH /taxonomy": () => jsonResponse(409, { detail: { code: "conflict", message: "A category named Travel already exists" } }),
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename Food" }));
+    const input = screen.getByLabelText("New name for Food");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Travel{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A category named Travel already exists");
+    expect(screen.getByLabelText("New name for Food")).toBeInTheDocument();
+  });
+
+  it("reorders categories with the up and down buttons", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    expect(screen.getByRole("button", { name: "Move Food up" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Move Travel up" }));
+
+    await waitFor(() =>
+      expect(calls.find((c) => c.path.endsWith("/reorder"))?.body).toEqual({
+        keys: ["travel", "food", "others"],
+      }),
+    );
+  });
+
+  it("requires a reassign target before archiving a category that is in use", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Archive category Food" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/12 transactions, 3 rules, 4 learned mappings/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Nothing is deleted/)).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "Archive category" });
+    expect(confirm).toBeDisabled();
+
+    await userEvent.selectOptions(within(dialog).getByLabelText("Target category"), "Travel");
+    expect(confirm).toBeDisabled();
+    await userEvent.selectOptions(within(dialog).getByLabelText("Target subcategory"), "General");
+    await userEvent.click(confirm);
+
+    await waitFor(() => {
+      const del = calls.find((c) => c.method === "DELETE");
+      expect(del?.path).toBe("/api/taxonomy/categories/food");
+      expect(del?.search).toContain("reassign_category=travel");
+      expect(del?.search).toContain("reassign_subcategory=general");
+    });
+  });
+
+  it("archives an unused subcategory without a target", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByText("Dining");
+
+    await userEvent.click(screen.getByRole("button", { name: "Archive Dining" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(/not used by any transaction/);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Archive subcategory" }));
+
+    await waitFor(() => {
+      const del = calls.find((c) => c.method === "DELETE");
+      expect(del?.path).toBe("/api/taxonomy/subcategories/2");
+      expect(del?.search).toBe("");
+    });
+  });
+
+  it("disables destructive actions on protected rows and explains why", async () => {
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Others" });
+
+    expect(screen.getByRole("button", { name: "Archive category Others" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Merge Others into another category" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Archive Uncategorized" })).toBeDisabled();
+    expect(screen.getAllByRole("img", { name: /Locked: used by the app/ }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Rename Others" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Archive category Food" })).toBeEnabled();
+  });
+
+  it("shows the conflict error from a rejected archive in the dialog", async () => {
+    setUp({
+      "DELETE /taxonomy": () =>
+        jsonResponse(409, {
+          detail: { code: "in_use", message: "category 'food' is in use; choose where its data should go" },
+        }),
+      "GET /taxonomy/categories": () => ({ ...IMPACT_USED, transactions: 0, merchant_map: 0, rules: 0, learned: 0 }),
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Archive category Food" }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Archive category" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("is in use; choose where its data should go");
+  });
+
+  it("badges custom categories and requests archived rows on demand", async () => {
+    const calls = setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Travel" });
+    expect(screen.getAllByText("Custom").length).toBeGreaterThan(0);
+
+    await userEvent.click(screen.getByLabelText("Show archived"));
+    await waitFor(() => expect(calls.some((c) => c.search.includes("include_archived=true"))).toBe(true));
+  });
+});
