@@ -312,7 +312,9 @@ def test_classify_run_covers_uncategorized_and_needs_review_but_not_user_correct
 
     seen: list[tuple[int, ...]] = []
 
-    def fake_classify_transactions(session_factory, transaction_ids, *, cfg, group_id, progress_cb):
+    def fake_classify_transactions(
+        session_factory, transaction_ids, *, cfg, group_id, progress_cb, learning=None
+    ):
         seen.append(tuple(transaction_ids))
         return gateway.ClassifyResult(
             group_id=group_id, classified=len(seen[-1]), needs_review=0, llm_requests=0, cost_usd=0

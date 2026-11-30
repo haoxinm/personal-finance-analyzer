@@ -7,14 +7,20 @@ cascade would assign. No test here may reach an LLM (`FakeLLM` records zero requ
 
 from __future__ import annotations
 
+import itertools
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.classify import candidates, cascade
+from personal_finance_analyzer.classify.learning import LearnedIndex
 from personal_finance_analyzer.classify.rules import sync_builtin_rules
+from personal_finance_analyzer.config import ClassifyConfig
 from personal_finance_analyzer.db.models import (
     Account,
+    CategoryCorrection,
     MerchantMap,
     Rule,
     Statement,
@@ -420,3 +426,139 @@ def test_conflict_flags_agree_with_per_row_resolution(session: Session) -> None:
     assert flags == {txn_id: result.conflict for txn_id, result in sets.items()}
     assert flags[edited.id] is False
     assert any(flags.values()) and not all(flags.values())
+
+
+# --------------------------------------------------------------------------------------------
+# The learned layer (what the user's own corrections add up to).
+# --------------------------------------------------------------------------------------------
+
+
+_TEACH_INDEX = itertools.count(500)
+
+
+def _teach(session: Session, seed: Seed, key: str, category: tuple[str, str], days: int) -> None:
+    """`days` separate days of the user filing `key` under `category`."""
+    user, _, _ = seed
+    category_id, subcategory_id = category_ids(session, *category)
+    for i in range(days):
+        row = _txn(session, seed, next(_TEACH_INDEX), key, category=category, classified_by="user")
+        session.add(
+            CategoryCorrection(
+                transaction_id=row.id,
+                merchant_key=key,
+                user_id=user.id,
+                category_id=category_id,
+                subcategory_id=subcategory_id,
+                created_at=(datetime.now(UTC) - timedelta(days=i + 1)).isoformat(),
+            )
+        )
+    session.flush()
+
+
+def test_learned_candidate_sits_between_user_rules_and_builtin_rules(session: Session) -> None:
+    seed = base(session)
+    sync_builtin_rules(session)
+    _teach(session, seed, "costco whse", DINING, 2)
+    txn = _txn(session, seed, 1, "costco whse")
+    txn.issuer_category = "AIRLINES"
+    session.flush()
+
+    result = candidates.candidates_for_transaction(session, txn)
+
+    assert _sources(result) == ["learned", "builtin_rule", "issuer"]
+    learned = result.candidates[0]
+    assert (learned.category_key, learned.subcategory_key) == DINING
+    assert learned.label == "learned from your corrections"
+    assert learned.is_automatic is True
+    # Your own decision wins, like a user rule: no conflict to settle.
+    assert result.conflict is False
+
+    rule = _rule(session, seed, "costco", GAS)
+    result = candidates.candidates_for_transaction(session, txn)
+    assert _sources(result)[:2] == ["user_rule", "learned"]
+    assert rule.id == result.candidates[0].rule_id
+
+
+def test_learned_candidate_needs_enough_evidence_and_respects_the_off_switch(
+    session: Session,
+) -> None:
+    seed = base(session)
+    _teach(session, seed, "one day shop", DINING, 1)
+    _teach(session, seed, "two day shop", DINING, 2)
+    one = _txn(session, seed, 1, "one day shop")
+    two = _txn(session, seed, 2, "two day shop")
+
+    assert candidates.candidates_for_transaction(session, one).candidates == ()
+    assert _sources(candidates.candidates_for_transaction(session, two)) == ["learned"]
+    off = ClassifyConfig(learn_from_corrections=False)
+    assert candidates.candidates_for_transaction(session, two, learning=off).candidates == ()
+    flags = candidates.conflict_flags(session, [Transaction.id > 0], learning=off)
+    assert flags[two.id] is False
+
+
+def test_first_candidate_equals_the_cascade_for_learned_rows(session: Session) -> None:
+    seed = base(session)
+    sync_builtin_rules(session)
+    _teach(session, seed, "costco whse", DINING, 2)  # beats the built-in wholesale rule
+    _teach(session, seed, "mine shop", GAS, 2)  # but not a user rule
+    _rule(session, seed, "mine", GROCERY)
+    _teach(session, seed, "cached shop", GAS, 3)  # beats the cache
+    _map(session, "cached shop", FLIGHTS, source="llm")
+    rows = [
+        _txn(session, seed, 1, "costco whse"),
+        _txn(session, seed, 2, "mine shop"),
+        _txn(session, seed, 3, "cached shop"),
+    ]
+    learned = LearnedIndex.build(session)
+    user_rules, builtin_rules = cascade._load_rule_sets(session)
+    sets = candidates.candidates_for_transactions(session, rows)
+
+    seen: list[str] = []
+    for txn in rows:
+        outcome = cascade._classify_deterministic(
+            session,
+            txn,
+            user_rules=user_rules,
+            builtin_rules=builtin_rules,
+            learned=learned,
+            dry_run=True,
+        )
+        assert outcome is not None
+        first = sets[txn.id].candidates[0]
+        assert (first.category_key, first.subcategory_key) == (
+            outcome.category_key,
+            outcome.subcategory_key,
+        ), txn.merchant_key
+        seen.append(first.source)
+    assert seen == ["learned", "user_rule", "learned"]
+
+
+def test_token_guess_is_a_learned_candidate_and_never_settles(session: Session) -> None:
+    seed = base(session)
+    for name in ("joes", "marios", "luigis", "papas"):
+        _teach(session, seed, f"{name} pizza", DINING, 1)
+    for name in ("shell", "chevron", "arco", "sunoco"):
+        _teach(session, seed, f"{name} gasoline", GAS, 1)
+    txn = _txn(session, seed, 1, "tonys pizza")
+    session.flush()
+
+    off = candidates.candidates_for_transaction(session, txn)
+    assert off.candidates == ()
+    on_cfg = ClassifyConfig(learn_token_fallback=True)
+    on = candidates.candidates_for_transaction(session, txn, learning=on_cfg)
+    assert _sources(on) == ["learned"]
+    assert on.candidates[0].label == "guessed from similar merchants you corrected"
+    assert (on.candidates[0].category_key, on.candidates[0].subcategory_key) == DINING
+
+    learned = LearnedIndex.build(session, learning=on_cfg)
+    user_rules, builtin_rules = cascade._load_rule_sets(session)
+    outcome = cascade._classify_deterministic(
+        session,
+        txn,
+        user_rules=user_rules,
+        builtin_rules=builtin_rules,
+        learned=learned,
+        dry_run=True,
+    )
+    assert outcome is not None
+    assert (outcome.category_key, outcome.subcategory_key) == DINING

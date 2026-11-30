@@ -1113,6 +1113,73 @@ export interface paths {
         patch: operations["update_rule_api_rules__rule_id__patch"];
         trace?: never;
     };
+    "/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Learned
+         * @description Merchants with a learned category, most recently corrected first. `include_pending` also
+         *     lists merchants with too little or inconsistent evidence (`active=false`). Listed even while
+         *     learning is switched off in Settings (so it can still be reviewed and cleared).
+         */
+        get: operations["list_learned_api_learned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learned/{merchant_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget Learned Merchant
+         * @description Forget what was learned about a merchant. Transactions already filed from it keep their
+         *     category (and `classified_by='learned'`); only future runs stop using it. `404` when nothing
+         *     was recorded for the merchant.
+         */
+        delete: operations["forget_learned_merchant_api_learned__merchant_key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learned/{merchant_key}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Learned Merchant
+         * @description Make the merchant's learned category a real rule (an exact user rule, priority 50: the
+         *     "always categorize this merchant this way" rule) and forget the evidence. Existing
+         *     transactions change only through `POST /rules/{id}/apply`; `rule.existing_matches` says how
+         *     many would. `404` when nothing is learned for the merchant.
+         */
+        post: operations["promote_learned_merchant_api_learned__merchant_key__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -2399,6 +2466,27 @@ export interface components {
              */
             transaction_count: number;
         };
+        /**
+         * ClassifySettings
+         * @description `[classify]`: learning categories from your own corrections (local only).
+         */
+        ClassifySettings: {
+            /**
+             * Learn From Corrections
+             * @default true
+             */
+            learn_from_corrections: boolean;
+            /**
+             * Learn Min Support
+             * @default 2
+             */
+            learn_min_support: number;
+            /**
+             * Learn Token Fallback
+             * @default false
+             */
+            learn_token_fallback: boolean;
+        };
         /** ConflictResponse */
         ConflictResponse: {
             /** Detail */
@@ -3036,6 +3124,42 @@ export interface components {
             posted_date: string;
             /** Amount Minor */
             amount_minor: number;
+        };
+        /**
+         * LearnedMerchant
+         * @description A merchant whose category was learned from the user's corrections (`GET /learned`).
+         */
+        LearnedMerchant: {
+            /** Merchant Key */
+            merchant_key: string;
+            /** Merchant Name */
+            merchant_name: string;
+            /** Category Key */
+            category_key: string;
+            /** Subcategory Key */
+            subcategory_key: string;
+            /** Votes */
+            votes: number;
+            /** Transactions */
+            transactions: number;
+            /** Total Votes */
+            total_votes: number;
+            /** Share */
+            share: number;
+            /** Confidence */
+            confidence: number;
+            /** Last Seen */
+            last_seen: string;
+            /** Active */
+            active: boolean;
+        };
+        /**
+         * LearnedPromoteResponse
+         * @description The exact rule a learned merchant became (`existing_matches` counts transactions that
+         *     `POST /rules/{id}/apply` would change).
+         */
+        LearnedPromoteResponse: {
+            rule: components["schemas"]["Rule"];
         };
         /**
          * LlmParsePreview
@@ -3716,6 +3840,7 @@ export interface components {
             server: components["schemas"]["ServerSettings"];
             tax?: components["schemas"]["TaxSettings"];
             watch?: components["schemas"]["WatchSettings"];
+            classify?: components["schemas"]["ClassifySettings"];
             /** Env Overrides */
             env_overrides?: string[];
         };
@@ -5081,7 +5206,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "one_time_edit" | "kind" | "user_rule" | "builtin_rule" | "issuer" | "merchant_cache" | "llm";
+            source: "one_time_edit" | "kind" | "user_rule" | "learned" | "builtin_rule" | "issuer" | "merchant_cache" | "llm";
             /** Category Key */
             category_key: string;
             /** Subcategory Key */
@@ -5223,7 +5348,7 @@ export interface components {
             /** Confidence */
             confidence?: number | null;
             /** Classified By */
-            classified_by: ("cache" | "user_rule" | "builtin_rule" | "issuer" | "llm" | "user" | "kind" | "unplaced") | null;
+            classified_by: ("cache" | "user_rule" | "builtin_rule" | "issuer" | "llm" | "user" | "kind" | "unplaced" | "learned") | null;
             /** Needs Review */
             needs_review: boolean;
             kind: components["schemas"]["Kind"];
@@ -7696,6 +7821,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_learned_api_learned_get: {
+        parameters: {
+            query?: {
+                include_pending?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedMerchant"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_learned_merchant_api_learned__merchant_key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                merchant_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_learned_merchant_api_learned__merchant_key__promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                merchant_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedPromoteResponse"];
                 };
             };
             /** @description Validation Error */

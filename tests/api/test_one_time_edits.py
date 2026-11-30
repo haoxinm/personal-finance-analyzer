@@ -529,7 +529,7 @@ def test_the_classify_endpoint_and_its_preview_never_include_patched_rows(
 
     seen: list[tuple[int, ...]] = []
 
-    def fake(session_factory, transaction_ids, *, cfg, group_id, progress_cb):  # type: ignore[no-untyped-def]
+    def fake(session_factory, transaction_ids, *, cfg, group_id, progress_cb, learning=None):  # type: ignore[no-untyped-def]
         seen.append(tuple(transaction_ids))
         return gateway.ClassifyResult(
             group_id=group_id, classified=0, needs_review=0, llm_requests=0, cost_usd=0

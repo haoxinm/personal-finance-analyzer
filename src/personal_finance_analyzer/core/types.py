@@ -28,11 +28,16 @@ USER_CLASSIFIED = "user"
 #: never written to the merchant cache, and (unlike `user`) any later run may reclassify it.
 UNPLACED_CLASSIFIED = "unplaced"
 
+#: `Transaction.classified_by` for a row the cascade filed from the user's own earlier corrections
+#: of the same merchant (`classify/learning.py`). Unlike `user` it is automatic: a later run, a
+#: rule or the user may change it.
+LEARNED_CLASSIFIED = "learned"
+
 #: Every value `Transaction.classified_by` can hold: the single source of truth. The cascade writes
 #: these, and the API's `ClassifiedBy` type and the undo-token validation
 #: (`CLASSIFIED_BY_VALUES`) both derive from it.
 ClassifiedBy = Literal[
-    "cache", "user_rule", "builtin_rule", "issuer", "llm", "user", "kind", "unplaced"
+    "cache", "user_rule", "builtin_rule", "issuer", "llm", "user", "kind", "unplaced", "learned"
 ]
 CLASSIFIED_BY_VALUES: frozenset[str] = frozenset(get_args(ClassifiedBy))
 

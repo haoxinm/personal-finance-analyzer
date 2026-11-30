@@ -17,6 +17,10 @@ export function sourceLabel(candidate: SuggestionCandidate): string {
       return "payments & transfers";
     case "user_rule":
       return `your rule '${candidate.label}'`;
+    case "learned":
+      // The backend words it: "learned from your corrections", or, for a guess about a merchant
+      // never corrected, "guessed from similar merchants you corrected".
+      return candidate.label;
     case "builtin_rule":
       return "built-in";
     case "issuer":

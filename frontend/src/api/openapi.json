@@ -4362,6 +4362,133 @@
         }
       }
     },
+    "/learned": {
+      "get": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "List Learned",
+        "description": "Merchants with a learned category, most recently corrected first. `include_pending` also\nlists merchants with too little or inconsistent evidence (`active=false`). Listed even while\nlearning is switched off in Settings (so it can still be reviewed and cleared).",
+        "operationId": "list_learned_api_learned_get",
+        "parameters": [
+          {
+            "name": "include_pending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Pending"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LearnedMerchant"
+                  },
+                  "title": "Response List Learned Api Learned Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/learned/{merchant_key}": {
+      "delete": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "Forget Learned Merchant",
+        "description": "Forget what was learned about a merchant. Transactions already filed from it keep their\ncategory (and `classified_by='learned'`); only future runs stop using it. `404` when nothing\nwas recorded for the merchant.",
+        "operationId": "forget_learned_merchant_api_learned__merchant_key__delete",
+        "parameters": [
+          {
+            "name": "merchant_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Merchant Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/learned/{merchant_key}/promote": {
+      "post": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "Promote Learned Merchant",
+        "description": "Make the merchant's learned category a real rule (an exact user rule, priority 50: the\n\"always categorize this merchant this way\" rule) and forget the evidence. Existing\ntransactions change only through `POST /rules/{id}/apply`; `rule.existing_matches` says how\nmany would. `404` when nothing is learned for the merchant.",
+        "operationId": "promote_learned_merchant_api_learned__merchant_key__promote_post",
+        "parameters": [
+          {
+            "name": "merchant_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Merchant Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnedPromoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/settings": {
       "get": {
         "tags": [
@@ -8936,6 +9063,30 @@
         ],
         "title": "ClassifyRunResponse"
       },
+      "ClassifySettings": {
+        "properties": {
+          "learn_from_corrections": {
+            "type": "boolean",
+            "title": "Learn From Corrections",
+            "default": true
+          },
+          "learn_min_support": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Learn Min Support",
+            "default": 2
+          },
+          "learn_token_fallback": {
+            "type": "boolean",
+            "title": "Learn Token Fallback",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ClassifySettings",
+        "description": "`[classify]`: learning categories from your own corrections (local only)."
+      },
       "ConflictResponse": {
         "properties": {
           "detail": {
@@ -11082,6 +11233,83 @@
         ],
         "title": "LayoutSpecDryRunRow"
       },
+      "LearnedMerchant": {
+        "properties": {
+          "merchant_key": {
+            "type": "string",
+            "title": "Merchant Key"
+          },
+          "merchant_name": {
+            "type": "string",
+            "title": "Merchant Name"
+          },
+          "category_key": {
+            "type": "string",
+            "title": "Category Key"
+          },
+          "subcategory_key": {
+            "type": "string",
+            "title": "Subcategory Key"
+          },
+          "votes": {
+            "type": "integer",
+            "title": "Votes"
+          },
+          "transactions": {
+            "type": "integer",
+            "title": "Transactions"
+          },
+          "total_votes": {
+            "type": "integer",
+            "title": "Total Votes"
+          },
+          "share": {
+            "type": "number",
+            "title": "Share"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "last_seen": {
+            "type": "string",
+            "title": "Last Seen"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "merchant_key",
+          "merchant_name",
+          "category_key",
+          "subcategory_key",
+          "votes",
+          "transactions",
+          "total_votes",
+          "share",
+          "confidence",
+          "last_seen",
+          "active"
+        ],
+        "title": "LearnedMerchant",
+        "description": "A merchant whose category was learned from the user's corrections (`GET /learned`)."
+      },
+      "LearnedPromoteResponse": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule"
+        ],
+        "title": "LearnedPromoteResponse",
+        "description": "The exact rule a learned merchant became (`existing_matches` counts transactions that\n`POST /rules/{id}/apply` would change)."
+      },
       "LlmParsePreview": {
         "properties": {
           "mode": {
@@ -12703,6 +12931,9 @@
           },
           "watch": {
             "$ref": "#/components/schemas/WatchSettings"
+          },
+          "classify": {
+            "$ref": "#/components/schemas/ClassifySettings"
           },
           "env_overrides": {
             "items": {
@@ -16549,6 +16780,7 @@
               "one_time_edit",
               "kind",
               "user_rule",
+              "learned",
               "builtin_rule",
               "issuer",
               "merchant_cache",
@@ -16982,7 +17214,8 @@
                   "llm",
                   "user",
                   "kind",
-                  "unplaced"
+                  "unplaced",
+                  "learned"
                 ]
               },
               {

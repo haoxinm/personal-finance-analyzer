@@ -292,6 +292,15 @@ describe("SuggestionChips", () => {
     expect(words("llm")).toBe("LLM (saved)");
     expect(words("one_time_edit")).toBe("your edit");
     expect(words("kind")).toBe("payments & transfers");
+    // The backend words a learned suggestion itself ("learned from your corrections", or a guess).
+    expect(
+      sourceLabel(candidate({ source: "learned", label: "learned from your corrections" })),
+    ).toBe("learned from your corrections");
+    expect(
+      sourceLabel(
+        candidate({ source: "learned", label: "guessed from similar merchants you corrected" }),
+      ),
+    ).toBe("guessed from similar merchants you corrected");
   });
 
   it("mentions a rule's kind override in the chip's tooltip", () => {

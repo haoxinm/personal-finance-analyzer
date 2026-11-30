@@ -2,10 +2,13 @@
 
 An edit here is a **one-time patch**: it changes the one transaction (or, for the bulk endpoint,
 each listed transaction) and marks it `classified_by='user'`, after which no rule, re-run, cache or
-LLM pass ever changes it (I6). It never writes a `merchant_map` row or a rule, so it cannot
-affect any other or future transaction. The only way to make an edit stick to a merchant is the
-explicit `create_rule` flag on `PATCH /transactions/{id}` ("always categorize this merchant this
-way"), which saves an exact user rule in addition to patching the transaction.
+LLM pass ever changes it (I6). It never writes a `merchant_map` row or a rule and never changes
+another transaction directly. It is remembered as evidence for learned categories
+(`classify/learning.py`): the same correction of a merchant on several separate days makes the
+cascade categorize the merchant's other transactions that way (`classified_by='learned'`). The
+explicit way to make an edit stick to a merchant at once is the `create_rule` flag on
+`PATCH /transactions/{id}` ("always categorize this merchant this way"), which saves an exact
+user rule in addition to patching the transaction (and records no evidence).
 
 A category/subcategory change goes through `classify.cascade.apply_user_correction` (§3.12a,
 P2-B) via `api/services/gateway.py`; a kind-only change goes through
@@ -118,6 +121,7 @@ def _filters_dependency(
     everything (all kinds, all currencies) unless a filter narrows it."""
 
     def dependency(
+        settings: SettingsDep,
         user_ids: Annotated[list[int] | None, Query()] = None,
         account_ids: Annotated[list[int] | None, Query()] = None,
         statement_id: int | None = None,
@@ -165,6 +169,7 @@ def _filters_dependency(
             conflict=conflict,
             excluded=excluded,
             source=source,
+            learning=settings.classify,
         )
 
     return dependency
@@ -185,6 +190,7 @@ ExportFiltersDep = Annotated[
 @router.get("/transactions", response_model=schemas.TransactionList)
 def list_transactions(
     session: SessionDep,
+    settings: SettingsDep,
     filters: TransactionFiltersDep,
     page: int = 1,
     page_size: int = 50,
@@ -200,7 +206,7 @@ def list_transactions(
         session, filters, page=page, page_size=page_size, sort=sort
     )
     candidate_sets = (
-        suggestions.candidates_for_transactions(session, items)
+        suggestions.candidates_for_transactions(session, items, learning=settings.classify)
         if include_candidates or include_conflict
         else {}
     )
@@ -280,10 +286,14 @@ def create_transaction(
             subcategory_key=body.subcategory_key,
             kind=body.kind.value if body.kind is not None else None,
             create_rule=False,
+            learning=settings.classify,
         )
     else:
         gateway.classify_deterministic(
-            session, [transaction_id], confidence_threshold=settings.llm.confidence_threshold
+            session,
+            [transaction_id],
+            confidence_threshold=settings.llm.confidence_threshold,
+            learning=settings.classify,
         )
     session.commit()
     txn = crud.get_transaction(session, transaction_id)
@@ -332,6 +342,7 @@ def bulk_exclude_transactions(
 def get_transaction_candidates(
     id: int,  # keep the name "id": the generated frontend path key derives from it
     session: SessionDep,
+    settings: SettingsDep,
 ) -> schemas.TransactionCandidates:
     """What each classification layer (your rules, built-in rules, the issuer's label, the learned
     cache / saved LLM answer) would say about this transaction, highest priority first, and
@@ -340,7 +351,7 @@ def get_transaction_candidates(
     txn = crud.get_transaction(session, id)
     if txn is None:
         raise HTTPException(status_code=404, detail="transaction not found")
-    candidate_set = suggestions.candidates_for_transaction(session, txn)
+    candidate_set = suggestions.candidates_for_transaction(session, txn, learning=settings.classify)
     return schemas.TransactionCandidates(
         transaction_id=txn.id,
         candidates=_candidates_response(candidate_set),
@@ -354,6 +365,7 @@ def patch_transaction(
     # exact parameter name (openapi-typescript); keep it "id" to match.
     body: schemas.TransactionPatch,
     session: SessionDep,
+    settings: SettingsDep,
 ) -> schemas.Transaction:
     transaction_id = id
     txn = crud.get_transaction(session, transaction_id)
@@ -393,6 +405,7 @@ def patch_transaction(
             subcategory_key=subcategory_key,
             kind=body.kind.value if body.kind is not None else None,
             create_rule=body.create_rule,
+            learning=settings.classify,
         )
         session.flush()
         session.refresh(txn)
@@ -401,7 +414,9 @@ def patch_transaction(
         body.kind if body.category_key is None and body.subcategory_key is None else None
     )
     if remaining_kind is not None or body.notes is not None:
-        crud.update_transaction_fields(session, txn, kind=remaining_kind, notes=body.notes)
+        crud.update_transaction_fields(
+            session, txn, kind=remaining_kind, notes=body.notes, learning=settings.classify
+        )
 
     if body.excluded is not None:
         crud.set_excluded(session, [transaction_id], body.excluded)
@@ -436,7 +451,10 @@ def revert_transaction_to_automatic(
     if txn is None:
         raise HTTPException(status_code=404, detail="transaction not found")
     result = cascade.revert_to_automatic(
-        session, [id], confidence_threshold=settings.llm.confidence_threshold
+        session,
+        [id],
+        confidence_threshold=settings.llm.confidence_threshold,
+        learning=settings.classify,
     )
     if not result.reverted_ids:
         session.rollback()
@@ -459,6 +477,7 @@ def bulk_revert_to_automatic(
         session,
         body.transaction_ids,
         confidence_threshold=settings.llm.confidence_threshold,
+        learning=settings.classify,
     )
     session.commit()
     return schemas.BulkRevertResponse(
@@ -470,7 +489,7 @@ def bulk_revert_to_automatic(
 
 @router.post("/transactions/bulk-update", response_model=schemas.BulkUpdateResponse)
 def bulk_update_transactions(
-    body: schemas.BulkUpdateRequest, session: SessionDep
+    body: schemas.BulkUpdateRequest, session: SessionDep, settings: SettingsDep
 ) -> schemas.BulkUpdateResponse:
     """Apply one label and/or kind to `transaction_ids`. `updated` counts only rows actually
     changed: ids that no longer exist, and a request with nothing to apply, count for nothing —
@@ -501,9 +520,12 @@ def bulk_update_transactions(
                 subcategory_key=body.subcategory_key,
                 kind=body.kind.value if body.kind is not None else None,
                 create_rule=False,
+                learning=settings.classify,
             )
         elif body.kind is not None:
-            crud.update_transaction_fields(session, txn, kind=body.kind, notes=None)
+            crud.update_transaction_fields(
+                session, txn, kind=body.kind, notes=None, learning=settings.classify
+            )
         else:
             continue
         updated += 1

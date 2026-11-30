@@ -29,7 +29,7 @@ from typing import Any, cast
 
 from sqlalchemy.orm import Session
 
-from personal_finance_analyzer.config import LLMConfig
+from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.tax_types import TaxFallbackExtractor
 from personal_finance_analyzer.core.types import Kind
 
@@ -306,6 +306,7 @@ def classify_transactions(
     cfg: LLMConfig,
     group_id: str,
     progress_cb: Callable[[int, int, float], None],
+    learning: ClassifyConfig | None = None,
 ) -> ClassifyResult:
     """Run the classification cascade over `transaction_ids`, committing per batch.
 
@@ -321,29 +322,41 @@ def classify_transactions(
             cfg=cfg,
             group_id=group_id,
             progress_cb=progress_cb,
+            learning=learning,
         ),
     )
 
 
 def classify_deterministic(
-    session: Session, transaction_ids: Sequence[int], *, confidence_threshold: float
+    session: Session,
+    transaction_ids: Sequence[int],
+    *,
+    confidence_threshold: float,
+    learning: ClassifyConfig | None = None,
 ) -> list[int]:
     """Run the deterministic cascade (no LLM, no cache writes) over the rows; does not commit."""
     fn = _resolve("personal_finance_analyzer.classify.cascade", "classify_deterministic")
     return cast(
         list[int],
-        fn(session, transaction_ids, confidence_threshold=confidence_threshold),
+        fn(
+            session,
+            transaction_ids,
+            confidence_threshold=confidence_threshold,
+            learning=learning,
+        ),
     )
 
 
-def preview_egress(session: Session, transaction_ids: Sequence[int]) -> str:
+def preview_egress(
+    session: Session, transaction_ids: Sequence[int], *, learning: ClassifyConfig | None = None
+) -> str:
     """The exact CSV the next classify run would send (A5). No network call.
 
     Raises:
         ModuleNotFoundError: `classify/cascade.py` (P2-B) is not present in this build.
     """
     fn = _resolve("personal_finance_analyzer.classify.cascade", "preview_egress")
-    return cast(str, fn(session, transaction_ids))
+    return cast(str, fn(session, transaction_ids, learning=learning))
 
 
 def apply_user_correction(
@@ -354,8 +367,10 @@ def apply_user_correction(
     subcategory_key: str,
     kind: Kind | None,
     create_rule: bool,
+    learning: ClassifyConfig | None = None,
 ) -> None:
-    """Record a user correction (I6: wins forever), optionally creating a `rules` row.
+    """Record a user correction (I6: wins forever), optionally creating a `rules` row. Without a
+    rule it is also recorded as evidence for learned categories (`[classify]` settings).
 
     Raises:
         ModuleNotFoundError: `classify/cascade.py` (P2-B) is not present in this build.
@@ -368,13 +383,42 @@ def apply_user_correction(
         subcategory_key=subcategory_key,
         kind=kind,
         create_rule=create_rule,
+        learning=learning,
     )
 
 
-def apply_kind_edit(session: Session, txn: Any, kind: Kind) -> None:
+def list_learned(
+    session: Session, *, learning: ClassifyConfig | None = None, include_pending: bool = False
+) -> list[Any]:
+    """The merchants learned from the user's corrections (`classify.learning.list_learned`)."""
+    fn = _resolve("personal_finance_analyzer.classify.learning", "list_learned")
+    return cast(list[Any], fn(session, learning=learning, include_pending=include_pending))
+
+
+def forget_learned_merchant(session: Session, merchant_key: str) -> int:
+    """Forget everything learned about one merchant (does not commit); the events removed."""
+    fn = _resolve("personal_finance_analyzer.classify.learning", "forget_merchant")
+    return cast(int, fn(session, merchant_key))
+
+
+def promote_learned(
+    session: Session, merchant_key: str, *, learning: ClassifyConfig | None = None
+) -> tuple[Any, int]:
+    """Turn a learned merchant into the user's exact rule; `(rule, existing matches)`. Does not
+    commit.
+
+    Raises:
+        ConfigError: nothing is learned about the merchant."""
+    fn = _resolve("personal_finance_analyzer.classify.cascade", "promote_learned")
+    return cast(tuple[Any, int], fn(session, merchant_key, learning=learning))
+
+
+def apply_kind_edit(
+    session: Session, txn: Any, kind: Kind, *, learning: ClassifyConfig | None = None
+) -> None:
     """Apply a kind-only edit to `txn` and re-file its category to match (does not commit)."""
     fn = _resolve("personal_finance_analyzer.classify.cascade", "apply_kind_edit")
-    fn(session, txn, kind)
+    fn(session, txn, kind, learning=learning)
 
 
 def advance_remembered_spec(session: Session, spec: Any) -> None:

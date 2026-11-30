@@ -65,7 +65,9 @@ def test_run_classify_enqueues_job(
 ) -> None:
     _make_unclassified_transaction(session)
 
-    def fake_classify_transactions(session_factory, transaction_ids, *, cfg, group_id, progress_cb):
+    def fake_classify_transactions(
+        session_factory, transaction_ids, *, cfg, group_id, progress_cb, learning=None
+    ):
         progress_cb(1, 1, 0.01)
         return gateway.ClassifyResult(
             group_id=group_id, classified=1, needs_review=0, llm_requests=1, cost_usd=0.01
@@ -92,7 +94,9 @@ def test_preview_classify_calls_egress_guard(
     _make_unclassified_transaction(session)
     calls: list[list[int]] = []
 
-    def fake_preview_egress(db_session: Session, transaction_ids: list[int]) -> str:
+    def fake_preview_egress(
+        db_session: Session, transaction_ids: list[int], *, learning: object = None
+    ) -> str:
         calls.append(list(transaction_ids))
         return "id,description\n1,Trader Joes\n"
 
