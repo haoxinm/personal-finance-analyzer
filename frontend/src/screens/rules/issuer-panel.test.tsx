@@ -119,6 +119,21 @@ describe("IssuerPanel", () => {
     await waitFor(() => expect(patches).toEqual([{ default_parser_id: null }]));
   });
 
+  it("removes one learned term by PATCHing the remaining learned terms", async () => {
+    const patches: unknown[] = [];
+    setUpHandlers({
+      "GET /issuers": () => [{ ...ISSUERS[0], learned_terms: ["bankofamerica-x", "800-555-0100"] }],
+      "PATCH /issuers/1": async (req) => {
+        patches.push(await req.json());
+        return ISSUERS[0];
+      },
+    });
+    const user = userEvent.setup();
+    render(<IssuerPanel />, { wrapper: TestProviders });
+    await user.click(await screen.findByRole("button", { name: "Remove learned term bankofamerica-x" }));
+    await waitFor(() => expect(patches).toEqual([{ learned_terms: ["800-555-0100"] }]));
+  });
+
   it("labels a remembered layout that is not approved", async () => {
     setUpHandlers({
       "GET /issuers": () => [{ ...ISSUERS[0], default_spec_id: 42 }],

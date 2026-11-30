@@ -177,6 +177,24 @@ function IssuerRow({ issuer }: { issuer: Issuer }) {
     );
   }
 
+  function removeLearned(term: string) {
+    updateIssuer.mutate(
+      {
+        id: issuer.id,
+        body: { learned_terms: (issuer.learned_terms ?? []).filter((t) => t !== term) },
+      },
+      {
+        onError: (err) => {
+          toast({
+            title: "Could not remove learned term",
+            description: err instanceof Error ? err.message : String(err),
+            variant: "destructive",
+          });
+        },
+      },
+    );
+  }
+
   function remove() {
     if (
       !window.confirm(
@@ -240,10 +258,19 @@ function IssuerRow({ issuer }: { issuer: Issuer }) {
             <Badge
               key={`learned:${term}`}
               variant="outline"
-              className="font-mono text-xs"
+              className="gap-1 font-mono text-xs"
               title="Learned from a statement you assigned to this issuer by hand"
             >
               {term}
+              <button
+                type="button"
+                className="rounded-sm px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                aria-label={`Remove learned term ${term}`}
+                disabled={updateIssuer.isPending}
+                onClick={() => removeLearned(term)}
+              >
+                ×
+              </button>
             </Badge>
           ))}
         </div>
