@@ -230,3 +230,35 @@ def test_a_saved_dashboard_layout_is_user_data(tmp_path: Path) -> None:
         "VALUES ('Default', 1, '[]', '{\"panels\": []}', '2026-01-01T00:00:00Z')",
     )
     assert not archive._db_is_pristine(db_file)
+
+
+def test_a_user_created_category_is_user_data(tmp_path: Path) -> None:
+    db_file = _migrated_db(tmp_path)
+    _exec(
+        db_file,
+        "INSERT INTO categories (key, label, sort_order, status, origin) "
+        "VALUES ('pets', 'Pets', 99, 'active', 'user')",
+    )
+    assert not archive._db_is_pristine(db_file)
+
+
+def test_a_seed_taxonomy_is_pristine_but_an_archived_row_is_user_data(tmp_path: Path) -> None:
+    db_file = _migrated_db(tmp_path)
+    seed_cat = (
+        "INSERT INTO categories (id, key, label, sort_order, status, origin) "
+        "VALUES (1, 'travel', 'Travel', 0, 'active', 'seed')"
+    )
+    seed_sub = (
+        "INSERT INTO subcategories (id, category_id, key, label, is_dynamic, status, origin) "
+        "VALUES (1, 1, 'flights', 'Flights', 0, 'active', 'seed')"
+    )
+    _exec(db_file, seed_cat)
+    _exec(db_file, seed_sub)
+    assert archive._db_is_pristine(db_file)
+    _exec(db_file, "UPDATE subcategories SET status = 'archived' WHERE id = 1")
+    assert not archive._db_is_pristine(db_file)
+
+    other = _migrated_db(tmp_path / "second")
+    _exec(other, seed_cat)
+    _exec(other, "UPDATE categories SET status = 'archived' WHERE id = 1")
+    assert not archive._db_is_pristine(other)

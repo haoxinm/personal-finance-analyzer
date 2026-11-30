@@ -1,0 +1,345 @@
+"""User edits to the taxonomy: add, rename, reorder, archive, merge, move, and the remap helper."""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from personal_finance_analyzer.classify import taxonomy
+from personal_finance_analyzer.classify import taxonomy_admin as admin
+from personal_finance_analyzer.db.models import (
+    Category,
+    MerchantMap,
+    Rule,
+    Subcategory,
+    Transaction,
+)
+from tests.api.seed import add_txn, base, category_ids
+
+
+def _cat(session: Session, key: str) -> Category:
+    return session.execute(select(Category).where(Category.key == key)).scalar_one()
+
+
+def _sub(session: Session, cat_key: str, sub_key: str) -> Subcategory:
+    cat = _cat(session, cat_key)
+    return session.execute(
+        select(Subcategory).where(Subcategory.category_id == cat.id, Subcategory.key == sub_key)
+    ).scalar_one()
+
+
+def _seed_usage(session: Session, cat_key: str, sub_key: str) -> tuple[Transaction, int, int]:
+    """One transaction, one merchant_map row and one rule filed under cat/sub."""
+    seed = base(session)
+    txn = add_txn(
+        session,
+        seed,
+        1,
+        category=(cat_key, sub_key),
+        classified_by="user",
+        needs_review=False,
+        merchant_key="shop one",
+    )
+    cat_id, sub_id = category_ids(session, cat_key, sub_key)
+    session.add(
+        MerchantMap(
+            merchant_key="shop one",
+            category_id=cat_id,
+            subcategory_id=sub_id,
+            source="llm",
+            confidence=0.9,
+        )
+    )
+    rule = Rule(
+        match_type="contains",
+        pattern="shop",
+        category_id=cat_id,
+        subcategory_id=sub_id,
+        source="user",
+    )
+    session.add(rule)
+    session.flush()
+    return txn, sub_id, rule.id
+
+
+def test_create_category_defaults_to_a_general_subcategory(session: Session) -> None:
+    cat = admin.create_category(session, "  Pets  ")
+    assert (cat.key, cat.label, cat.origin, cat.protected) == ("pets", "Pets", "user", False)
+    subs = taxonomy.load_snapshot(session).subcategories_for("pets")
+    assert subs == ("general",)
+    top = session.execute(select(func.max(Category.sort_order))).scalar_one()
+    assert cat.sort_order == top
+
+
+def test_create_category_with_names_and_unique_key_suffix(session: Session) -> None:
+    first = admin.create_category(session, "Pet Care", ["Vet", "Food & Treats"])
+    assert taxonomy.load_snapshot(session).subcategories_for(first.key) == ("vet", "food_treats")
+    # Same slug, different label -> suffixed key.
+    second = admin.create_category(session, "Pet-Care")
+    assert second.key == "pet_care_2"
+
+
+def test_create_category_validates_names(session: Session) -> None:
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.create_category(session, "   ")
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.create_category(session, "x" * 61)
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.create_category(session, "travel")  # case-insensitive clash with "Travel"
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.create_category(session, "Fine", ["A", "a"])
+
+
+def test_rename_keeps_key_and_protected_rows_can_be_renamed(session: Session) -> None:
+    cat = admin.update_category(session, "others", name="Misc")
+    assert (cat.key, cat.label) == ("others", "Misc")
+    sub = admin.update_subcategory(
+        session, _sub(session, "others", "uncategorized").id, name="Unsorted"
+    )
+    assert (sub.key, sub.label) == ("uncategorized", "Unsorted")
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.update_category(session, "fuel", name="Travel")
+    with pytest.raises(admin.TaxonomyNotFound):
+        admin.update_category(session, "nope", name="X")
+
+
+def test_reorder_requires_every_active_key(session: Session) -> None:
+    keys = list(taxonomy.load_snapshot(session).category_keys)
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.reorder_categories(session, keys[:-1])
+    admin.reorder_categories(session, list(reversed(keys)))
+    assert taxonomy.load_snapshot(session).category_keys == tuple(reversed(keys))
+
+
+def test_archive_unused_subcategory_needs_no_target(session: Session) -> None:
+    sub = _sub(session, "utilities", "sewer")
+    admin.archive_subcategory(session, sub.id)
+    assert sub.status == "archived"
+    assert not taxonomy.load_snapshot(session).has_pair("utilities", "sewer")
+    assert taxonomy.resolve_pair(session, "utilities", "sewer") is None
+    taxonomy.sync_taxonomy(session)  # stays archived
+    session.refresh(sub)
+    assert sub.status == "archived"
+
+
+def test_archive_in_use_subcategory_requires_target_then_remaps(session: Session) -> None:
+    txn, sub_id, rule_id = _seed_usage(session, "utilities", "water")
+    with pytest.raises(admin.TaxonomyConflict) as err:
+        admin.archive_subcategory(session, sub_id)
+    assert err.value.impact is not None
+    assert (
+        err.value.impact.transactions,
+        err.value.impact.merchant_map,
+        err.value.impact.rules,
+    ) == (1, 1, 1)
+
+    target = _sub(session, "utilities", "internet")
+    admin.archive_subcategory(session, sub_id, reassign_to_id=target.id)
+    session.refresh(txn)
+    assert (txn.subcategory_id, txn.category_id) == (target.id, target.category_id)
+    # classified_by / needs_review are untouched by a remap
+    assert (txn.classified_by, txn.needs_review) == ("user", False)
+    mm = session.get(MerchantMap, "shop one")
+    rule = session.get(Rule, rule_id)
+    assert mm is not None and rule is not None
+    assert mm.subcategory_id == rule.subcategory_id == target.id
+    pair = taxonomy.resolve_pair(session, "utilities", "water")
+    assert pair is not None and pair[1].id == target.id  # archived with target resolves to it
+
+
+def test_cannot_archive_last_live_subcategory_or_protected(session: Session) -> None:
+    cat = admin.create_category(session, "Solo")
+    only = _sub(session, cat.key, "general")
+    with pytest.raises(admin.TaxonomyConflict):
+        admin.archive_subcategory(session, only.id)
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.archive_subcategory(session, _sub(session, "others", "uncategorized").id)
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.archive_subcategory(session, _sub(session, "others", "payments_transfers").id)
+
+
+def test_archive_category_in_use_reassigns_everything(session: Session) -> None:
+    txn, _sub_id, _rule_id = _seed_usage(session, "cash", "atm_withdrawal")
+    with pytest.raises(admin.TaxonomyConflict):
+        admin.archive_category(session, "cash")
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.archive_category(
+            session, "cash", reassign_category="cash", reassign_subcategory="cash_advance"
+        )
+    admin.archive_category(
+        session, "cash", reassign_category="others", reassign_subcategory="uncategorized"
+    )
+    target = _sub(session, "others", "uncategorized")
+    session.refresh(txn)
+    assert txn.subcategory_id == target.id
+    assert "cash" not in taxonomy.load_snapshot(session).category_keys
+    assert _cat(session, "cash").status == "archived"
+    assert _sub(session, "cash", "cash_advance").status == "archived"
+    resolved = taxonomy.resolve_pair(session, "cash", "atm_withdrawal")
+    assert resolved is not None and resolved[1].id == target.id
+    taxonomy.sync_taxonomy(session)
+    assert _cat(session, "cash").status == "archived"
+
+
+def test_archive_unused_category_and_protected_categories(session: Session) -> None:
+    cat = admin.create_category(session, "Temp")
+    admin.archive_category(session, cat.key)
+    assert cat.status == "archived"
+    for key in ("others", "online_shopping"):
+        with pytest.raises(admin.TaxonomyProtected):
+            admin.archive_category(session, key)
+        with pytest.raises(admin.TaxonomyProtected):
+            admin.merge_category(session, key, "travel")
+
+
+def test_category_impact_counts(session: Session) -> None:
+    _seed_usage(session, "fuel", "gasoline")
+    impact = admin.category_impact(session, "fuel")
+    assert (impact.transactions, impact.merchant_map, impact.rules) == (1, 1, 1)
+    assert impact.in_use
+    assert {s.key for s in impact.subcategories} == {"gasoline", "ev_charging"}
+    assert not admin.category_impact(session, "cash").in_use
+
+
+def test_merge_category_moves_subs_and_merges_key_clashes(session: Session) -> None:
+    src = admin.create_category(session, "Eats", ["Takeout", "Delivery"])  # delivery clashes
+    txn, _sid, _rid = _seed_usage(session, src.key, "delivery")
+    admin.merge_category(session, src.key, "restaurant")
+    assert src.status == "merged" and src.merged_into == _cat(session, "restaurant").id
+    snap = taxonomy.load_snapshot(session)
+    assert src.key not in snap.category_keys
+    assert "takeout" in snap.subcategories_for("restaurant")
+    session.refresh(txn)
+    assert txn.category_id == _cat(session, "restaurant").id
+    assert txn.subcategory_id == _sub(session, "restaurant", "delivery").id
+    # old key pair still resolves (clash: through merged_into; moved: via the merged category)
+    moved = taxonomy.resolve_pair(session, src.key, "takeout")
+    assert moved is not None and moved[0].key == "restaurant"
+    clash = taxonomy.resolve_pair(session, src.key, "delivery")
+    assert clash is not None and clash[1].key == "delivery" and clash[0].key == "restaurant"
+
+
+def test_merge_category_validates(session: Session) -> None:
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.merge_category(session, "fuel", "fuel")
+    other = admin.create_category(session, "Gone")
+    admin.archive_category(session, other.key)
+    with pytest.raises(admin.TaxonomyConflict):
+        admin.merge_category(session, "fuel", other.key)
+
+
+def test_move_subcategory_keeps_id_and_leaves_a_tombstone(session: Session) -> None:
+    txn, sub_id, rule_id = _seed_usage(session, "utilities", "trash")
+    moved = admin.update_subcategory(session, sub_id, category_key="maintenance")
+    assert moved.id == sub_id and moved.category_id == _cat(session, "maintenance").id
+    session.refresh(txn)
+    assert txn.category_id == _cat(session, "maintenance").id
+    rule = session.get(Rule, rule_id)
+    assert rule is not None and rule.category_id == _cat(session, "maintenance").id
+    assert not taxonomy.load_snapshot(session).has_pair("utilities", "trash")
+    resolved = taxonomy.resolve_pair(session, "utilities", "trash")
+    assert resolved is not None and resolved[1].id == sub_id and resolved[0].key == "maintenance"
+    taxonomy.sync_taxonomy(session)  # must not recreate utilities/trash
+    assert _sub(session, "utilities", "trash").status == "merged"
+
+
+def test_move_subcategory_rules(session: Session) -> None:
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.update_subcategory(
+            session, _sub(session, "others", "uncategorized").id, category_key="travel"
+        )
+    solo = admin.create_category(session, "Solo2")
+    with pytest.raises(admin.TaxonomyConflict):  # would leave Solo2 empty
+        admin.update_subcategory(
+            session, _sub(session, solo.key, "general").id, category_key="fuel"
+        )
+    # Key clash in the destination (an existing `gasoline`-keyed row under travel).
+    admin.create_subcategory(session, "travel", "Gasoline")
+    with pytest.raises(admin.TaxonomyConflict):
+        admin.update_subcategory(
+            session, _sub(session, "fuel", "gasoline").id, category_key="travel"
+        )
+
+
+def test_create_subcategory_validates_and_orders(session: Session) -> None:
+    sub = admin.create_subcategory(session, "fuel", "Hydrogen")
+    assert (sub.key, sub.origin) == ("hydrogen", "user")
+    assert taxonomy.load_snapshot(session).subcategories_for("fuel")[-1] == "hydrogen"
+    with pytest.raises(admin.TaxonomyInvalid):
+        admin.create_subcategory(session, "fuel", "hydrogen")
+    admin.archive_category(session, admin.create_category(session, "Tmp2").key)
+    with pytest.raises(admin.TaxonomyConflict):
+        admin.create_subcategory(session, "tmp2", "X")
+
+
+def test_remap_helper_is_noop_for_same_sub_and_counts_rows(session: Session) -> None:
+    _txn, sub_id, _rule = _seed_usage(session, "fuel", "gasoline")
+    assert admin.remap_subcategory(session, sub_id, sub_id).total == 0
+    target = _sub(session, "fuel", "ev_charging")
+    counts = admin.remap_subcategory(session, sub_id, target.id)
+    assert (counts.transactions, counts.merchant_map, counts.rules) == (1, 1, 1)
+
+
+def test_cascade_merge_subcategory_uses_the_remap_helper(session: Session) -> None:
+    from personal_finance_analyzer.classify import cascade
+    from personal_finance_analyzer.core.errors import ConfigError
+
+    txn, sub_id, _ = _seed_usage(session, "fuel", "gasoline")
+    target = _sub(session, "fuel", "ev_charging")
+    cascade.merge_subcategory(session, sub_id, into_id=target.id)
+    session.refresh(txn)
+    assert txn.subcategory_id == target.id
+    assert _sub(session, "fuel", "gasoline").status == "merged"
+    with pytest.raises(ConfigError):  # protected sources cannot be merged away
+        cascade.merge_subcategory(
+            session, _sub(session, "others", "uncategorized").id, into_id=target.id
+        )
+    with pytest.raises(ConfigError):  # merged target
+        cascade.merge_subcategory(session, target.id, into_id=sub_id)
+
+
+def test_nothing_is_ever_deleted(session: Session) -> None:
+    before_c = session.execute(select(func.count()).select_from(Category)).scalar_one()
+    before_s = session.execute(select(func.count()).select_from(Subcategory)).scalar_one()
+    admin.archive_category(
+        session, "cash", reassign_category="fuel", reassign_subcategory="gasoline"
+    )
+    admin.merge_category(session, "insurance", "maintenance")
+    assert session.execute(select(func.count()).select_from(Category)).scalar_one() == before_c
+    assert session.execute(select(func.count()).select_from(Subcategory)).scalar_one() >= before_s
+
+
+def test_cascade_writes_follow_merges_and_fall_back_when_a_pair_vanished(session: Session) -> None:
+    from personal_finance_analyzer.classify import cascade
+
+    seed = base(session)
+    txn = add_txn(session, seed, 1, merchant_key="m one")
+    session.flush()
+
+    def outcome(cat: str, sub: str) -> cascade._Outcome:
+        return cascade._Outcome(
+            category_key=cat, subcategory_key=sub, confidence=0.9, classified_by="llm"
+        )
+
+    # Merged sub: the write lands on the target.
+    admin.archive_subcategory(
+        session,
+        _sub(session, "fuel", "gasoline").id,
+        reassign_to_id=_sub(session, "fuel", "ev_charging").id,
+    )
+    cascade._write_outcome(session, txn, outcome("fuel", "gasoline"), needs_review=False)
+    assert txn.subcategory_id == _sub(session, "fuel", "ev_charging").id
+    cascade._write_merchant_map(session, "m one", outcome("fuel", "gasoline"), source="llm")
+    session.flush()
+    mm = session.get(MerchantMap, "m one")
+    assert mm is not None and mm.subcategory_id == _sub(session, "fuel", "ev_charging").id
+
+    # Archived without a target: uncategorized/unplaced, flagged for review; no cache entry.
+    admin.archive_subcategory(session, _sub(session, "utilities", "sewer").id)
+    cascade._write_outcome(session, txn, outcome("utilities", "sewer"), needs_review=False)
+    assert txn.subcategory_id == _sub(session, "others", "uncategorized").id
+    assert (txn.classified_by, txn.needs_review) == ("unplaced", True)
+    cascade._write_merchant_map(session, "m two", outcome("utilities", "sewer"), source="llm")
+    session.flush()
+    assert session.get(MerchantMap, "m two") is None

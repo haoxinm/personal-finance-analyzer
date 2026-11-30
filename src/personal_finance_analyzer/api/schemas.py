@@ -886,12 +886,68 @@ class Subcategory(_Model):
     name: str
     pending: bool
     merged_into: str | None = None
+    # The fields below are always populated. They are declared nullable-with-default only so the
+    # generated TypeScript types stay optional (openapi-typescript makes any non-null default a
+    # required property), which keeps older clients and fixtures that predate them compiling.
+    protected: bool | None = None
+    origin: str | None = None  # seed | user
+    archived: bool | None = None  # archived or merged away (only listed with include_archived)
+    sort_order: int | None = None
 
 
 class Category(_Model):
     key: str
     name: str
     subcategories: list[Subcategory]
+    id: int | None = None
+    sort_order: int | None = None
+    protected: bool | None = None
+    origin: str | None = None  # seed | user
+    archived: bool | None = None  # archived or merged away
+    dynamic: bool | None = None  # accepts store-slug subcategories (online_shopping)
+
+
+class CategoryCreate(_Model):
+    name: str
+    subcategory_names: list[str] | None = None
+
+
+class CategoryUpdate(_Model):
+    name: str | None = None
+
+
+class CategoryReorder(_Model):
+    keys: list[str]
+
+
+class CategoryMergeRequest(_Model):
+    into_key: str
+
+
+class SubcategoryCreate(_Model):
+    name: str
+
+
+class SubcategoryUpdate(_Model):
+    name: str | None = None
+    category_key: str | None = None
+
+
+class SubcategoryImpact(_Model):
+    id: int
+    key: str
+    name: str
+    transactions: int
+    merchant_map: int
+    rules: int
+
+
+class CategoryImpact(_Model):
+    category_key: str
+    transactions: int
+    merchant_map: int
+    rules: int
+    subcategories: list[SubcategoryImpact]
 
 
 class MergeRequest(_Model):

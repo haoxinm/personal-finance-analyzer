@@ -386,6 +386,15 @@ def patch_transaction(
                 status_code=400,
                 detail="category_key and subcategory_key are both required to set either",
             )
+        pair_category = crud.category_by_key(session, category_key)
+        if (
+            pair_category is None
+            or crud.subcategory_by_key(session, pair_category.id, subcategory_key) is None
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"unknown or archived category {category_key}/{subcategory_key}",
+            )
         gateway.apply_user_correction(
             session,
             transaction_id,

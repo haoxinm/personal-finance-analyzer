@@ -1021,28 +1021,46 @@ def delete_rule(session: Session, rule: Rule) -> None:
 
 
 def category_by_key(session: Session, key: str) -> Category | None:
-    return session.execute(select(Category).where(Category.key == key)).scalar_one_or_none()
+    """The *active* category with ``key`` (archived/merged categories are not valid targets)."""
+    return session.execute(
+        select(Category).where(Category.key == key, Category.status == "active")
+    ).scalar_one_or_none()
 
 
 def subcategory_by_key(session: Session, category_id: int, key: str) -> Subcategory | None:
+    """The live (active or pending-approval) subcategory; archived/merged ones are rejected."""
     return session.execute(
-        select(Subcategory).where(Subcategory.category_id == category_id, Subcategory.key == key)
+        select(Subcategory).where(
+            Subcategory.category_id == category_id,
+            Subcategory.key == key,
+            Subcategory.status.in_(("active", "pending_approval")),
+        )
     ).scalar_one_or_none()
 
 
 # --- Taxonomy ----------------------------------------------------------------------------------------
 
 
-def list_categories_with_subcategories(session: Session) -> Sequence[Category]:
-    return session.execute(select(Category).order_by(Category.sort_order)).scalars().all()
+def list_categories_with_subcategories(
+    session: Session, *, include_archived: bool = False
+) -> Sequence[Category]:
+    stmt = select(Category).order_by(Category.sort_order, Category.id)
+    if not include_archived:
+        stmt = stmt.where(Category.status == "active")
+    return session.execute(stmt).scalars().all()
 
 
-def subcategories_for_category(session: Session, category_id: int) -> Sequence[Subcategory]:
-    return (
-        session.execute(select(Subcategory).where(Subcategory.category_id == category_id))
-        .scalars()
-        .all()
+def subcategories_for_category(
+    session: Session, category_id: int, *, include_archived: bool = False
+) -> Sequence[Subcategory]:
+    stmt = (
+        select(Subcategory)
+        .where(Subcategory.category_id == category_id)
+        .order_by(Subcategory.sort_order, Subcategory.id)
     )
+    if not include_archived:
+        stmt = stmt.where(Subcategory.status.in_(("active", "pending_approval")))
+    return session.execute(stmt).scalars().all()
 
 
 def get_subcategory(session: Session, subcategory_id: int) -> Subcategory | None:

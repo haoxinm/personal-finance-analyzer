@@ -1,0 +1,603 @@
+"""User edits to the taxonomy (add, rename, reorder, archive, merge, move).
+
+Every function takes a session, flushes, and never commits (the caller owns the transaction).
+Rows are never deleted: a removed category/subcategory becomes `archived` (optionally with
+`merged_into` pointing at where its data went) or `merged`, so `classifications` audit rows,
+`sync_taxonomy` and `resolve_pair` keep working. Keys are immutable; "rename" changes the label.
+
+Protected rows (`others`, `others/uncategorized`, `others/payments_transfers`, `online_shopping`)
+can be relabelled but never archived, merged or moved: the cascade, the batching fallback, the eval
+harness and the filters refer to them by key.
+
+`remap_subcategory` is THE single place that rewrites data referencing a subcategory when it is
+merged, archived or reassigned. Any new table that stores `subcategory_id`/`category_id` must be
+handled there (see the extension point in that function).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from personal_finance_analyzer.classify.taxonomy import ACTIVE, PENDING, resolve_pair
+from personal_finance_analyzer.core.errors import PfaError
+from personal_finance_analyzer.db.models import (
+    Category,
+    MerchantMap,
+    Rule,
+    Subcategory,
+    Transaction,
+    utcnow_iso,
+)
+
+MAX_LABEL_LENGTH = 60
+_KEY_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
+_LIVE = (ACTIVE, PENDING)
+
+
+class TaxonomyError(PfaError):
+    """Base class for taxonomy edit failures."""
+
+    code = "taxonomy_error"
+
+
+class TaxonomyNotFound(TaxonomyError):
+    code = "taxonomy_not_found"
+
+
+class TaxonomyInvalid(TaxonomyError):
+    """The request is malformed (bad name, duplicate label, wrong key set, ...)."""
+
+    code = "taxonomy_invalid"
+
+
+class TaxonomyConflict(TaxonomyError):
+    """The edit conflicts with current state (protected row, in use without a reassignment
+    target, would leave a category empty, key collision). ``impact`` carries counts when the
+    conflict is about data in use."""
+
+    code = "taxonomy_conflict"
+
+    def __init__(self, message: str, impact: CategoryImpact | SubcategoryImpact | None = None):
+        super().__init__(message)
+        self.impact = impact
+
+
+class TaxonomyProtected(TaxonomyConflict):
+    code = "taxonomy_protected"
+
+
+@dataclass(frozen=True, slots=True)
+class RemapCounts:
+    transactions: int = 0
+    merchant_map: int = 0
+    rules: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.transactions + self.merchant_map + self.rules
+
+
+@dataclass(frozen=True, slots=True)
+class SubcategoryImpact:
+    id: int
+    key: str
+    label: str
+    transactions: int
+    merchant_map: int
+    rules: int
+
+    @property
+    def in_use(self) -> bool:
+        return (self.transactions + self.merchant_map + self.rules) > 0
+
+
+@dataclass(frozen=True, slots=True)
+class CategoryImpact:
+    category_key: str
+    subcategories: tuple[SubcategoryImpact, ...] = field(default_factory=tuple)
+
+    @property
+    def transactions(self) -> int:
+        return sum(s.transactions for s in self.subcategories)
+
+    @property
+    def merchant_map(self) -> int:
+        return sum(s.merchant_map for s in self.subcategories)
+
+    @property
+    def rules(self) -> int:
+        return sum(s.rules for s in self.subcategories)
+
+    @property
+    def in_use(self) -> bool:
+        return any(s.in_use for s in self.subcategories)
+
+
+# --------------------------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------------------------
+
+
+def slugify(label: str) -> str:
+    """`Eating Out!` -> `eating_out`. Falls back to `item` when nothing alphanumeric remains."""
+    slug = re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+    return slug or "item"
+
+
+def _clean_label(raw: str) -> str:
+    label = " ".join(raw.split())
+    if not label:
+        raise TaxonomyInvalid("name must not be empty")
+    if len(label) > MAX_LABEL_LENGTH:
+        raise TaxonomyInvalid(f"name must be at most {MAX_LABEL_LENGTH} characters")
+    if any(ord(ch) < 32 for ch in label):
+        raise TaxonomyInvalid("name contains control characters")
+    return label
+
+
+def _category(session: Session, key: str) -> Category:
+    cat = session.execute(select(Category).where(Category.key == key)).scalar_one_or_none()
+    if cat is None:
+        raise TaxonomyNotFound(f"no category {key!r}")
+    return cat
+
+
+def _active_category(session: Session, key: str) -> Category:
+    cat = _category(session, key)
+    if cat.status != ACTIVE:
+        raise TaxonomyConflict(f"category {key!r} is {cat.status}")
+    return cat
+
+
+def _subcategory(session: Session, sub_id: int) -> Subcategory:
+    sub = session.get(Subcategory, sub_id)
+    if sub is None:
+        raise TaxonomyNotFound(f"no subcategory with id {sub_id}")
+    return sub
+
+
+def _live_subs(session: Session, category_id: int) -> list[Subcategory]:
+    return list(
+        session.execute(
+            select(Subcategory)
+            .where(Subcategory.category_id == category_id, Subcategory.status.in_(_LIVE))
+            .order_by(Subcategory.sort_order, Subcategory.id)
+        ).scalars()
+    )
+
+
+def _unique_category_key(session: Session, label: str) -> str:
+    taken = set(session.execute(select(Category.key)).scalars())
+    base = slugify(label)
+    key, n = base, 2
+    while key in taken:
+        key = f"{base}_{n}"
+        n += 1
+    return key
+
+
+def _unique_sub_key(session: Session, category_id: int, label: str) -> str:
+    taken = set(
+        session.execute(
+            select(Subcategory.key).where(Subcategory.category_id == category_id)
+        ).scalars()
+    )
+    base = slugify(label)
+    key, n = base, 2
+    while key in taken:
+        key = f"{base}_{n}"
+        n += 1
+    return key
+
+
+def _check_category_label_free(
+    session: Session, label: str, *, except_id: int | None = None
+) -> None:
+    for cat in session.execute(select(Category).where(Category.status == ACTIVE)).scalars():
+        if cat.id != except_id and cat.label.casefold() == label.casefold():
+            raise TaxonomyInvalid(f"a category named {cat.label!r} already exists")
+
+
+def _check_sub_label_free(
+    session: Session, category_id: int, label: str, *, except_id: int | None = None
+) -> None:
+    for sub in _live_subs(session, category_id):
+        if sub.id != except_id and sub.label.casefold() == label.casefold():
+            raise TaxonomyInvalid(f"a subcategory named {sub.label!r} already exists here")
+
+
+def _count(session: Session, model: type[Transaction | MerchantMap | Rule], sub_id: int) -> int:
+    return int(
+        session.execute(
+            select(func.count()).select_from(model).where(model.subcategory_id == sub_id)
+        ).scalar_one()
+    )
+
+
+def subcategory_impact(session: Session, sub_id: int) -> SubcategoryImpact:
+    """How much data references one subcategory."""
+    sub = _subcategory(session, sub_id)
+    return SubcategoryImpact(
+        id=sub.id,
+        key=sub.key,
+        label=sub.label,
+        transactions=_count(session, Transaction, sub.id),
+        merchant_map=_count(session, MerchantMap, sub.id),
+        rules=_count(session, Rule, sub.id),
+    )
+
+
+def category_impact(session: Session, category_key: str) -> CategoryImpact:
+    """Per-subcategory usage counts for a category's live subcategories."""
+    cat = _category(session, category_key)
+    return CategoryImpact(
+        category_key=cat.key,
+        subcategories=tuple(subcategory_impact(session, s.id) for s in _live_subs(session, cat.id)),
+    )
+
+
+# --------------------------------------------------------------------------------------------
+# The single remap helper
+# --------------------------------------------------------------------------------------------
+
+
+def remap_subcategory(session: Session, from_sub_id: int, to_sub_id: int) -> RemapCounts:
+    """Rewrite everything that points at ``from_sub_id`` to ``to_sub_id`` (and its category).
+
+    Covers `transactions`, `merchant_map` and `rules`. `classified_by`, `confidence` and
+    `needs_review` are left untouched: a remap follows a category to its new home, it is not a
+    classification decision. Does not change either subcategory's status; callers mark the source
+    `merged`/`archived` themselves. Does not commit.
+
+    EXTENSION POINT: this is the only place other tables get remapped. A table that stores a
+    subcategory/category id (e.g. `category_corrections`) must add its UPDATE below, keeping the
+    same `synchronize_session=False` pattern and adding to `RemapCounts` if worth reporting.
+    """
+    if from_sub_id == to_sub_id:
+        return RemapCounts()
+    target = _subcategory(session, to_sub_id)
+    _subcategory(session, from_sub_id)
+    session.flush()
+    now = utcnow_iso()
+    txns = session.execute(
+        update(Transaction)
+        .where(Transaction.subcategory_id == from_sub_id)
+        .values(subcategory_id=target.id, category_id=target.category_id, updated_at=now)
+        .execution_options(synchronize_session=False)
+    ).rowcount  # type: ignore[attr-defined]
+    maps = session.execute(
+        update(MerchantMap)
+        .where(MerchantMap.subcategory_id == from_sub_id)
+        .values(subcategory_id=target.id, category_id=target.category_id, updated_at=now)
+        .execution_options(synchronize_session=False)
+    ).rowcount  # type: ignore[attr-defined]
+    rules = session.execute(
+        update(Rule)
+        .where(Rule.subcategory_id == from_sub_id)
+        .values(subcategory_id=target.id, category_id=target.category_id)
+        .execution_options(synchronize_session=False)
+    ).rowcount  # type: ignore[attr-defined]
+    # <-- extension point: add further tables here (category_corrections, ...).
+    session.expire_all()
+    return RemapCounts(transactions=txns, merchant_map=maps, rules=rules)
+
+
+def _reparent(session: Session, sub: Subcategory, new_category_id: int) -> None:
+    """Move ``sub`` (same id) under another category, keeping every referencing row consistent."""
+    session.flush()
+    sub.category_id = new_category_id
+    session.flush()
+    now = utcnow_iso()
+    for model, extra in (
+        (Transaction, {"updated_at": now}),
+        (MerchantMap, {"updated_at": now}),
+        (Rule, {}),
+    ):
+        session.execute(
+            update(model)
+            .where(model.subcategory_id == sub.id)
+            .values(category_id=new_category_id, **extra)
+            .execution_options(synchronize_session=False)
+        )
+    # <-- extension point: also re-point category_id of tables that denormalize it.
+    session.expire_all()
+
+
+def _resolve_target(
+    session: Session, category_key: str, subcategory_key: str, *, exclude_category_id: int | None
+) -> Subcategory:
+    pair = resolve_pair(session, category_key, subcategory_key)
+    if pair is None:
+        raise TaxonomyInvalid(f"unknown reassignment target {category_key}/{subcategory_key}")
+    category, sub = pair
+    if exclude_category_id is not None and category.id == exclude_category_id:
+        raise TaxonomyInvalid("reassignment target must be in a different category")
+    return sub
+
+
+# --------------------------------------------------------------------------------------------
+# Categories
+# --------------------------------------------------------------------------------------------
+
+
+def create_category(
+    session: Session, name: str, subcategory_names: list[str] | None = None
+) -> Category:
+    """Add a user category with its subcategories (default: one `General`)."""
+    label = _clean_label(name)
+    _check_category_label_free(session, label)
+    sub_labels = [_clean_label(n) for n in (subcategory_names or [])] or ["General"]
+    if len({s.casefold() for s in sub_labels}) != len(sub_labels):
+        raise TaxonomyInvalid("subcategory names must be unique")
+    next_order = int(session.execute(select(func.max(Category.sort_order))).scalar() or -1) + 1
+    cat = Category(
+        key=_unique_category_key(session, label),
+        label=label,
+        sort_order=next_order,
+        status=ACTIVE,
+        origin="user",
+        protected=False,
+        dynamic_subcategories=False,
+    )
+    session.add(cat)
+    session.flush()
+    for order, sub_label in enumerate(sub_labels):
+        session.add(
+            Subcategory(
+                category_id=cat.id,
+                key=_unique_sub_key(session, cat.id, sub_label),
+                label=sub_label,
+                origin="user",
+                sort_order=order,
+            )
+        )
+        session.flush()
+    return cat
+
+
+def update_category(session: Session, category_key: str, *, name: str | None = None) -> Category:
+    """Rename a category (label only; the key never changes). Allowed on protected rows."""
+    cat = _category(session, category_key)
+    if name is not None:
+        label = _clean_label(name)
+        if cat.status == ACTIVE:
+            _check_category_label_free(session, label, except_id=cat.id)
+        cat.label = label
+    session.flush()
+    return cat
+
+
+def reorder_categories(session: Session, keys: list[str]) -> list[Category]:
+    """Set the display order; ``keys`` must be exactly the active category keys."""
+    active = {
+        c.key: c
+        for c in session.execute(select(Category).where(Category.status == ACTIVE)).scalars()
+    }
+    if len(set(keys)) != len(keys) or set(keys) != set(active):
+        raise TaxonomyInvalid("keys must list every active category exactly once")
+    for order, key in enumerate(keys):
+        active[key].sort_order = order
+    session.flush()
+    return [active[k] for k in keys]
+
+
+def archive_category(
+    session: Session,
+    category_key: str,
+    *,
+    reassign_category: str | None = None,
+    reassign_subcategory: str | None = None,
+) -> Category:
+    """Archive a category. If any of its subcategories is in use, a reassignment target
+    (``reassign_category``/``reassign_subcategory``) is required: all its data moves there.
+
+    Raises:
+        TaxonomyProtected: the category is protected.
+        TaxonomyConflict: in use without a target, or it is the last active category.
+    """
+    cat = _active_category(session, category_key)
+    if cat.protected:
+        raise TaxonomyProtected(f"category {category_key!r} is protected")
+    impact = category_impact(session, category_key)
+    target: Subcategory | None = None
+    if reassign_category is not None or reassign_subcategory is not None:
+        if reassign_category is None or reassign_subcategory is None:
+            raise TaxonomyInvalid("reassign_category and reassign_subcategory go together")
+        target = _resolve_target(
+            session, reassign_category, reassign_subcategory, exclude_category_id=cat.id
+        )
+    elif impact.in_use:
+        raise TaxonomyConflict(
+            f"category {category_key!r} is in use; choose where its data should go", impact
+        )
+    other_active = session.execute(
+        select(func.count())
+        .select_from(Category)
+        .where(Category.status == ACTIVE, Category.id != cat.id)
+    ).scalar_one()
+    if other_active == 0:
+        raise TaxonomyConflict("cannot archive the last active category")
+
+    for sub in _live_subs(session, cat.id):
+        if target is not None:
+            remap_subcategory(session, sub.id, target.id)
+            sub.merged_into = target.id
+        sub.status = "archived"
+    cat.status = "archived"
+    if target is not None:
+        cat.merged_into = target.category_id
+    session.flush()
+    return cat
+
+
+def merge_category(session: Session, category_key: str, into_key: str) -> Category:
+    """Merge category ``category_key`` into ``into_key``.
+
+    Each live subcategory moves under the target category; one whose key already exists there
+    is remapped into that subcategory instead. The source becomes `merged` with `merged_into`.
+    """
+    if category_key == into_key:
+        raise TaxonomyInvalid("cannot merge a category into itself")
+    source = _active_category(session, category_key)
+    if source.protected:
+        raise TaxonomyProtected(f"category {category_key!r} is protected")
+    target = _active_category(session, into_key)
+
+    target_rows = {
+        s.key: s
+        for s in session.execute(
+            select(Subcategory).where(Subcategory.category_id == target.id)
+        ).scalars()
+    }
+    next_order = max((s.sort_order for s in target_rows.values()), default=-1) + 1
+    for sub in _live_subs(session, source.id):
+        clash = target_rows.get(sub.key)
+        if clash is None:
+            _reparent(session, sub, target.id)
+            sub.sort_order = next_order
+            next_order += 1
+        elif clash.status in _LIVE:
+            remap_subcategory(session, sub.id, clash.id)
+            sub.status = "merged"
+            sub.merged_into = clash.id
+        else:
+            raise TaxonomyConflict(
+                f"{into_key!r} already has an {clash.status} subcategory with key {sub.key!r}"
+            )
+    source.status = "merged"
+    source.merged_into = target.id
+    session.flush()
+    return source
+
+
+# --------------------------------------------------------------------------------------------
+# Subcategories
+# --------------------------------------------------------------------------------------------
+
+
+def create_subcategory(session: Session, category_key: str, name: str) -> Subcategory:
+    cat = _active_category(session, category_key)
+    label = _clean_label(name)
+    _check_sub_label_free(session, cat.id, label)
+    next_order = (
+        int(
+            session.execute(
+                select(func.max(Subcategory.sort_order)).where(Subcategory.category_id == cat.id)
+            ).scalar()
+            or -1
+        )
+        + 1
+    )
+    sub = Subcategory(
+        category_id=cat.id,
+        key=_unique_sub_key(session, cat.id, label),
+        label=label,
+        origin="user",
+        sort_order=next_order,
+    )
+    session.add(sub)
+    session.flush()
+    return sub
+
+
+def update_subcategory(
+    session: Session,
+    subcategory_id: int,
+    *,
+    name: str | None = None,
+    category_key: str | None = None,
+) -> Subcategory:
+    """Rename a subcategory and/or move it to another category.
+
+    A move keeps the row (same id, so data follows) and leaves a `merged` tombstone with the old
+    key in the old category so `resolve_pair` and `sync_taxonomy` keep treating the old pair as
+    taken. Protected subcategories can be renamed but not moved.
+    """
+    sub = _subcategory(session, subcategory_id)
+    if sub.status not in _LIVE:
+        raise TaxonomyConflict(f"subcategory {sub.key!r} is {sub.status}")
+    if name is not None:
+        label = _clean_label(name)
+        _check_sub_label_free(session, sub.category_id, label, except_id=sub.id)
+        sub.label = label
+    if category_key is not None:
+        target = _active_category(session, category_key)
+        if target.id != sub.category_id:
+            if sub.protected:
+                raise TaxonomyProtected(f"subcategory {sub.key!r} is protected")
+            if len(_live_subs(session, sub.category_id)) <= 1:
+                raise TaxonomyConflict("cannot move the last subcategory out of a category")
+            clash = session.execute(
+                select(Subcategory).where(
+                    Subcategory.category_id == target.id, Subcategory.key == sub.key
+                )
+            ).scalar_one_or_none()
+            if clash is not None:
+                raise TaxonomyConflict(
+                    f"{category_key!r} already has a subcategory with key {sub.key!r}"
+                )
+            _check_sub_label_free(session, target.id, sub.label, except_id=sub.id)
+            old = (sub.category_id, sub.label, sub.origin, sub.sort_order)
+            max_order = session.execute(
+                select(func.max(Subcategory.sort_order)).where(Subcategory.category_id == target.id)
+            ).scalar()
+            _reparent(session, sub, target.id)
+            sub.sort_order = int(max_order if max_order is not None else -1) + 1
+            session.add(
+                Subcategory(
+                    category_id=old[0],
+                    key=sub.key,
+                    label=old[1],
+                    origin=old[2],
+                    status="merged",
+                    merged_into=sub.id,
+                    sort_order=old[3],
+                )
+            )
+    session.flush()
+    return sub
+
+
+def archive_subcategory(
+    session: Session, subcategory_id: int, *, reassign_to_id: int | None = None
+) -> Subcategory:
+    """Archive a subcategory, moving its data to ``reassign_to_id`` when given (required if the
+    subcategory is in use).
+
+    Raises:
+        TaxonomyProtected: the subcategory is protected.
+        TaxonomyConflict: in use without a target, or it is the category's last live subcategory.
+    """
+    sub = _subcategory(session, subcategory_id)
+    if sub.status not in _LIVE:
+        raise TaxonomyConflict(f"subcategory {sub.key!r} is already {sub.status}")
+    if sub.protected:
+        raise TaxonomyProtected(f"subcategory {sub.key!r} is protected")
+    if len(_live_subs(session, sub.category_id)) <= 1:
+        raise TaxonomyConflict("cannot archive the last subcategory of a category")
+    impact = subcategory_impact(session, sub.id)
+    target: Subcategory | None = None
+    if reassign_to_id is not None:
+        target = _subcategory(session, reassign_to_id)
+        if target.id == sub.id:
+            raise TaxonomyInvalid("reassignment target must differ from the subcategory")
+        if target.status not in _LIVE:
+            raise TaxonomyInvalid("reassignment target is not active")
+        target_category = session.get(Category, target.category_id)
+        if target_category is None or target_category.status != ACTIVE:
+            raise TaxonomyInvalid("reassignment target's category is not active")
+    elif impact.in_use:
+        raise TaxonomyConflict(
+            f"subcategory {sub.key!r} is in use; choose where its data should go",
+            impact,
+        )
+    if target is not None:
+        remap_subcategory(session, sub.id, target.id)
+        sub.merged_into = target.id
+    sub.status = "archived"
+    session.flush()
+    return sub
