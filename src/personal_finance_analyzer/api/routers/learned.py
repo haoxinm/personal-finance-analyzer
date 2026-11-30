@@ -50,7 +50,7 @@ def list_learned(
     ]
 
 
-@router.delete("/learned/{merchant_key}", status_code=204, response_class=Response)
+@router.delete("/learned/{merchant_key:path}", status_code=204, response_class=Response)
 def forget_learned_merchant(merchant_key: str, session: SessionDep) -> Response:
     """Forget what was learned about a merchant. Transactions already filed from it keep their
     category (and `classified_by='learned'`); only future runs stop using it. `404` when nothing
@@ -62,7 +62,7 @@ def forget_learned_merchant(merchant_key: str, session: SessionDep) -> Response:
     return Response(status_code=204)
 
 
-@router.post("/learned/{merchant_key}/promote", response_model=schemas.LearnedPromoteResponse)
+@router.post("/learned/{merchant_key:path}/promote", response_model=schemas.LearnedPromoteResponse)
 def promote_learned_merchant(
     merchant_key: str, session: SessionDep, settings: SettingsDep
 ) -> schemas.LearnedPromoteResponse:

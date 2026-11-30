@@ -212,7 +212,7 @@ def approve_subcategory(subcategory_id: int, session: SessionDep) -> schemas.Sub
     sub = crud.get_subcategory(session, subcategory_id)
     if sub is None:
         raise HTTPException(status_code=404, detail="subcategory not found")
-    gateway.approve_subcategory(session, subcategory_id)
+    _run(session, lambda: gateway.approve_subcategory(session, subcategory_id))
     session.commit()
     session.refresh(sub)
     return _subcategory_schema(sub)
@@ -225,7 +225,7 @@ def merge_subcategory(
     sub = crud.get_subcategory(session, subcategory_id)
     if sub is None:
         raise HTTPException(status_code=404, detail="subcategory not found")
-    gateway.merge_subcategory(session, subcategory_id, into_id=body.into_id)
+    _run(session, lambda: gateway.merge_subcategory(session, subcategory_id, into_id=body.into_id))
     session.commit()
     session.refresh(sub)
     return _subcategory_schema(sub)

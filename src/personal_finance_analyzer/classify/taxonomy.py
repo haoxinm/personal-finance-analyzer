@@ -288,20 +288,21 @@ def resolve_pair(
     ).scalar_one_or_none()
     if category is None:
         return None
-    sub = session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == subcategory_key
-        )
-    ).scalar_one_or_none()
-    if sub is None and category.status == "merged" and category.merged_into is not None:
-        target_category = session.get(Category, category.merged_into)
-        if target_category is None:
-            return None
+    sub: Subcategory | None = None
+    current: Category | None = category
+    category_hops = 0
+    while current is not None:
         sub = session.execute(
             select(Subcategory).where(
-                Subcategory.category_id == target_category.id, Subcategory.key == subcategory_key
+                Subcategory.category_id == current.id, Subcategory.key == subcategory_key
             )
         ).scalar_one_or_none()
+        if sub is not None or current.status != "merged" or current.merged_into is None:
+            break
+        category_hops += 1
+        if category_hops > _MAX_MERGE_HOPS:
+            return None
+        current = session.get(Category, current.merged_into)
     hops = 0
     while sub is not None and sub.status in ("merged", "archived") and sub.merged_into is not None:
         hops += 1

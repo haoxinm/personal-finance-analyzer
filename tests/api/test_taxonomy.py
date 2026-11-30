@@ -241,3 +241,26 @@ def test_rules_and_transactions_reject_archived_pairs(client: TestClient, sessio
         },
     )
     assert again.status_code == 400
+
+
+def test_merge_endpoint_maps_errors_to_4xx(client: TestClient, session: Session) -> None:
+    solo = gateway.create_category(session, "Solo4", None)
+    only = (
+        session.execute(select(Subcategory).join(Category).where(Category.key == solo.key))
+        .scalars()
+        .first()
+    )
+    assert only is not None
+    target = session.execute(
+        select(Subcategory)
+        .join(Category)
+        .where(Category.key == "fuel", Subcategory.key == "gasoline")
+    ).scalar_one()
+    session.commit()
+    resp = client.post(f"/api/taxonomy/subcategories/{only.id}/merge", json={"into_id": target.id})
+    assert resp.status_code == 409
+    resp = client.post(f"/api/taxonomy/subcategories/{only.id}/merge", json={"into_id": 999_999})
+    assert resp.status_code == 404
+    resp = client.post(f"/api/taxonomy/subcategories/{target.id}/approve")
+    assert resp.status_code == 409
+    assert client.post("/api/taxonomy/subcategories/999999/approve").status_code == 404

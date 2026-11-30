@@ -102,3 +102,23 @@ def test_a_fresh_database_already_has_the_columns(tmp_path: Path) -> None:
     command.upgrade(build_alembic_config(f"sqlite:///{db}"), "head")
     assert set(_CATEGORY_COLUMNS) <= set(_columns(db, "categories"))
     assert set(_SUB_COLUMNS) <= set(_columns(db, "subcategories"))
+
+
+def test_down_then_up_rederives_merged_category_status(tmp_path: Path) -> None:
+    url, db = _legacy_database(tmp_path)
+    config = build_alembic_config(url)
+    command.upgrade(config, "head")
+    con = sqlite3.connect(db)
+    try:
+        con.execute("UPDATE categories SET status = 'merged', merged_into = 1 WHERE id = 3")
+        con.commit()
+    finally:
+        con.close()
+    command.downgrade(config, _PREVIOUS)
+    command.upgrade(config, "head")
+    con = sqlite3.connect(db)
+    try:
+        rows = dict(con.execute("SELECT key, status FROM categories").fetchall())
+    finally:
+        con.close()
+    assert rows == {"others": "active", "online_shopping": "active", "travel": "merged"}
