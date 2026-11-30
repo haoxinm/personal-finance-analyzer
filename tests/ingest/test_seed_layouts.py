@@ -268,3 +268,36 @@ def test_centered_description_header_keeps_full_descriptions(
     ]
     generic = generic_table.parse(doc)
     assert [t.description for t in generic.transactions] == expected
+
+
+# --------------------------------------------------------------------------------------------
+# Layout I: geometry of a real printed statement (stacked header, tight columns, `$ -12.12`)
+# --------------------------------------------------------------------------------------------
+
+
+def test_i_detects_stacked_header_with_tight_columns() -> None:
+    for variant in ("normal", "refund_and_payment"):
+        assert layout_i_credit.parser.detect(_doc("layout_i_credit", variant)) >= 0.8
+
+
+def test_i_negative_amount_with_sign_after_the_dollar_sign() -> None:
+    txns = layout_i_credit.parser.parse(_doc("layout_i_credit", "refund_and_payment")).transactions
+    payment = next(t for t in txns if t.description.startswith("DIRECTPAY"))
+    assert payment.amount_minor == -50000
+    assert payment.posted_date.isoformat() == "2026-10-12"
+
+
+def test_i_category_wider_than_its_label_is_kept_whole() -> None:
+    txns = layout_i_credit.parser.parse(_doc("layout_i_credit", "refund_and_payment")).transactions
+    payment = next(t for t in txns if t.description.startswith("DIRECTPAY"))
+    assert payment.issuer_category == "Payments and Credits"
+
+
+def test_i_pointer_line_is_not_part_of_the_description() -> None:
+    txns = layout_i_credit.parser.parse(_doc("layout_i_credit", "refund_and_payment")).transactions
+    assert [t.description for t in txns if "SEE DETAILS" in t.description] == []
+
+
+def test_i_fine_print_after_the_table_is_not_a_row() -> None:
+    parsed = layout_i_credit.parser.parse(_doc("layout_i_credit", "normal"))
+    assert len(parsed.transactions) == 4
