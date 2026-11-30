@@ -619,7 +619,8 @@ export interface paths {
          * Undo Review
          * @description Reverse one accept (or one rule application) from its undo token. `restored` is how many
          *     transactions went back; `skipped` lists the ones left alone because they changed afterwards,
-         *     and `rule_skipped` says the accept's rule was left alone for the same reason.
+         *     `rule_skipped` says the accept's rule was left alone for the same reason, `taxonomy_skipped` lists
+         *     rows whose old subcategory was archived (not restored), `remapped` rows moved to a merge target.
          */
         post: operations["undo_review_api_review_undo_post"];
         delete?: never;
@@ -654,7 +655,8 @@ export interface paths {
         };
         /**
          * Preview Classify
-         * @description The exact CSV the next run would send (A5), decoded back into rows. No network call.
+         * @description The exact CSV the next run would send (A5), decoded back into rows, each carrying the system
+         *     prompt (taxonomy keys and labels) that goes with it. No network call.
          */
         get: operations["preview_classify_api_classify_preview_get"];
         put?: never;
@@ -2611,6 +2613,11 @@ export interface components {
             merchant_key: string;
             /** Description Clean */
             description_clean: string;
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt: string;
         };
         /** ClassifyRunRequest */
         ClassifyRunRequest: {
@@ -3825,6 +3832,10 @@ export interface components {
              * @default false
              */
             rule_skipped: boolean;
+            /** Taxonomy Skipped */
+            taxonomy_skipped?: number[];
+            /** Remapped */
+            remapped?: number[];
         };
         /** Rule */
         Rule: {

@@ -17,12 +17,14 @@ handled there (see the extension point in that function).
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.classify import learning
+from personal_finance_analyzer.classify.llm.egress import matches_forbidden
 from personal_finance_analyzer.classify.taxonomy import ACTIVE, PENDING, resolve_pair
 from personal_finance_analyzer.core.errors import PfaError
 from personal_finance_analyzer.db.models import (
@@ -136,14 +138,30 @@ def slugify(label: str) -> str:
     return slug or "item"
 
 
+def _strip_invisible(text: str) -> str:
+    """Drop Unicode format characters (category Cf: zero-width, bidi marks and overrides, ...)."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
 def _clean_label(raw: str) -> str:
-    label = " ".join(raw.split())
+    """Validate and normalise a user-authored name.
+
+    Labels are sent to the LLM provider in the classification prompt (I1), so besides length and
+    control characters this NFKC-normalises (folding look-alike digits and `@`), strips format and
+    bidi characters, and rejects anything matching the egress `FORBIDDEN` patterns.
+    """
+    label = " ".join(_strip_invisible(unicodedata.normalize("NFKC", raw)).split())
     if not label:
         raise TaxonomyInvalid("name must not be empty")
     if len(label) > MAX_LABEL_LENGTH:
         raise TaxonomyInvalid(f"name must be at most {MAX_LABEL_LENGTH} characters")
-    if any(ord(ch) < 32 for ch in label):
+    if any(unicodedata.category(ch) in ("Cc", "Cs", "Co") for ch in label):
         raise TaxonomyInvalid("name contains control characters")
+    if matches_forbidden(label):
+        raise TaxonomyInvalid(
+            "name looks like personal data (an account number, email, phone, amount or date); "
+            "category names are sent to your LLM provider"
+        )
     return label
 
 

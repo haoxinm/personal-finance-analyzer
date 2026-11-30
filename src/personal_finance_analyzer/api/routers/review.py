@@ -91,7 +91,8 @@ def undo_review(
 ) -> schemas.ReviewUndoResponse:
     """Reverse one accept (or one rule application) from its undo token. `restored` is how many
     transactions went back; `skipped` lists the ones left alone because they changed afterwards,
-    and `rule_skipped` says the accept's rule was left alone for the same reason."""
+    `rule_skipped` says the accept's rule was left alone for the same reason, `taxonomy_skipped` lists
+    rows whose old subcategory was archived (not restored), `remapped` rows moved to a merge target."""
     try:
         result = cascade.undo_accept(
             session, undo_token_from_schema(body), learning=settings.classify
@@ -104,4 +105,6 @@ def undo_review(
         restored=len(result.restored),
         skipped=list(result.skipped),
         rule_skipped=result.rule_skipped,
+        taxonomy_skipped=list(result.taxonomy_skipped),
+        remapped=list(result.remapped),
     )

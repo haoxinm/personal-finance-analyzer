@@ -15,6 +15,8 @@ from personal_finance_analyzer.api.deps import (
     SettingsDep,
 )
 from personal_finance_analyzer.api.services import crud, gateway
+from personal_finance_analyzer.classify.llm.egress import system_prompt_for
+from personal_finance_analyzer.classify.taxonomy import load_snapshot
 from personal_finance_analyzer.core.types import USER_CLASSIFIED
 from personal_finance_analyzer.db.models import Transaction
 from personal_finance_analyzer.jobs.runner import JobProgress
@@ -79,7 +81,8 @@ def preview_classify(
     user_id: int | None = None,
     statement_id: int | None = None,
 ) -> list[schemas.ClassifyPreviewRow]:
-    """The exact CSV the next run would send (A5), decoded back into rows. No network call."""
+    """The exact CSV the next run would send (A5), decoded back into rows, each carrying the system
+    prompt (taxonomy keys and labels) that goes with it. No network call."""
     stmt = select(Transaction.id, Transaction.merchant_key, Transaction.description_clean).where(
         crud.unclassified_clause()
     )
@@ -93,8 +96,12 @@ def preview_classify(
         return []
     # Validates the payload is egress-safe.
     gateway.preview_egress(session, transaction_ids, learning=settings.classify)
+    system_prompt = system_prompt_for(load_snapshot(session))
     return [
-        schemas.ClassifyPreviewRow(merchant_key=row[1], description_clean=row[2]) for row in rows
+        schemas.ClassifyPreviewRow(
+            merchant_key=row[1], description_clean=row[2], system_prompt=system_prompt
+        )
+        for row in rows
     ]
 
 

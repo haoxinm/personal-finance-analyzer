@@ -273,7 +273,8 @@ def test_request_sha256_is_deterministic_for_same_descriptions(fake: FakeLLM) ->
     assert r1.request_sha256 == r2.request_sha256
 
     payload = egress.build_csv([(1, "A"), (2, "B")])
-    assert r1.request_sha256 == hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    assert r1.request_sha256 == egress.request_fingerprint(egress.system_prompt_for(SEED), payload)
+    assert r1.request_sha256 != hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def test_egress_violation_blocks_before_any_request(fake: FakeLLM) -> None:

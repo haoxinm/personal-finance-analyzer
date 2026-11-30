@@ -168,7 +168,7 @@ def test_reassign_calls_gateway(
     calls: list[tuple[int, int]] = []
 
     def fake_reassign(
-        db_session: Session, stmt_id: int, *, user_id: int, account_id: int
+        db_session: Session, stmt_id: int, *, user_id: int, account_id: int, **_: object
     ) -> tuple[int, int]:
         calls.append((user_id, account_id))
         return (2, 0)

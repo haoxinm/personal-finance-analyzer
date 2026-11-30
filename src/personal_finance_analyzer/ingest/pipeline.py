@@ -48,8 +48,9 @@ from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from personal_finance_analyzer.classify import learning as learning_mod
 from personal_finance_analyzer.classify.kinds import is_spend, resolve_kind
-from personal_finance_analyzer.config import Settings, load_settings
+from personal_finance_analyzer.config import ClassifyConfig, Settings, load_settings
 from personal_finance_analyzer.core import documents as docs
 from personal_finance_analyzer.core.errors import (
     EmptyReparseError,
@@ -70,6 +71,7 @@ from personal_finance_analyzer.core.types import (
 from personal_finance_analyzer.db import documents as doc_files
 from personal_finance_analyzer.db.models import (
     Account,
+    CategoryCorrection,
     Issuer,
     LayoutSpec,
     Statement,
@@ -1567,6 +1569,7 @@ def reparse(
     discard_edits: bool = False,
     allow_empty: bool = False,
     flip_sign: bool | None = None,
+    learning: ClassifyConfig | None = None,
 ) -> ImportResult:
     """Re-run a *previously confirmed* statement with a different extractor, rebuilding its rows
     (the API surface's ``POST /api/statements/{id}/reparse``).
@@ -1701,7 +1704,9 @@ def reparse(
         absorb=False,  # after the hand edits are back (below)
         manual_baseline=baseline,
     )
-    restored, unmatched = _restore_user_edits(session, statement.id, account.id, kept_edits)
+    restored, unmatched = _restore_user_edits(
+        session, statement.id, account.id, kept_edits, learning
+    )
     absorbed = 0
     if statement.account_id != account.id and statement.account_id is not None:
         # The new parse resolved another account: the hand-added rows follow the statement.
@@ -1796,6 +1801,10 @@ class _UserEdit:
     twin_count: int = 1
     #: The user excluded the row from totals.
     excluded: bool = False
+    #: The learned-category event the row had (`category_corrections`, which goes away with the
+    #: row): when it was recorded and what the row was classified by before. None = no event.
+    vote_created_at: str | None = None
+    vote_prior_classified_by: str | None = None
 
 
 def _user_edit_of(txn: Transaction) -> _UserEdit:
@@ -1888,6 +1897,56 @@ def _apply_user_edit(txn: Transaction, edit: _UserEdit) -> None:
 _MACHINE_NOTES_PREFIX = '{"transfer_pair_id"'
 
 
+def _with_vote(session: Session, txn: Transaction, edit: _UserEdit) -> _UserEdit:
+    """`edit` carrying the learned-category event `txn` has now, so it can be re-recorded once the
+    row is rebuilt (the event is deleted with the row)."""
+    if not edit.locked:
+        return edit
+    event = session.execute(
+        select(CategoryCorrection).where(CategoryCorrection.transaction_id == txn.id)
+    ).scalar_one_or_none()
+    if event is None:
+        return edit
+    remembered = replace(
+        edit,
+        vote_created_at=event.created_at,
+        vote_prior_classified_by=event.prior_classified_by,
+    )
+    # The row's deletion cascades to the event in the database; drop the now-stale object so a
+    # re-recorded event (which may reuse the id) cannot collide with it in the identity map.
+    session.expunge(event)
+    return remembered
+
+
+def _restore_vote(
+    session: Session, txn: Transaction, edit: _UserEdit, learning: ClassifyConfig | None
+) -> None:
+    """Re-record the learned-category event a restored hand edit had, under the same rules as
+    `learning.record_correction` (it may decline), keeping the original timestamp so the vote's
+    day is unchanged. No event is invented for an edit that never had one."""
+    if (
+        edit.vote_created_at is None
+        or not edit.locked
+        or txn.classified_by != USER_CLASSIFIED
+        or txn.category_id is None
+        or txn.subcategory_id is None
+    ):
+        return
+    written = learning_mod.record_correction(
+        session,
+        txn,
+        category_id=txn.category_id,
+        subcategory_id=txn.subcategory_id,
+        prior_classified_by=edit.vote_prior_classified_by,
+        learning=learning,
+    )
+    if written:
+        event = session.execute(
+            select(CategoryCorrection).where(CategoryCorrection.transaction_id == txn.id)
+        ).scalar_one()
+        event.created_at = edit.vote_created_at
+
+
 def _user_edits_of_statement(
     session: Session, statement_id: int, *, negate: bool = False
 ) -> list[_UserEdit]:
@@ -1942,12 +2001,16 @@ def _user_edits_of_statement(
             edit = replace(edit, amount_minor=-edit.amount_minor, dedupe_hash=flipped_hash[txn.id])
         if not has_user_note:
             edit = replace(edit, notes=None)
-        edits.append(replace(edit, twin_count=twins[twin_key(txn)]))
+        edits.append(replace(_with_vote(session, txn, edit), twin_count=twins[twin_key(txn)]))
     return edits
 
 
 def _restore_user_edits(
-    session: Session, statement_id: int, account_id: int, edits: list[_UserEdit]
+    session: Session,
+    statement_id: int,
+    account_id: int,
+    edits: list[_UserEdit],
+    learning: ClassifyConfig | None = None,
 ) -> tuple[int, int]:
     """Put each remembered hand edit back on a rebuilt row, never guessing between candidates.
     Returns ``(restored, unmatched)``; an unmatched edit is dropped (its old row is gone).
@@ -2009,6 +2072,7 @@ def _restore_user_edits(
             continue  # the row already carries an edit of its own (another statement's twin)
         claimed.add(match.id)
         _apply_user_edit(match, edit)
+        _restore_vote(session, match, edit, learning)
         restored += 1
 
     def identity(txn: Transaction | _UserEdit) -> tuple[str, int, str]:
@@ -2027,6 +2091,7 @@ def _restore_user_edits(
         if len(group) == 1 and len(candidates) == 1:
             claimed.add(candidates[0].id)
             _apply_user_edit(candidates[0], group[0])
+            _restore_vote(session, candidates[0], group[0], learning)
             restored += 1
 
     session.flush()
@@ -2034,7 +2099,12 @@ def _restore_user_edits(
 
 
 def reassign(
-    session: Session, statement_id: int, *, user_id: int, account_id: int
+    session: Session,
+    statement_id: int,
+    *,
+    user_id: int,
+    account_id: int,
+    learning: ClassifyConfig | None = None,
 ) -> tuple[int, int]:
     """Move a statement (and its transactions) to a different account/user, recomputing
     `dedupe_hash` for every row (D4, §3.5).
@@ -2121,7 +2191,9 @@ def reassign(
                         handed = replace(handed, fix_amount_minor=None)
                     if survivor.orig_description_clean is not None:
                         handed = replace(handed, fix_description_clean=None)
+                    handed = _with_vote(session, txn, handed)
                     _apply_user_edit(survivor, handed)
+                    _restore_vote(session, survivor, handed, learning)
             session.delete(txn)
             duplicates_deleted += 1
             continue

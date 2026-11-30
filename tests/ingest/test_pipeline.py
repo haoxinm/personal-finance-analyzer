@@ -1158,3 +1158,50 @@ def test_an_overlapping_import_still_skips_a_corrected_row(
     assert r2.inserted == 1 and r2.skipped_duplicates == 3
     session.expire_all()
     assert session.query(Transaction).filter_by(description_raw="COFFEE SHOP").count() == 1
+
+
+def test_reparse_re_records_the_learned_vote_of_a_restored_edit(
+    session: Session, tmp_path: Path
+) -> None:
+    from sqlalchemy import select
+
+    from personal_finance_analyzer.db.models import CategoryCorrection
+
+    statement_id, _user = _import_three_rows(session, tmp_path, "vote")
+    coffee = _rows(session, statement_id)["COFFEE SHOP"]
+    _edit_by_hand(session, coffee, "travel", "hotels")
+    old = session.execute(select(CategoryCorrection)).scalar_one()
+    old.created_at = "2026-01-02T03:04:05+00:00"
+    session.commit()
+    old_created, old_prior = old.created_at, old.prior_classified_by
+
+    pipeline.reparse(session, statement_id, parser_id="generic_table", layout_spec_id=None)
+    session.commit()
+
+    rebuilt = _rows(session, statement_id)["COFFEE SHOP"]
+    event = session.execute(select(CategoryCorrection)).scalar_one()
+    assert event.transaction_id == rebuilt.id
+    assert (event.category_id, event.subcategory_id) == (
+        rebuilt.category_id,
+        rebuilt.subcategory_id,
+    )
+    assert event.created_at == old_created  # the vote keeps its day
+    assert event.prior_classified_by == old_prior
+
+
+def test_reparse_does_not_invent_a_vote_for_an_edit_that_had_none(
+    session: Session, tmp_path: Path
+) -> None:
+    from sqlalchemy import func, select
+
+    from personal_finance_analyzer.db.models import CategoryCorrection
+
+    statement_id, _user = _import_three_rows(session, tmp_path, "novote")
+    _edit_by_hand(session, _rows(session, statement_id)["COFFEE SHOP"], "travel", "hotels")
+    session.execute(CategoryCorrection.__table__.delete())
+    session.commit()
+
+    pipeline.reparse(session, statement_id, parser_id="generic_table", layout_spec_id=None)
+    session.commit()
+    count = session.execute(select(func.count()).select_from(CategoryCorrection)).scalar_one()
+    assert count == 0

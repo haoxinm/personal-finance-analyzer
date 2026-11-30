@@ -176,6 +176,8 @@ def test_prompt_sends_only_keys_and_labels(session: Session) -> None:
     # One line per category in the taxonomy block, whatever the label contains.
     block = prompt.split("TAXONOMY", 1)[1].strip().splitlines()[1:]
     assert len(block) == len(snap.categories)
+    pets = next(line for line in block if line.startswith("- pets "))
+    assert pets == "- pets (Pets): vet (Vet)"
 
 
 def test_label_with_newline_cannot_add_prompt_lines(session: Session) -> None:
