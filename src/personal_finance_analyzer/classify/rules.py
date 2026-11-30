@@ -29,9 +29,13 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from personal_finance_analyzer.classify.taxonomy import CATEGORY_KEYS, subcategories_for
+from personal_finance_analyzer.classify.taxonomy import (
+    CATEGORY_KEYS,
+    resolve_pair,
+    subcategories_for,
+)
 from personal_finance_analyzer.core.errors import ConfigError
-from personal_finance_analyzer.db.models import Category, Rule, Subcategory
+from personal_finance_analyzer.db.models import Rule
 from personal_finance_analyzer.ingest.normalize import normalize
 
 _BUILTIN_RULES_RESOURCE = "builtin_rules.yaml"
@@ -164,10 +168,11 @@ BUILTIN_RULES: tuple[BuiltinRuleDef, ...] = load_builtin_rules()
 def sync_builtin_rules(session: Session) -> None:
     """Idempotently upsert `BUILTIN_RULES` into the `rules` table with `source='builtin'`.
 
-    Mirrors `taxonomy.sync_taxonomy`'s upsert pattern: matched by `(pattern, match_type)` among
-    existing `source='builtin'` rows, never deletes a row, and never touches a `source='user'`
-    row. Requires the taxonomy to already be synced (`sync_taxonomy`, P0-4) — every category and
-    subcategory `BUILTIN_RULES` references must already exist.
+    Insert-only, like `taxonomy.sync_taxonomy`: matched by `(pattern, match_type)` among existing
+    `source='builtin'` rows, never deletes or modifies an existing row (so a merged/archived
+    target stays as the user left it), never touches a `source='user'` row, and skips a rule whose
+    `(category, subcategory)` no longer resolves. Merged targets are followed. Expects the
+    taxonomy to be synced (`sync_taxonomy`, P0-4).
 
     Called automatically, and cheaply (a handful of rows), at the start of every
     `cascade.classify_transactions` run, so callers never need to invoke it themselves.
@@ -177,33 +182,27 @@ def sync_builtin_rules(session: Session) -> None:
         for row in session.execute(select(Rule).where(Rule.source == "builtin")).scalars()
     }
     for defn in BUILTIN_RULES:
-        category = session.execute(
-            select(Category).where(Category.key == defn.category_key)
-        ).scalar_one()
-        subcategory = session.execute(
-            select(Subcategory).where(
-                Subcategory.category_id == category.id, Subcategory.key == defn.subcategory_key
+        if (defn.pattern, defn.match_type) in existing:
+            # The target is set on insert only: a later merge/archive repoints the row through
+            # `taxonomy_admin.remap_subcategory`, and a re-sync must not undo that.
+            continue
+        pair = resolve_pair(session, defn.category_key, defn.subcategory_key)
+        if pair is None:  # the user archived/removed that pair: skip rather than resurrect it
+            continue
+        category, subcategory = pair
+        session.add(
+            Rule(
+                user_id=None,
+                match_type=defn.match_type,
+                pattern=defn.pattern,
+                category_id=category.id,
+                subcategory_id=subcategory.id,
+                kind_override=None,
+                priority=100,
+                enabled=True,
+                source="builtin",
             )
-        ).scalar_one()
-
-        row = existing.get((defn.pattern, defn.match_type))
-        if row is None:
-            session.add(
-                Rule(
-                    user_id=None,
-                    match_type=defn.match_type,
-                    pattern=defn.pattern,
-                    category_id=category.id,
-                    subcategory_id=subcategory.id,
-                    kind_override=None,
-                    priority=100,
-                    enabled=True,
-                    source="builtin",
-                )
-            )
-        else:
-            row.category_id = category.id
-            row.subcategory_id = subcategory.id
+        )
     session.flush()
 
 

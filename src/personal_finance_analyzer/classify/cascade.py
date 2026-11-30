@@ -96,7 +96,7 @@ from personal_finance_analyzer.classify.rules import (
     rule_matches,
     sync_builtin_rules,
 )
-from personal_finance_analyzer.classify.taxonomy import is_dynamic
+from personal_finance_analyzer.classify.taxonomy import is_dynamic, resolve_pair
 from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.core.types import (
@@ -412,20 +412,22 @@ def apply_user_correction(
 
     Raises:
         ConfigError: `transaction_id` does not exist, or `category_key`/`subcategory_key` is not
-            a valid taxonomy pair.
+            a valid, active taxonomy pair (archived and merged ones are rejected).
     """
     txn = session.get(Transaction, transaction_id)
     if txn is None:
         raise ConfigError(f"no transaction with id {transaction_id}")
 
     category = session.execute(
-        select(Category).where(Category.key == category_key)
+        select(Category).where(Category.key == category_key, Category.status == "active")
     ).scalar_one_or_none()
     if category is None:
         raise ConfigError(f"unknown category {category_key!r}")
     subcategory = session.execute(
         select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == subcategory_key
+            Subcategory.category_id == category.id,
+            Subcategory.key == subcategory_key,
+            Subcategory.status.in_(("active", "pending_approval")),
         )
     ).scalar_one_or_none()
     if subcategory is None:
@@ -1282,7 +1284,8 @@ def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) ->
     category it pointed at into its new home; a merge never resets an edit.
 
     Raises:
-        ConfigError: either id does not exist, or `into_id` is itself already merged away.
+        ConfigError: either id does not exist, `into_id` is not active, or `subcategory_id` is
+        protected.
     """
     source = session.get(Subcategory, subcategory_id)
     target = session.get(Subcategory, into_id)
@@ -1290,31 +1293,20 @@ def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) ->
         raise ConfigError(f"no subcategory with id {subcategory_id}")
     if target is None:
         raise ConfigError(f"no subcategory with id {into_id}")
-    if target.status == "merged":
-        raise ConfigError(f"subcategory {into_id} is itself merged; merge into its target instead")
+    if target.status not in ("active", "pending_approval"):
+        raise ConfigError(
+            f"subcategory {into_id} is {target.status}; merge into an active subcategory instead"
+        )
+    if source.protected:
+        raise ConfigError(f"subcategory {subcategory_id} is protected and cannot be merged")
+    if source.id == target.id:
+        raise ConfigError("cannot merge a subcategory into itself")
 
-    now = utcnow_iso()
-    for txn in session.execute(
-        select(Transaction).where(Transaction.subcategory_id == subcategory_id)
-    ).scalars():
-        txn.subcategory_id = target.id
-        txn.category_id = target.category_id
-        txn.updated_at = now
+    # The single remap helper owns the rewrite of every table that references a subcategory
+    # (including learned corrections).
+    from personal_finance_analyzer.classify.taxonomy_admin import remap_subcategory
 
-    for row in session.execute(
-        select(MerchantMap).where(MerchantMap.subcategory_id == subcategory_id)
-    ).scalars():
-        row.subcategory_id = target.id
-        row.category_id = target.category_id
-        row.updated_at = now
-
-    for rule_row in session.execute(
-        select(Rule).where(Rule.subcategory_id == subcategory_id)
-    ).scalars():
-        rule_row.subcategory_id = target.id
-        rule_row.category_id = target.category_id
-
-    learning_mod.remap_corrections(session, subcategory_id, target.id, target.category_id)
+    remap_subcategory(session, source.id, target.id)
 
     source.status = "merged"
     source.merged_into = target.id
@@ -1551,14 +1543,10 @@ def _write_merchant_map(
     row (I6), and never writes an empty `merchant_key` (A27, guarded by callers)."""
     if not merchant_key:
         return
-    category = session.execute(
-        select(Category).where(Category.key == outcome.category_key)
-    ).scalar_one()
-    subcategory = session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == outcome.subcategory_key
-        )
-    ).scalar_one()
+    pair = resolve_pair(session, outcome.category_key, outcome.subcategory_key)
+    if pair is None:  # archived/removed mid-run: never cache a pair that no longer exists
+        return
+    category, subcategory = pair
 
     row = session.get(MerchantMap, merchant_key)
     if row is not None and row.source == "user":
@@ -1634,15 +1622,20 @@ def _write_outcome(
     needs_review: bool,
     llm_run_id: int | None = None,
 ) -> None:
-    """Persist `outcome` onto `txn` (category, kind override, provenance) and log it."""
-    category = session.execute(
-        select(Category).where(Category.key == outcome.category_key)
-    ).scalar_one()
-    subcategory = session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == outcome.subcategory_key
-        )
-    ).scalar_one()
+    """Persist `outcome` onto `txn` (category, kind override, provenance) and log it.
+
+    The pair is resolved through `resolve_pair`, so a subcategory merged since the outcome was
+    computed lands on its target. A pair that no longer exists at all (archived mid-run) is
+    recorded honestly as `others/uncategorized`, `unplaced`, needs review.
+    """
+    pair = resolve_pair(session, outcome.category_key, outcome.subcategory_key)
+    if pair is None:
+        outcome = _unplaced_outcome()
+        needs_review = True
+        pair = resolve_pair(session, _UNCATEGORIZED_CATEGORY, _UNCATEGORIZED_SUBCATEGORY)
+        if pair is None:  # protected rows cannot be archived; a missing one is a broken database
+            raise ConfigError("taxonomy is missing the protected others/uncategorized pair")
+    category, subcategory = pair
 
     # A hand-added row's kind is the user's own choice (or was resolved when it was added): a
     # rule's kind override never rewrites it, same as a one-time edit stays final.
@@ -1665,8 +1658,8 @@ def _write_outcome(
     session.add(
         Classification(
             transaction_id=txn.id,
-            category_key=outcome.category_key,
-            subcategory_key=outcome.subcategory_key,
+            category_key=category.key,
+            subcategory_key=subcategory.key,
             confidence=outcome.confidence,
             method=outcome.classified_by,
             llm_run_id=llm_run_id,

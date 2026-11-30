@@ -220,6 +220,24 @@ class Category(Base):
     key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     label: Mapped[str] = mapped_column(String, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    # active | archived | merged. Rows are never deleted (audit rows and sync_taxonomy reference
+    # keys); an archived/merged category is simply hidden from the live taxonomy.
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, default="active", server_default=text("'active'")
+    )
+    merged_into: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("categories.id"), nullable=True
+    )
+    origin: Mapped[str] = mapped_column(
+        String, nullable=False, default="seed", server_default=text("'seed'")
+    )  # seed | user
+    #: Load-bearing key (others, online_shopping): cannot be archived/merged; label stays editable.
+    protected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    dynamic_subcategories: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
 
 
 class Subcategory(Base):
@@ -232,9 +250,18 @@ class Subcategory(Base):
     label: Mapped[str] = mapped_column(String, nullable=False)
     is_dynamic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="active")
-    # active | pending_approval | merged
+    # active | pending_approval | merged | archived
     merged_into: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("subcategories.id"), nullable=True
+    )
+    origin: Mapped[str] = mapped_column(
+        String, nullable=False, default="seed", server_default=text("'seed'")
+    )  # seed | user
+    protected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
     )
 
 

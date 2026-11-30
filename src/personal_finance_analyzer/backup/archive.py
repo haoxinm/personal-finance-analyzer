@@ -817,6 +817,13 @@ _USER_DATA_TABLES = (
 #: Per-user columns that hold the user's own choices (a saved dashboard layout) rather than a seed.
 _USER_DATA_COLUMNS = (("users", "dashboard_layout"),)
 
+#: Taxonomy edits are the user's own choices too: a row they created, or one they archived/merged.
+#: (`WHERE` clauses, so a freshly seeded taxonomy still counts as pristine.)
+_USER_DATA_WHERE = (
+    ("categories", "origin = 'user' OR status != 'active'"),
+    ("subcategories", "origin = 'user' OR status NOT IN ('active', 'pending_approval')"),
+)
+
 
 def _db_is_pristine(db_file: Path) -> bool:
     """Whether ``db_file`` holds no user data: a database a diagnosis or a bare ``pfa migrate``
@@ -834,16 +841,29 @@ def _db_is_pristine(db_file: Path) -> bool:
             tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
             if "users" in tables and con.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 1:
                 return False
-            return not any(
-                con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
-                for table in _USER_DATA_TABLES
-                if table in tables
-            ) and not any(
-                con.execute(f"SELECT 1 FROM {table} WHERE {column} IS NOT NULL LIMIT 1").fetchone()
-                is not None
-                for table, column in _USER_DATA_COLUMNS
-                if table in tables
-                and any(r[1] == column for r in con.execute(f"PRAGMA table_info({table})"))
+            return (
+                not any(
+                    con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
+                    for table in _USER_DATA_TABLES
+                    if table in tables
+                )
+                and not any(
+                    con.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1").fetchone()
+                    is not None
+                    for table, where in _USER_DATA_WHERE
+                    if table in tables
+                    and {"origin", "status"}
+                    <= {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+                )
+                and not any(
+                    con.execute(
+                        f"SELECT 1 FROM {table} WHERE {column} IS NOT NULL LIMIT 1"
+                    ).fetchone()
+                    is not None
+                    for table, column in _USER_DATA_COLUMNS
+                    if table in tables
+                    and any(r[1] == column for r in con.execute(f"PRAGMA table_info({table})"))
+                )
             )
         finally:
             con.close()

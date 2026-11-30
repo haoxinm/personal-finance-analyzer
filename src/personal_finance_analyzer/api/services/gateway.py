@@ -457,6 +457,79 @@ def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) ->
     fn(session, subcategory_id, into_id=into_id)
 
 
+# --- Taxonomy edits (classify/taxonomy_admin.py) --------------------------------------------------
+
+_ADMIN = "personal_finance_analyzer.classify.taxonomy_admin"
+
+
+def create_category(session: Session, name: str, subcategory_names: list[str] | None = None) -> Any:
+    """Add a user category (does not commit)."""
+    return _resolve(_ADMIN, "create_category")(session, name, subcategory_names)
+
+
+def update_category(session: Session, category_key: str, *, name: str | None = None) -> Any:
+    """Rename a category (does not commit)."""
+    return _resolve(_ADMIN, "update_category")(session, category_key, name=name)
+
+
+def reorder_categories(session: Session, keys: list[str]) -> Any:
+    """Set the category display order (does not commit)."""
+    return _resolve(_ADMIN, "reorder_categories")(session, keys)
+
+
+def category_impact(session: Session, category_key: str) -> Any:
+    """Usage counts per subcategory of a category."""
+    return _resolve(_ADMIN, "category_impact")(session, category_key)
+
+
+def archive_category(
+    session: Session,
+    category_key: str,
+    *,
+    reassign_category: str | None = None,
+    reassign_subcategory: str | None = None,
+) -> Any:
+    """Archive a category, reassigning its data when given a target (does not commit)."""
+    return _resolve(_ADMIN, "archive_category")(
+        session,
+        category_key,
+        reassign_category=reassign_category,
+        reassign_subcategory=reassign_subcategory,
+    )
+
+
+def merge_category(session: Session, category_key: str, into_key: str) -> Any:
+    """Merge one category into another (does not commit)."""
+    return _resolve(_ADMIN, "merge_category")(session, category_key, into_key)
+
+
+def create_subcategory(session: Session, category_key: str, name: str) -> Any:
+    """Add a user subcategory (does not commit)."""
+    return _resolve(_ADMIN, "create_subcategory")(session, category_key, name)
+
+
+def update_subcategory(
+    session: Session,
+    subcategory_id: int,
+    *,
+    name: str | None = None,
+    category_key: str | None = None,
+) -> Any:
+    """Rename and/or move a subcategory (does not commit)."""
+    return _resolve(_ADMIN, "update_subcategory")(
+        session, subcategory_id, name=name, category_key=category_key
+    )
+
+
+def archive_subcategory(
+    session: Session, subcategory_id: int, *, reassign_to_id: int | None = None
+) -> Any:
+    """Archive a subcategory, reassigning its data when given a target (does not commit)."""
+    return _resolve(_ADMIN, "archive_subcategory")(
+        session, subcategory_id, reassign_to_id=reassign_to_id
+    )
+
+
 # ---------------------------------------------------------------------------
 # ingest/tax/pipeline.py (income & tax analysis)
 # ---------------------------------------------------------------------------
