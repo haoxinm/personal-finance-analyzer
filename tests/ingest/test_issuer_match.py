@@ -148,3 +148,64 @@ def test_non_table_page_one_text_falls_back_to_full_page_when_no_band_located() 
     text = issuer_match.non_table_page_one_text(doc, ())
 
     assert text == page.text
+
+
+# --- whole-word matching and learning from manual corrections -----------------------------------
+
+#: Synthetic BoA-like letterhead: nothing here is a real statement. It carries generic words a
+#: short Chase term can sit inside ("PURCHASES"), plus the distinctive domain and phone.
+_BOA_LETTERHEAD = [
+    "Customer Service Information:",
+    "www.examplebank-of-america.com",
+    "1.800.555.0142",
+    "Account Summary/Payment Information",
+    "Purchases and Adjustments $619.04",
+    "Visa Signature",
+]
+
+
+def _boa_doc(tmp_path: Path) -> ExtractedDoc:
+    pdf_path = tmp_path / "boa.pdf"
+    _build_statement_pdf(pdf_path, _BOA_LETTERHEAD)
+    return _extract(pdf_path)
+
+
+def test_a_term_does_not_match_inside_a_longer_word(session: Session, tmp_path: Path) -> None:
+    """`chase` must not fire on "PURCHASES" (root cause of BoA -> Chase)."""
+    _make_issuer(session, "Chase", ["chase"])
+    doc = _boa_doc(tmp_path)
+    assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) is None
+
+
+def test_compact_form_still_bridges_a_spacing_difference(session: Session, tmp_path: Path) -> None:
+    jp = _make_issuer(session, "JP Morgan Chase", ["jp morgan chase"])
+    pdf_path = tmp_path / "s.pdf"
+    _build_statement_pdf(pdf_path, ["JPMorgan Chase Bank", "Statement Period: 01/01/2026"])
+    doc = _extract(pdf_path)
+    assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) == jp.id
+
+
+def test_learned_terms_outweigh_a_generic_term_of_another_issuer(
+    session: Session, tmp_path: Path
+) -> None:
+    _make_issuer(session, "Chase", ["purchases"])  # deliberately generic
+    boa = _make_issuer(session, "BoA", ["boa"])
+    doc = _boa_doc(tmp_path)
+    bands = locate_table_bands(doc)
+    assert issuer_match.match_issuer(session, doc, bands) != boa.id
+    text = issuer_match.non_table_page_one_text(doc, bands)
+    assert issuer_match.learn_from_text(session, boa, text)
+    assert issuer_match.match_issuer(session, doc, bands) == boa.id
+
+
+def test_learning_skips_identifiers_another_issuer_claims_and_is_idempotent(
+    session: Session, tmp_path: Path
+) -> None:
+    other = _make_issuer(session, "Other", ["examplebank-of-america"])
+    boa = _make_issuer(session, "BoA", ["boa"])
+    doc = _boa_doc(tmp_path)
+    text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+    first = issuer_match.learn_from_text(session, boa, text)
+    assert all("examplebank" not in t for t in first)
+    assert issuer_match.learn_from_text(session, boa, text) == []
+    assert other.learned_terms == "[]"

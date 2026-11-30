@@ -751,6 +751,7 @@ def confirm_import(
     full_doc = extract(path)
     doc = _apply_page_selection(statement, full_doc, pages)
     remember_as_auto = parser_id == AUTO_EXTRACTOR_ID
+    detected_issuer_id = _detect_issuer_quietly(session, full_doc)
     if remember_as_auto:
         parser_id, layout_spec_id = resolve_auto(session, doc, issuer_id)
     parser = _resolve_parser(
@@ -780,8 +781,54 @@ def confirm_import(
         remember=remember,
         remember_as_auto=remember_as_auto,
     )
+    if detected_issuer_id != issuer_id:
+        _learn_issuer_correction(session, issuer_id, full_doc)
     _finish_pdf(session, statement, path, settings, in_place=keep_in_place)
     return result
+
+
+def _detect_issuer_quietly(session: Session, doc: ExtractedDoc) -> int | None:
+    try:
+        return issuer_match.match_issuer(session, doc, locate_table_bands(doc))
+    except Exception:  # detection is advisory here; never fail an import over it
+        return None
+
+
+def _learn_issuer_correction(session: Session, issuer_id: int, doc: ExtractedDoc) -> None:
+    """The user's issuer differs from what detection would have chosen: teach that issuer this
+    statement's distinctive identifiers so the next one of its bank is recognized (and keep the
+    choice from being outvoted by a generic term of another issuer). Best effort, never raises."""
+    try:
+        issuer = session.get(Issuer, issuer_id)
+        if issuer is None or issuer.slug == "unknown":
+            return
+        text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+        if issuer_match.learn_from_text(session, issuer, text):
+            session.commit()
+    except Exception:
+        logger.warning("could not learn issuer terms for issuer %s", issuer_id, exc_info=True)
+
+
+def learn_issuer_correction_for_statement(
+    session: Session, statement_id: int, issuer_id: int
+) -> bool:
+    """`PATCH /statements` "change bank": teach ``issuer_id`` the identifiers of the statement's
+    kept PDF. Returns whether any term was learned; a statement without a PDF learns nothing.
+    Does not commit."""
+    statement = session.get(Statement, statement_id)
+    issuer = session.get(Issuer, issuer_id)
+    if statement is None or issuer is None or issuer.slug == "unknown":
+        return False
+    path = _statement_pdf(statement)
+    if path is None:
+        return False
+    try:
+        doc = extract(path)
+        text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+        return bool(issuer_match.learn_from_text(session, issuer, text))
+    except Exception:
+        logger.warning("could not learn issuer terms for issuer %s", issuer_id, exc_info=True)
+        return False
 
 
 def _apply_page_selection(

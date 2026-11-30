@@ -906,6 +906,8 @@ class Issuer(_Model):
     name: str
     slug: str
     match_terms: list[str]
+    #: Identifiers (domain, phone) learned from statements the user assigned by hand.
+    learned_terms: list[str] = Field(default_factory=list)
     default_spec_id: int | None = None
     #: A remembered built-in parser id (or `"llm"`); exclusive with `default_spec_id`.
     default_parser_id: str | None = None
@@ -919,6 +921,8 @@ class IssuerCreate(_Model):
 class IssuerUpdate(_Model):
     name: str | None = None
     match_terms: list[str] | None = None
+    #: Replaces the learned terms (send `[]` to forget what was learned).
+    learned_terms: list[str] | None = None
     default_spec_id: int | None = None
     #: A template id, `"generic_table"`, `"auto"` or `"llm"`. Setting it clears `default_spec_id`
     #: and vice versa; give only one. Sending either field as an explicit `null` (with the other

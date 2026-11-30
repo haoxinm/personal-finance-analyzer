@@ -2853,6 +2853,8 @@ export interface components {
             slug: string;
             /** Match Terms */
             match_terms: string[];
+            /** Learned Terms */
+            learned_terms?: string[];
             /** Default Spec Id */
             default_spec_id?: number | null;
             /** Default Parser Id */
@@ -2907,6 +2909,8 @@ export interface components {
             name?: string | null;
             /** Match Terms */
             match_terms?: string[] | null;
+            /** Learned Terms */
+            learned_terms?: string[] | null;
             /** Default Spec Id */
             default_spec_id?: number | null;
             /** Default Parser Id */

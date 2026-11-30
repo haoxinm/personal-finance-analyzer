@@ -240,6 +240,15 @@ def repropose(session: Session, statement_id: int) -> ImportProposal:
     return cast(ImportProposal, fn(session, statement_id))
 
 
+def learn_issuer_correction(session: Session, statement_id: int, issuer_id: int) -> bool:
+    """Teach ``issuer_id`` the identifiers of a statement the user moved to it by hand. Does not
+    commit."""
+    fn = _resolve(
+        "personal_finance_analyzer.ingest.pipeline", "learn_issuer_correction_for_statement"
+    )
+    return cast(bool, fn(session, statement_id, issuer_id))
+
+
 def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorCandidate]:
     """Every extractor the statement could be re-imported with, scored on its saved pages."""
     fn = _resolve("personal_finance_analyzer.ingest.pipeline", "extractor_candidates")

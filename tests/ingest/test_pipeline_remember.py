@@ -406,3 +406,45 @@ def test_the_confidence_bar_is_one_constant() -> None:
     from personal_finance_analyzer.ingest import registry
 
     assert pipeline.CONFIDENT_SCORE_THRESHOLD == registry.TEMPLATE_CONFIDENT_SCORE
+
+
+def test_a_manual_issuer_correction_is_learned_for_the_next_statement(
+    session: Session, user: User, tmp_path: Path
+) -> None:
+    """Chase's `chase` term used to hit "PURCHASES" on a BoA-like statement; the user's BoA term
+    (`boa`) never matched. After one manual correction the next BoA statement is detected."""
+    import json
+
+    from tests.ingest.test_issuer_match import _BOA_LETTERHEAD, _build_statement_pdf
+
+    chase = Issuer(name="Chase", slug="chase", match_terms=json.dumps(["chase"]))
+    boa = Issuer(name="BoA", slug="boa", match_terms=json.dumps(["boa"]))
+    session.add_all([chase, boa])
+    session.commit()
+
+    def pdf(name: str, description: str) -> Path:
+        path = tmp_path / name
+        _build_statement_pdf(path, _BOA_LETTERHEAD, description)
+        return path
+
+    first = pipeline.propose_import(
+        session, pdf("one.pdf", "GROCERY MART"), user_id=user.id, original_name="one.pdf"
+    )
+    session.commit()
+    assert first.issuer_id != chase.id  # no longer fooled by "PURCHASES"
+    pipeline.confirm_import(
+        session,
+        first.statement_id,
+        issuer_id=boa.id,
+        parser_id="generic_table",
+        layout_spec_id=None,
+        remember=False,
+    )
+    session.commit()
+    session.refresh(boa)
+    assert json.loads(boa.learned_terms)
+
+    second = pipeline.propose_import(
+        session, pdf("two.pdf", "BOOK SHOP"), user_id=user.id, original_name="two.pdf"
+    )
+    assert second.issuer_id == boa.id
