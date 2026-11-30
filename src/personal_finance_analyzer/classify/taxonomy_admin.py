@@ -22,10 +22,12 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from personal_finance_analyzer.classify import learning
 from personal_finance_analyzer.classify.taxonomy import ACTIVE, PENDING, resolve_pair
 from personal_finance_analyzer.core.errors import PfaError
 from personal_finance_analyzer.db.models import (
     Category,
+    CategoryCorrection,
     MerchantMap,
     Rule,
     Subcategory,
@@ -75,10 +77,11 @@ class RemapCounts:
     transactions: int = 0
     merchant_map: int = 0
     rules: int = 0
+    corrections: int = 0
 
     @property
     def total(self) -> int:
-        return self.transactions + self.merchant_map + self.rules
+        return self.transactions + self.merchant_map + self.rules + self.corrections
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,10 +92,11 @@ class SubcategoryImpact:
     transactions: int
     merchant_map: int
     rules: int
+    learned: int = 0
 
     @property
     def in_use(self) -> bool:
-        return (self.transactions + self.merchant_map + self.rules) > 0
+        return (self.transactions + self.merchant_map + self.rules + self.learned) > 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +115,10 @@ class CategoryImpact:
     @property
     def rules(self) -> int:
         return sum(s.rules for s in self.subcategories)
+
+    @property
+    def learned(self) -> int:
+        return sum(s.learned for s in self.subcategories)
 
     @property
     def in_use(self) -> bool:
@@ -210,7 +218,11 @@ def _check_sub_label_free(
             raise TaxonomyInvalid(f"a subcategory named {sub.label!r} already exists here")
 
 
-def _count(session: Session, model: type[Transaction | MerchantMap | Rule], sub_id: int) -> int:
+def _count(
+    session: Session,
+    model: type[Transaction | MerchantMap | Rule | CategoryCorrection],
+    sub_id: int,
+) -> int:
     return int(
         session.execute(
             select(func.count()).select_from(model).where(model.subcategory_id == sub_id)
@@ -228,6 +240,7 @@ def subcategory_impact(session: Session, sub_id: int) -> SubcategoryImpact:
         transactions=_count(session, Transaction, sub.id),
         merchant_map=_count(session, MerchantMap, sub.id),
         rules=_count(session, Rule, sub.id),
+        learned=_count(session, CategoryCorrection, sub.id),
     )
 
 
@@ -248,7 +261,7 @@ def category_impact(session: Session, category_key: str) -> CategoryImpact:
 def remap_subcategory(session: Session, from_sub_id: int, to_sub_id: int) -> RemapCounts:
     """Rewrite everything that points at ``from_sub_id`` to ``to_sub_id`` (and its category).
 
-    Covers `transactions`, `merchant_map` and `rules`. `classified_by`, `confidence` and
+    Covers `transactions`, `merchant_map`, `rules` and learned `category_corrections`. `classified_by`, `confidence` and
     `needs_review` are left untouched: a remap follows a category to its new home, it is not a
     classification decision. Does not change either subcategory's status; callers mark the source
     `merged`/`archived` themselves. Does not commit.
@@ -281,9 +294,10 @@ def remap_subcategory(session: Session, from_sub_id: int, to_sub_id: int) -> Rem
         .values(subcategory_id=target.id, category_id=target.category_id)
         .execution_options(synchronize_session=False)
     ).rowcount  # type: ignore[attr-defined]
-    # <-- extension point: add further tables here (category_corrections, ...).
+    corrections = learning.remap_corrections(session, from_sub_id, to_sub_id, target.category_id)
+    # <-- extension point: add further tables here.
     session.expire_all()
-    return RemapCounts(transactions=txns, merchant_map=maps, rules=rules)
+    return RemapCounts(transactions=txns, merchant_map=maps, rules=rules, corrections=corrections)
 
 
 def _reparent(session: Session, sub: Subcategory, new_category_id: int) -> None:
@@ -303,6 +317,12 @@ def _reparent(session: Session, sub: Subcategory, new_category_id: int) -> None:
             .values(category_id=new_category_id, **extra)
             .execution_options(synchronize_session=False)
         )
+    session.execute(
+        update(CategoryCorrection)
+        .where(CategoryCorrection.subcategory_id == sub.id)
+        .values(category_id=new_category_id)
+        .execution_options(synchronize_session=False)
+    )
     # <-- extension point: also re-point category_id of tables that denormalize it.
     session.expire_all()
 

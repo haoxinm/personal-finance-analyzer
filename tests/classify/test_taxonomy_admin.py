@@ -343,3 +343,57 @@ def test_cascade_writes_follow_merges_and_fall_back_when_a_pair_vanished(session
     cascade._write_merchant_map(session, "m two", outcome("utilities", "sewer"), source="llm")
     session.flush()
     assert session.get(MerchantMap, "m two") is None
+
+
+def test_learned_corrections_follow_merge_move_and_archive(session: Session) -> None:
+    from personal_finance_analyzer.db.models import CategoryCorrection
+
+    seed = base(session)
+    txn = add_txn(session, seed, 1, category=("fuel", "gasoline"), merchant_key="shell")
+    session.flush()
+    cat_id, sub_id = category_ids(session, "fuel", "gasoline")
+    event = CategoryCorrection(
+        transaction_id=txn.id,
+        merchant_key="shell",
+        user_id=seed[0].id,
+        category_id=cat_id,
+        subcategory_id=sub_id,
+    )
+    session.add(event)
+    session.flush()
+    assert admin.category_impact(session, "fuel").learned == 1
+
+    # Category merge: gasoline moves under `transportation` (same id) -> category_id follows.
+    admin.merge_category(session, "fuel", "transportation")
+    session.refresh(event)
+    assert event.subcategory_id == sub_id
+    assert event.category_id == _cat(session, "transportation").id
+
+    # Archive with reassignment: the event points at the new target.
+    target = _sub(session, "transportation", "train")
+    with pytest.raises(admin.TaxonomyConflict):  # learned data alone counts as in use
+        admin.archive_subcategory(session, sub_id)
+    admin.archive_subcategory(session, sub_id, reassign_to_id=target.id)
+    session.refresh(event)
+    assert (event.subcategory_id, event.category_id) == (target.id, target.category_id)
+
+
+def test_learned_correction_follows_a_subcategory_move(session: Session) -> None:
+    from personal_finance_analyzer.db.models import CategoryCorrection
+
+    seed = base(session)
+    txn = add_txn(session, seed, 1, category=("utilities", "trash"), merchant_key="bins")
+    session.flush()
+    cat_id, sub_id = category_ids(session, "utilities", "trash")
+    event = CategoryCorrection(
+        transaction_id=txn.id,
+        merchant_key="bins",
+        user_id=seed[0].id,
+        category_id=cat_id,
+        subcategory_id=sub_id,
+    )
+    session.add(event)
+    session.flush()
+    admin.update_subcategory(session, sub_id, category_key="maintenance")
+    session.refresh(event)
+    assert event.category_id == _cat(session, "maintenance").id

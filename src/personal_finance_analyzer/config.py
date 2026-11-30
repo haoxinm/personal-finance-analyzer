@@ -215,6 +215,32 @@ class TaxConfig(BaseModel):
     auto_update_params: bool = False
 
 
+class ClassifyConfig(BaseModel):
+    """`[classify]`: how the categorizer learns from the user's own corrections
+    (`classify/learning.py`). Local only: nothing here, and nothing learned, is ever sent to an
+    LLM."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Remember every category the user picks by hand, and use what that adds up to (a merchant
+    #: corrected the same way on at least `learn_min_support` separate days) for the merchant's
+    #: other transactions. Off: nothing is recorded and nothing learned is applied.
+    learn_from_corrections: bool = True
+    #: How many separate days the same correction must have been made before it is applied.
+    #: Hand-edited values below 1 are raised to 1.
+    learn_min_support: int = 2
+    #: Also guess a merchant never corrected before from the words it shares with corrected ones
+    #: (a small naive-Bayes model over the merchant key). Off by default; a guess always lands in
+    #: Review.
+    learn_token_fallback: bool = False
+
+    @model_validator(mode="after")
+    def _clamp_support(self) -> ClassifyConfig:
+        if self.learn_min_support < 1:
+            object.__setattr__(self, "learn_min_support", 1)
+        return self
+
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -280,6 +306,7 @@ class Settings(BaseModel):
     tax: TaxConfig = TaxConfig()
     server: ServerConfig = ServerConfig()
     watch: WatchConfig = WatchConfig()
+    classify: ClassifyConfig = ClassifyConfig()
     storage: StorageConfig = StorageConfig()
     secrets: SecretsConfig = SecretsConfig()
 
@@ -326,7 +353,16 @@ def load_settings(path: Path | None = None) -> Settings:
     return _apply_env_overrides(load_file_settings(path))
 
 
-_SETTINGS_SECTIONS = ("llm", "privacy", "ingest", "tax", "server", "watch", "secrets")
+_SETTINGS_SECTIONS = (
+    "llm",
+    "privacy",
+    "ingest",
+    "tax",
+    "server",
+    "watch",
+    "classify",
+    "secrets",
+)
 
 #: Single-underscore environment variables that name one setting directly (the same idea as
 #: `PFA_DOCUMENTS_DIR`), besides the generic ``PFA_<SECTION>__<FIELD>`` form.

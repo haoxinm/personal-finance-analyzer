@@ -1,7 +1,7 @@
 """Editable taxonomy: status/origin/protected flags on categories and subcategories
 
-Revision ID: 0020_editable_taxonomy
-Revises: 0019_template_display_names
+Revision ID: 0022_editable_taxonomy
+Revises: 0021_learned_corrections
 Create Date: 2026-11-30 09:00:00
 
 `categories` gains `status` (active|archived|merged), `merged_into`, `origin` (seed|user),
@@ -24,8 +24,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "0020_editable_taxonomy"
-down_revision: str | None = "0019_template_display_names"
+revision: str = "0022_editable_taxonomy"
+down_revision: str | None = "0021_learned_corrections"
 branch_labels: Sequence[str] | None = None
 depends_on: Sequence[str] | None = None
 

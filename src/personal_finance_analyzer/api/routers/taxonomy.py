@@ -63,6 +63,7 @@ def _impact_schema(impact: CategoryImpact) -> schemas.CategoryImpact:
         transactions=impact.transactions,
         merchant_map=impact.merchant_map,
         rules=impact.rules,
+        learned=impact.learned,
         subcategories=[_sub_impact_schema(s) for s in impact.subcategories],
     )
 
@@ -75,6 +76,7 @@ def _sub_impact_schema(impact: SubcategoryImpact) -> schemas.SubcategoryImpact:
         transactions=impact.transactions,
         merchant_map=impact.merchant_map,
         rules=impact.rules,
+        learned=impact.learned,
     )
 
 
@@ -92,6 +94,7 @@ def _run[T](session: SessionDep, action: Callable[[], T]) -> T:
             detail["transactions"] = getattr(exc.impact, "transactions", 0)
             detail["merchant_map"] = getattr(exc.impact, "merchant_map", 0)
             detail["rules"] = getattr(exc.impact, "rules", 0)
+            detail["learned"] = getattr(exc.impact, "learned", 0)
         raise HTTPException(status_code=409, detail=detail) from exc
     except TaxonomyError as exc:
         session.rollback()

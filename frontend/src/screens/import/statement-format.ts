@@ -19,11 +19,47 @@ export function formatPeriod(start: string | null, end: string | null): string {
   return `${formatDay(start, !sameYear)} – ${formatDay(end, true)}`;
 }
 
-/** Newest period first; statements without a period last, newest upload first within a tie. */
-export function sortStatements(rows: readonly Statement[]): Statement[] {
+export type StatementSortKey = "imported" | "statement" | "name";
+export type SortDirection = "asc" | "desc";
+export interface StatementSort {
+  key: StatementSortKey;
+  dir: SortDirection;
+}
+
+/** Newest import first: what the list shows until the person picks something else. */
+export const DEFAULT_STATEMENT_SORT: StatementSort = { key: "imported", dir: "desc" };
+
+/** The user-facing name a statement sorts by: its account ("Chase credit") or, failing that, the file name. */
+export type StatementNameOf = (statement: Statement) => string | null;
+
+/**
+ * Sorts a copy of `rows` by import time, statement date (period end, then start) or name
+ * (A–Z by account label, else file name). A missing value always sorts last, in either direction.
+ * Ties fall back to newest import, then highest id, so the order is stable.
+ */
+export function sortStatements(
+  rows: readonly Statement[],
+  sort: StatementSort = DEFAULT_STATEMENT_SORT,
+  nameOf: StatementNameOf = () => null,
+): Statement[] {
+  const sign = sort.dir === "asc" ? 1 : -1;
+  const valueOf = (s: Statement): string | null => {
+    if (sort.key === "imported") return s.created_at || null;
+    if (sort.key === "statement") return s.period_end ?? s.period_start ?? null;
+    return (nameOf(s) || s.original_name || null)?.trim() || null;
+  };
+  const compare = (x: string, y: string) =>
+    sort.key === "name" ? x.localeCompare(y, undefined, { sensitivity: "base", numeric: true }) : x < y ? -1 : x > y ? 1 : 0;
   return [...rows].sort((a, b) => {
-    const byPeriod = (b.period_end ?? "").localeCompare(a.period_end ?? "");
-    return byPeriod !== 0 ? byPeriod : b.created_at.localeCompare(a.created_at);
+    const va = valueOf(a);
+    const vb = valueOf(b);
+    if (va !== vb) {
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const c = compare(va, vb);
+      if (c !== 0) return sign * c;
+    }
+    return b.created_at.localeCompare(a.created_at) || b.id - a.id;
   });
 }
 

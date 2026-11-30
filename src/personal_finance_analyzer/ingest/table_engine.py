@@ -112,6 +112,8 @@ def _joinable(a: Word, b: Word) -> bool:
     gap = _gap(a, b)
     if gap > _CURRENCY_JOIN_GAP or gap < -1.0:
         return False
+    if at == "$" and re.match(r"^-\d[\d,]*\.\d{2}$", bt):
+        return True  # ``$ -12.12``: the sign printed after the dollar sign
     if at in ("$", "-$", "($", "-") and re.match(r"^\$?\d[\d,]*(?:\.\d{1,2})?\)?$", bt):
         return at != "-" or is_money_token(bt) or bt.startswith("$")
     if gap > _JOIN_GAP:
@@ -147,8 +149,11 @@ def repair_words(words: Sequence[Word]) -> tuple[Word, ...]:
             nxt = ordered[i]
             if abs(nxt.top - cur.top) > 2.0 or not _joinable(cur, nxt):
                 break
+            joined = cur.text + nxt.text
+            if cur.text == "$" and nxt.text.startswith("-"):
+                joined = "-$" + nxt.text[1:]  # ``$ -12.12`` -> ``-$12.12``
             cur = Word(
-                text=cur.text + nxt.text,
+                text=joined,
                 x0=cur.x0,
                 x1=nxt.x1,
                 top=min(cur.top, nxt.top),
@@ -263,9 +268,16 @@ class TableHeader:
         return tuple(c.label for c in self.columns)
 
 
-def _fragments(row: Row) -> list[tuple[str, float, float]]:
-    """Split a header row into column fragments at wide gaps."""
-    thr = max(5.5, 0.75 * (row.bottom - row.top))
+def _fragments(row: Row, *, tight: bool = False) -> list[tuple[str, float, float]]:
+    """Split a header row into column fragments at wide gaps. ``tight`` splits at a gap barely
+    wider than a word space, for headers whose columns sit a space-and-a-bit apart."""
+    if tight:
+        # Judged by glyph height, not the row's extent: a label printed a few points lower than
+        # its neighbours stretches the row.
+        height = statistics.median(w.bottom - w.top for w in row.words)
+        thr = max(4.0, 0.45 * height)
+    else:
+        thr = max(5.5, 0.75 * (row.bottom - row.top))
     frags: list[list[Word]] = []
     for word in row.words:
         if frags and word.x0 - frags[-1][-1].x1 < thr:
@@ -275,10 +287,10 @@ def _fragments(row: Row) -> list[tuple[str, float, float]]:
     return [(" ".join(w.text for w in f), f[0].x0, f[-1].x1) for f in frags]
 
 
-def _stack_columns(rows: Sequence[Row]) -> tuple[HeaderColumn, ...]:
+def _stack_columns(rows: Sequence[Row], *, tight: bool = False) -> tuple[HeaderColumn, ...]:
     groups: list[dict[str, object]] = []
     for row in rows:
-        for text, x0, x1 in _fragments(row):
+        for text, x0, x1 in _fragments(row, tight=tight):
             for g in groups:
                 if x0 < float(g["x1"]) and float(g["x0"]) < x1:  # type: ignore[arg-type]
                     g["parts"].append(text)  # type: ignore[attr-defined]
@@ -309,6 +321,14 @@ def _header_score(columns: Sequence[HeaderColumn]) -> int:
 
 _MAX_STACK = 3
 _MAX_STACK_GAP = 16.0
+_MAX_STACK_BLANK = 8.0
+
+
+def _stacked(upper: Row, lower: Row) -> bool:
+    """Is ``lower`` the next printed line of a header whose previous line is ``upper``? Judged by
+    the top-to-top distance, or by the blank space between the lines: a label printed a few points
+    lower than its neighbours (``Trans.`` beside ``Post Date``) makes the row's top misleading."""
+    return lower.top - upper.top <= _MAX_STACK_GAP or lower.top - upper.bottom <= _MAX_STACK_BLANK
 
 
 def _best_stack(rows: Sequence[Row], i: int) -> tuple[int, int, tuple[HeaderColumn, ...]] | None:
@@ -316,12 +336,15 @@ def _best_stack(rows: Sequence[Row], i: int) -> tuple[int, int, tuple[HeaderColu
     for h in range(1, _MAX_STACK + 1):
         if i + h > len(rows):
             break
-        if h > 1 and rows[i + h - 1].top - rows[i + h - 2].top > _MAX_STACK_GAP:
+        if h > 1 and not _stacked(rows[i + h - 2], rows[i + h - 1]):
             break
-        columns = _stack_columns(rows[i : i + h])
-        score = _header_score(columns)
-        if score >= 0 and (best is None or score > best[0]):
-            best = (score, h, columns)
+        for tight in (False, True):  # the tight split only when the usual one finds no header
+            columns = _stack_columns(rows[i : i + h], tight=tight)
+            score = _header_score(columns)
+            if score >= 0:
+                if best is None or score > best[0]:
+                    best = (score, h, columns)
+                break
     return best
 
 
@@ -359,6 +382,9 @@ _END_MARKER_RE = re.compile(
     re.I,
 )
 _TOTAL_LINE_RE = re.compile(r"^total\b.*\bfor this period\b", re.I)
+#: A line printed under a row that is a pointer to another part of the statement, not part of the
+#: transaction (``SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW`` under a payment).
+_POINTER_LINE_RE = re.compile(r"^see (?:the )?details\b", re.I)
 
 SECTION_CREDIT = "credit"
 SECTION_PURCHASE = "purchase"
@@ -498,7 +524,10 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
         rows = _cluster(words)
         headers = find_headers(rows, page_number=page.page_number)
         if headers:
-            cut = headers[0].x_max + 12.0
+            # A trailing category column holds left-aligned text that may run past its label
+            # (``Payments and Credits``); only a sidebar after an amount-like column is cut.
+            last = headers[0].columns[-1]
+            cut = headers[0].x_max + (200.0 if last.role == "category" else 12.0)
             top = rows[headers[0].first_row].top - 1.0
             words = tuple(w for w in words if w.top < top or w.x0 <= cut)
             rows = _cluster(words)
@@ -618,7 +647,7 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
             if money is not None:
                 rate = fx.group("rate")
                 prev.fx = (money[0], fx.group("currency"), float(rate) if rate else None)
-        else:
+        elif _POINTER_LINE_RE.match(text) is None:
             prev.description = f"{prev.description} {text}".strip()
         state.prev_bottom = row.bottom
         return True

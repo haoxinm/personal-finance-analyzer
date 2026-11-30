@@ -1,4 +1,4 @@
-"""Migration 0020: editable taxonomy columns and their backfill."""
+"""Migration 0022: editable taxonomy columns and their backfill."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from alembic import command
 
 from personal_finance_analyzer.db.migrate import build_alembic_config
 
-_PREVIOUS = "0019_template_display_names"
+_PREVIOUS = "0021_learned_corrections"
 _CATEGORY_COLUMNS = ("status", "origin", "protected", "dynamic_subcategories")
 _SUB_COLUMNS = ("origin", "protected", "sort_order")
 
@@ -23,7 +23,7 @@ def _columns(db: Path, table: str) -> list[str]:
 
 
 def _legacy_database(tmp_path: Path) -> tuple[str, Path]:
-    """A database as 0019 left it: taxonomy rows present, the new columns dropped again."""
+    """A database as 0021 left it: taxonomy rows present, the new columns dropped again."""
     db = tmp_path / "mig.db"
     url = f"sqlite:///{db}"
     command.upgrade(build_alembic_config(url), _PREVIOUS)

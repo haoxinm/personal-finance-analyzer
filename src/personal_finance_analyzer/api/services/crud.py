@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.api.services import gateway
 from personal_finance_analyzer.classify.candidates import conflict_flags
+from personal_finance_analyzer.config import ClassifyConfig
 from personal_finance_analyzer.core import documents as docs
 from personal_finance_analyzer.core.types import USER_CLASSIFIED, Kind
 from personal_finance_analyzer.db.models import (
@@ -258,7 +259,12 @@ def statement_pdf_missing(statement: Statement, *, search: bool = True) -> bool:
 
 
 def list_statements(session: Session, *, user_id: int | None) -> Sequence[Statement]:
-    stmt: Select[Statement] = select(Statement).order_by(Statement.id.desc())
+    """A person's (or everyone's) statements, newest import first; `id` breaks ties so the order
+    never depends on how the database happens to scan. The Import screen re-sorts the whole list
+    as the person chooses, so the API takes no sort parameters."""
+    stmt: Select[Statement] = select(Statement).order_by(
+        Statement.ingested_at.desc(), Statement.id.desc()
+    )
     if user_id is not None:
         # A person's statements: those imported into one of their accounts, plus those uploaded
         # for them that have no account yet (awaiting an extractor, failed, unreadable).
@@ -448,6 +454,8 @@ class TransactionFilters:
     #: keeps the rest. Evaluated in Python over the rows every other filter matched
     #: (`_matching_ids`), so it is the one filter that is not part of `_transaction_conditions`.
     conflict: bool | None = None
+    #: The `[classify]` settings the `conflict` filter's suggestions are computed with.
+    learning: ClassifyConfig | None = None
     #: Rows the user excluded from totals: `hide` (the default, "my real transactions"), `only`
     #: them, or `include` everything.
     excluded: str = "hide"
@@ -553,7 +561,7 @@ def _matching_ids(
     )
     if filters.conflict is None:
         return ids
-    flags = conflict_flags(session, conditions)
+    flags = conflict_flags(session, conditions, learning=filters.learning)
     return [i for i in ids if flags.get(i, False) is filters.conflict]
 
 
@@ -639,7 +647,12 @@ def subcategory_key_of(session: Session, transaction: Transaction) -> str | None
 
 
 def update_transaction_fields(
-    session: Session, transaction: Transaction, *, kind: str | None, notes: str | None
+    session: Session,
+    transaction: Transaction,
+    *,
+    kind: str | None,
+    notes: str | None,
+    learning: ClassifyConfig | None = None,
 ) -> Transaction:
     """Update fields that are plain CRUD (not routed through `apply_user_correction`).
 
@@ -654,7 +667,7 @@ def update_transaction_fields(
     `notes` never lock a row.
     """
     if kind is not None and kind != transaction.kind:
-        gateway.apply_kind_edit(session, transaction, cast(Kind, kind))
+        gateway.apply_kind_edit(session, transaction, cast(Kind, kind), learning=learning)
     if notes is not None:
         transaction.notes = notes
     transaction.updated_at = utcnow_iso()
@@ -862,6 +875,7 @@ def update_issuer(
     default_spec_id: int | None,
     default_parser_id: str | None = None,
     clear_default: bool = False,
+    learned_terms: list[str] | None = None,
 ) -> Issuer:
     """`clear_default` removes the remembered extractor (both columns) before any new default is
     applied."""
@@ -874,6 +888,8 @@ def update_issuer(
         issuer.name = name
     if match_terms is not None:
         issuer.match_terms = json.dumps(match_terms)
+    if learned_terms is not None:
+        issuer.learned_terms = json.dumps(learned_terms)
     if clear_default:
         issuer.default_spec_id = None
         issuer.default_parser_id = None

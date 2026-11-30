@@ -56,6 +56,7 @@ def run_classify(
             cfg=settings.llm,
             group_id=group_id,
             progress_cb=progress_cb,
+            learning=settings.classify,
         )
         return {
             "group_id": result.group_id,
@@ -74,6 +75,7 @@ def run_classify(
 @router.get("/classify/preview", response_model=list[schemas.ClassifyPreviewRow])
 def preview_classify(
     session: SessionDep,
+    settings: SettingsDep,
     user_id: int | None = None,
     statement_id: int | None = None,
 ) -> list[schemas.ClassifyPreviewRow]:
@@ -89,7 +91,8 @@ def preview_classify(
     transaction_ids = [row[0] for row in rows]
     if not transaction_ids:
         return []
-    gateway.preview_egress(session, transaction_ids)  # validates the payload is egress-safe
+    # Validates the payload is egress-safe.
+    gateway.preview_egress(session, transaction_ids, learning=settings.classify)
     return [
         schemas.ClassifyPreviewRow(merchant_key=row[1], description_clean=row[2]) for row in rows
     ]
