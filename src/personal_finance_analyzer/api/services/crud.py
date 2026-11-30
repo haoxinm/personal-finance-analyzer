@@ -258,7 +258,12 @@ def statement_pdf_missing(statement: Statement, *, search: bool = True) -> bool:
 
 
 def list_statements(session: Session, *, user_id: int | None) -> Sequence[Statement]:
-    stmt: Select[Statement] = select(Statement).order_by(Statement.id.desc())
+    """A person's (or everyone's) statements, newest import first; `id` breaks ties so the order
+    never depends on how the database happens to scan. The Import screen re-sorts the whole list
+    as the person chooses, so the API takes no sort parameters."""
+    stmt: Select[Statement] = select(Statement).order_by(
+        Statement.ingested_at.desc(), Statement.id.desc()
+    )
     if user_id is not None:
         # A person's statements: those imported into one of their accounts, plus those uploaded
         # for them that have no account yet (awaiting an extractor, failed, unreadable).
