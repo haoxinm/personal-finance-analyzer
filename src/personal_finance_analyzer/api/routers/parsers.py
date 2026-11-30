@@ -34,6 +34,7 @@ def _templates(session: SessionDep) -> list[schemas.ParserTemplate]:
                 kind="parser",
                 default_label=default_label(parser_id),
                 display_name=names.get(parser_id),
+                is_fallback=parser_id == _GENERIC_ID,
             )
         )
     return out

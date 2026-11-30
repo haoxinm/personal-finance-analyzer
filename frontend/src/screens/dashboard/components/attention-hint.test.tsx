@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AttentionHint } from "./attention-hint";
 
@@ -72,5 +72,31 @@ describe("AttentionHint Hide", () => {
     );
     expect(screen.getByTestId("attention-hint")).toBeInTheDocument();
     window.localStorage.clear();
+  });
+});
+
+describe("AttentionHint Dismiss all", () => {
+  it("is not offered without a handler", () => {
+    renderHint(1, 1);
+    expect(screen.queryByRole("button", { name: "Dismiss all" })).not.toBeInTheDocument();
+  });
+
+  it("calls the handler and disables itself while running", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const onDismissAll = vi.fn();
+    const view = render(
+      <MemoryRouter>
+        <AttentionHint attention={{ statements: 1, folderProblems: 1 }} onDismissAll={onDismissAll} />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    expect(onDismissAll).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <MemoryRouter>
+        <AttentionHint attention={{ statements: 1, folderProblems: 1 }} onDismissAll={onDismissAll} dismissing />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Dismissing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Hide" })).toBeEnabled();
   });
 });

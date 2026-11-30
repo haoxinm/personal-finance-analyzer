@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 
 from personal_finance_analyzer.api import schemas
 from personal_finance_analyzer.api.deps import SessionDep
-from personal_finance_analyzer.api.services import crud, issuer_preview
+from personal_finance_analyzer.api.services import crud, gateway, issuer_preview
 from personal_finance_analyzer.db.models import Issuer as IssuerModel
 
 router = APIRouter(tags=["issuers"])
@@ -66,6 +66,21 @@ def update_issuer(
     issuer = crud.get_issuer(session, issuer_id)
     if issuer is None:
         raise HTTPException(status_code=404, detail="issuer not found")
+    # PATCH semantics: an omitted field is unchanged, an explicit null clears the default.
+    sent = body.model_fields_set
+    clear_default = (
+        bool({"default_spec_id", "default_parser_id"} & sent)
+        and body.default_spec_id is None
+        and body.default_parser_id is None
+    )
+    if body.default_spec_id is not None and body.default_parser_id is not None:
+        raise HTTPException(
+            status_code=400, detail="give either default_spec_id or default_parser_id, not both"
+        )
+    if body.default_parser_id is not None and not gateway.extractor_exists(
+        session, parser_id=body.default_parser_id, layout_spec_id=None
+    ):
+        raise HTTPException(status_code=400, detail=f"unknown extractor {body.default_parser_id!r}")
     if body.default_spec_id is not None:
         problem = crud.remembered_spec_problem(session, issuer_id, body.default_spec_id)
         if problem is not None:
@@ -77,6 +92,8 @@ def update_issuer(
             name=body.name,
             match_terms=body.match_terms,
             default_spec_id=body.default_spec_id,
+            default_parser_id=body.default_parser_id,
+            clear_default=clear_default,
         )
     except crud.DuplicateIssuerError as exc:
         session.rollback()

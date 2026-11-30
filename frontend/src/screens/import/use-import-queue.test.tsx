@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setSkipConfirmForIssuer } from "./storage";
-import type { ExtractorProposal, LayoutSpec, Statement } from "./types";
+import type { ExtractorProposal, Statement } from "./types";
 import {
   CONFIDENT_SCORE_THRESHOLD,
   extractorChoiceForIssuer,
@@ -36,6 +36,7 @@ function makeStatement(overrides: Partial<Statement> = {}): Statement {
     manual_count: 0,
     excluded_count: 0,
     sign_flip_suggested: false,
+    stuck_dismissed: false,
     ...overrides,
   };
 }
@@ -371,27 +372,45 @@ describe("isConfidentProposal / shouldAutoConfirm", () => {
 });
 
 describe("extractorChoiceForIssuer", () => {
-  const specs: LayoutSpec[] = [
-    { id: 1, name: "Chase v1", version: 1, issuer_id: 3, approved: true, source: "builtin" },
-    { id: 2, name: "Chase v2 draft", version: 2, issuer_id: 3, approved: false, source: "user" },
+  const issuers = [
+    { id: 3, default_spec_id: null, default_parser_id: null },
+    { id: 4, default_spec_id: 1, default_parser_id: null },
+    { id: 5, default_spec_id: null, default_parser_id: "auto" },
+    { id: 6, default_spec_id: null, default_parser_id: "layout_e_credit" },
   ];
 
-  it("prefers the issuer's own approved spec", () => {
-    expect(extractorChoiceForIssuer(3, specs, "generic_table")).toEqual({
-      kind: "spec",
-      layoutSpecId: 1,
-    });
-  });
-
-  it("falls back to the built-in parser guess when the issuer has no approved spec", () => {
-    expect(extractorChoiceForIssuer(9, specs, "generic_table")).toEqual({
+  it("does not prefer an issuer's spec over the template guess unless it remembered it", () => {
+    expect(extractorChoiceForIssuer(3, issuers, "generic_table")).toEqual({
       kind: "parser",
       parserId: "generic_table",
     });
   });
 
+  it("uses the spec the issuer remembered", () => {
+    expect(extractorChoiceForIssuer(4, issuers, "generic_table")).toEqual({ kind: "spec", layoutSpecId: 1 });
+  });
+
+  it("honours a remembered template or Auto-detect", () => {
+    expect(extractorChoiceForIssuer(5, issuers, "generic_table")).toEqual({ kind: "parser", parserId: "auto" });
+    expect(extractorChoiceForIssuer(6, issuers, null)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
+  });
+
+  it("skips a remembered LLM or spec that cannot be run", () => {
+    const withLlm = [
+      { id: 7, default_spec_id: null, default_parser_id: "llm" },
+      { id: 8, default_spec_id: 5, default_parser_id: null },
+    ];
+    const none = { llmConfigured: false, approvedSpecIds: new Set<number>() };
+    expect(extractorChoiceForIssuer(7, withLlm, "layout_e_credit", none)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
+    expect(extractorChoiceForIssuer(8, withLlm, "layout_e_credit", none)).toEqual({ kind: "parser", parserId: "layout_e_credit" });
+    expect(extractorChoiceForIssuer(8, withLlm, null, none)).toBeNull();
+    const ok = { llmConfigured: true, approvedSpecIds: new Set([5]) };
+    expect(extractorChoiceForIssuer(7, withLlm, "layout_e_credit", ok)).toEqual({ kind: "parser", parserId: "llm" });
+    expect(extractorChoiceForIssuer(8, withLlm, "layout_e_credit", ok)).toEqual({ kind: "spec", layoutSpecId: 5 });
+  });
+
   it("returns null when neither is available", () => {
-    expect(extractorChoiceForIssuer(9, specs, null)).toBeNull();
+    expect(extractorChoiceForIssuer(9, issuers, null)).toBeNull();
   });
 });
 

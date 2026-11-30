@@ -69,6 +69,74 @@ describe("IssuerPanel", () => {
     });
   });
 
+  it("sets an issuer's default extractor to Auto-detect, a template or a layout", async () => {
+    const patches: unknown[] = [];
+    setUpHandlers({
+      "GET /parsers": () => [
+        { id: "generic_table", kind: "parser", default_label: "Generic table", display_name: null, is_fallback: true },
+        { id: "layout_a_credit", kind: "parser", default_label: "Sectioned credit card", display_name: "Everyday card", is_fallback: false },
+      ],
+      "GET /layout-specs": () => [
+        { id: 7, name: "BoA custom", version: 2, issuer_id: 1, approved: true, source: "user" },
+        { id: 8, name: "Other bank", version: 1, issuer_id: 2, approved: true, source: "user" },
+      ],
+      "PATCH /issuers/1": async (req) => {
+        patches.push(await req.json());
+        return ISSUERS[0];
+      },
+    });
+    const user = userEvent.setup();
+    render(<IssuerPanel />, { wrapper: TestProviders });
+    const select = await screen.findByLabelText("Default extractor for Bank of America");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Everyday card" })).toBeInTheDocument());
+    const values = Array.from((select as HTMLSelectElement).options).map((o) => o.value);
+    expect(values).toEqual(["", "parser:auto", "parser:layout_a_credit", "parser:generic_table", "spec:7", "parser:llm"]);
+
+    await user.selectOptions(select, "parser:auto");
+    await user.selectOptions(select, "parser:layout_a_credit");
+    await user.selectOptions(select, "spec:7");
+    await waitFor(() => expect(patches).toHaveLength(3));
+    expect(patches).toEqual([
+      { default_parser_id: "auto" },
+      { default_parser_id: "layout_a_credit" },
+      { default_spec_id: 7 },
+    ]);
+  });
+
+  it("clears the default extractor with an explicit null via \"Not set\"", async () => {
+    const patches: unknown[] = [];
+    setUpHandlers({
+      "GET /issuers": () => [{ ...ISSUERS[0], default_parser_id: "auto" }],
+      "PATCH /issuers/1": async (req) => {
+        patches.push(await req.json());
+        return ISSUERS[0];
+      },
+    });
+    const user = userEvent.setup();
+    render(<IssuerPanel />, { wrapper: TestProviders });
+    const select = await screen.findByLabelText("Default extractor for Bank of America");
+    await user.selectOptions(select, "");
+    await waitFor(() => expect(patches).toEqual([{ default_parser_id: null }]));
+  });
+
+  it("labels a remembered layout that is not approved", async () => {
+    setUpHandlers({
+      "GET /issuers": () => [{ ...ISSUERS[0], default_spec_id: 42 }],
+      "GET /layout-specs": () => [],
+    });
+    render(<IssuerPanel />, { wrapper: TestProviders });
+    expect(await screen.findByRole("option", { name: "Layout #42 (not approved)" })).toBeInTheDocument();
+  });
+
+  it("shows the issuer's remembered extractor", async () => {
+    setUpHandlers({
+      "GET /issuers": () => [{ ...ISSUERS[0], default_parser_id: "auto" }],
+    });
+    render(<IssuerPanel />, { wrapper: TestProviders });
+    const select = await screen.findByLabelText("Default extractor for Bank of America");
+    expect(select).toHaveValue("parser:auto");
+  });
+
   it("shows an empty state when there are no issuers", async () => {
     setUpHandlers({ "GET /issuers": () => [] });
     render(<IssuerPanel />, { wrapper: TestProviders });

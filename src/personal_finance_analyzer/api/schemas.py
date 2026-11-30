@@ -183,6 +183,8 @@ class Statement(_Model):
     attention: list[StatementAttention] = Field(default_factory=list)
     #: Flags the user dismissed (still true, hidden from `attention` until their value changes).
     attention_dismissed: list[StatementAttention] = Field(default_factory=list)
+    #: A stuck statement (error, unsupported layout, ...) whose problem the user dismissed.
+    stuck_dismissed: bool = False
     #: The account's currency (`None` until imported).
     currency: str | None = None
     #: A PDF copy was recorded but is no longer in the documents folder (re-import is impossible
@@ -209,6 +211,12 @@ class AttentionDismissal(_Model):
     code: StatementAttention | None = None
 
 
+class AttentionDismissAllResponse(_Model):
+    """`POST /api/statements/attention-dismissals`: statements that had something to dismiss."""
+
+    dismissed: int
+
+
 class StatementPatchResult(Statement):
     """`PATCH /api/statements/{id}`: the statement after the change, plus what moved."""
 
@@ -218,9 +226,11 @@ class StatementPatchResult(Statement):
 
 class ExtractorCandidate(_Model):
     """`GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported
-    with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request."""
+    with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request. The first
+    row is always the `"auto"` pseudo-extractor (`kind="auto"`, `parser_id="auto"`); its `label`
+    names what it would pick for this document and `score` is that pick's score."""
 
-    kind: Literal["parser", "spec", "llm"]
+    kind: Literal["auto", "parser", "spec", "llm"]
     parser_id: str | None = None
     layout_spec_id: int | None = None
     label: str
@@ -253,7 +263,8 @@ class StatementUploadResponse(_Model):
 class ExtractRequest(_Model):
     issuer_id: int
     layout_spec_id: int | None = None
-    #: A built-in parser id, or `"llm"` for the LLM statement parser.
+    #: A built-in parser id (incl. `"generic_table"`), `"auto"` (best template, resolved on the
+    #: document) or `"llm"` for the LLM statement parser.
     parser_id: str | None = None
     remember: bool = False
     #: 1-based pages to keep/parse; `None` = the statement's saved selection (default: all).
@@ -267,7 +278,8 @@ class ReparseRequest(_Model):
     #: Accepted for compatibility with the Layout mapper; the statement's own issuer is used.
     issuer_id: int | None = None
     layout_spec_id: int | None = None
-    #: A built-in parser id, or `"llm"` for the LLM statement parser.
+    #: A built-in parser id (incl. `"generic_table"`), `"auto"` (best template, resolved on the
+    #: document) or `"llm"` for the LLM statement parser.
     parser_id: str | None = None
     #: Accepted and ignored: a re-import never rewrites the remembered layout.
     remember: bool = False
@@ -908,6 +920,10 @@ class IssuerUpdate(_Model):
     name: str | None = None
     match_terms: list[str] | None = None
     default_spec_id: int | None = None
+    #: A template id, `"generic_table"`, `"auto"` or `"llm"`. Setting it clears `default_spec_id`
+    #: and vice versa; give only one. Sending either field as an explicit `null` (with the other
+    #: absent or null) clears the remembered extractor; omitting both leaves it unchanged.
+    default_parser_id: str | None = None
 
 
 class ParserTemplate(_Model):
@@ -919,6 +935,8 @@ class ParserTemplate(_Model):
     kind: Literal["parser"] = "parser"
     default_label: str
     display_name: str | None = None
+    #: The generic table parser: the fallback when no template matches (still selectable).
+    is_fallback: bool = False
 
 
 class ParserDisplayNameUpdate(_Model):

@@ -8,7 +8,16 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/use-toast";
 import { EmptyState, ErrorState, LoadingState } from "@/components/primitives/states";
 
-import { useCreateIssuer, useDeleteIssuer, useIssuers, usePreviewIssuerMatch, useUpdateIssuer } from "./hooks";
+import { templateLabel, useParserTemplates } from "@/api/templates";
+
+import {
+  useCreateIssuer,
+  useDeleteIssuer,
+  useIssuers,
+  useLayoutSpecs,
+  usePreviewIssuerMatch,
+  useUpdateIssuer,
+} from "./hooks";
 
 type Issuer = components["schemas"]["Issuer"];
 
@@ -38,6 +47,98 @@ function useMatchPreviewCount(matchTerms: string[]): { count: number; loading: b
 
   const previewQuery = usePreviewIssuerMatch(debounced);
   return { count: previewQuery.data?.length ?? 0, loading: previewQuery.isFetching };
+}
+
+/** The issuer's remembered extractor as a select value: "spec:<id>", "parser:<id>" or "". */
+function defaultExtractorValue(issuer: Issuer): string {
+  if (issuer.default_spec_id != null) return `spec:${issuer.default_spec_id}`;
+  if (issuer.default_parser_id) return `parser:${issuer.default_parser_id}`;
+  return "";
+}
+
+/** Label for a stored default that has no option: an unapproved/archived layout or a template that is gone. */
+function unknownDefaultLabel(value: string): string {
+  const [kind, rest = ""] = value.split(":", 2);
+  return kind === "spec" ? `Layout #${rest} (not approved)` : `${rest.replace(/_/g, " ")} (unavailable)`;
+}
+
+/**
+ * "Default extractor" select: what an import for this issuer starts with. Writes `default_parser_id`
+ * (a template, Auto-detect or the LLM) or `default_spec_id` (an approved layout) via PATCH; the
+ * server keeps the two mutually exclusive. "Not set" sends an explicit null, which clears the
+ * remembered choice.
+ */
+function DefaultExtractorSelect({ issuer }: { issuer: Issuer }) {
+  const templatesQuery = useParserTemplates();
+  const specsQuery = useLayoutSpecs();
+  const updateIssuer = useUpdateIssuer();
+  const { toast } = useToast();
+  const templates = React.useMemo(() => {
+    const all = templatesQuery.data ?? [];
+    return [...all.filter((t) => !t.is_fallback), ...all.filter((t) => t.is_fallback)];
+  }, [templatesQuery.data]);
+  const specs = (specsQuery.data ?? []).filter((spec) => spec.approved && spec.issuer_id === issuer.id);
+  const value = defaultExtractorValue(issuer);
+  const known = new Set(["", "parser:auto", "parser:llm", ...templates.map((t) => `parser:${t.id}`), ...specs.map((s) => `spec:${s.id}`)]);
+
+  function change(next: string) {
+    const [kind, rest] = next === "" ? ["", ""] : next.split(":", 2);
+    const body =
+      kind === "spec" && rest
+        ? { default_spec_id: Number(rest) }
+        : kind === "parser" && rest
+          ? { default_parser_id: rest }
+          : kind === ""
+            ? { default_parser_id: null }
+            : null;
+    if (body === null) return;
+    updateIssuer.mutate(
+      { id: issuer.id, body },
+      {
+        onError: (err) => {
+          toast({
+            title: "Could not set the default extractor",
+            description: err instanceof Error ? err.message : String(err),
+            variant: "destructive",
+          });
+        },
+      },
+    );
+  }
+
+  return (
+    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+      Default extractor
+      <select
+        className="h-8 rounded-md border border-input bg-transparent px-2 text-sm text-foreground"
+        aria-label={`Default extractor for ${issuer.name}`}
+        value={value}
+        disabled={updateIssuer.isPending}
+        onChange={(event) => change(event.target.value)}
+      >
+        <option value="">Not set</option>
+        <option value="parser:auto">Auto-detect (best template)</option>
+        <optgroup label="Built-in templates">
+          {templates.map((t) => (
+            <option key={t.id} value={`parser:${t.id}`} title={t.id}>
+              {templateLabel(t)}
+            </option>
+          ))}
+        </optgroup>
+        {specs.length > 0 ? (
+          <optgroup label="Layouts">
+            {specs.map((spec) => (
+              <option key={spec.id} value={`spec:${spec.id}`}>
+                {spec.name} v{spec.version}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        <option value="parser:llm">LLM</option>
+        {known.has(value) ? null : <option value={value}>{unknownDefaultLabel(value)}</option>}
+      </select>
+    </label>
+  );
 }
 
 function IssuerRow({ issuer }: { issuer: Issuer }) {
@@ -141,6 +242,7 @@ function IssuerRow({ issuer }: { issuer: Issuer }) {
             ? "Checking statements…"
             : `Matches ${count} past statement${count === 1 ? "" : "s"}.`}
         </span>
+        <DefaultExtractorSelect issuer={issuer} />
       </div>
       <div className="flex gap-2">
         <Button size="sm" variant="outline" onClick={startEdit}>

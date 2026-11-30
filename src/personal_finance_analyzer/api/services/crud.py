@@ -860,7 +860,11 @@ def update_issuer(
     name: str | None,
     match_terms: list[str] | None,
     default_spec_id: int | None,
+    default_parser_id: str | None = None,
+    clear_default: bool = False,
 ) -> Issuer:
+    """`clear_default` removes the remembered extractor (both columns) before any new default is
+    applied."""
     if name is not None and name != issuer.name:
         conflict = session.execute(
             select(Issuer).where(Issuer.name == name, Issuer.id != issuer.id)
@@ -870,9 +874,15 @@ def update_issuer(
         issuer.name = name
     if match_terms is not None:
         issuer.match_terms = json.dumps(match_terms)
+    if clear_default:
+        issuer.default_spec_id = None
+        issuer.default_parser_id = None
     if default_spec_id is not None:
         issuer.default_spec_id = default_spec_id
         issuer.default_parser_id = None  # the remembered extractor is one or the other
+    elif default_parser_id is not None:
+        issuer.default_parser_id = default_parser_id
+        issuer.default_spec_id = None
     session.flush()
     return issuer
 

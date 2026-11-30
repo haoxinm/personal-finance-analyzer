@@ -732,7 +732,7 @@ LAYOUT_B = "Alex/Statements/Bank B/jan.pdf"
 def test_a_folder_file_that_proposes_a_layout_spec_is_imported(
     setup: FolderScanner, session: Session
 ) -> None:
-    add_layout_b_spec(session, add_layout_b_bank(session))
+    add_layout_b_spec(session, add_layout_b_bank(session), remembered=True)
     put_layout_b(LAYOUT_B)
     report = scan_stable(setup)
     assert actions(report) == {LAYOUT_B: "imported"}, report.items
@@ -747,7 +747,7 @@ def test_a_folder_file_that_proposes_a_layout_spec_is_imported(
 def test_a_statement_read_with_no_transactions_needs_attention(
     setup: FolderScanner, session: Session
 ) -> None:
-    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True)
+    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True, remembered=True)
     put_layout_b(LAYOUT_B)
     report = scan_stable(setup)
     assert actions(report) == {LAYOUT_B: "failed"}, report.items
@@ -765,7 +765,7 @@ def test_a_statement_read_with_no_transactions_needs_attention(
 def test_a_reimport_that_finds_rows_settles_the_record(
     setup: FolderScanner, session: Session, engine: Engine
 ) -> None:
-    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True)
+    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True, remembered=True)
     put_layout_b(LAYOUT_B)
     scan_stable(setup)
     (statement,) = statements(session)
@@ -781,7 +781,7 @@ def test_a_reimport_that_finds_rows_settles_the_record(
 def test_a_failed_record_of_a_statement_that_stays_empty_is_not_settled(
     setup: FolderScanner, session: Session
 ) -> None:
-    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True)
+    add_layout_b_spec(session, add_layout_b_bank(session), wrong=True, remembered=True)
     put_layout_b(LAYOUT_B)
     scan_stable(setup)
     record = records(session)[LAYOUT_B]

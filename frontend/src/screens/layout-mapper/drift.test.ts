@@ -28,6 +28,7 @@ function statement(overrides: Partial<Statement>): Statement {
     manual_count: 0,
     excluded_count: 0,
     sign_flip_suggested: false,
+    stuck_dismissed: false,
     ...overrides,
   };
 }

@@ -2,7 +2,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import { existingIssuerIdFromError } from "@/api/client";
-import { useTemplateLabels } from "@/api/templates";
+import { templateLabel, useParserTemplates } from "@/api/templates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -31,7 +31,7 @@ export function IssuerExtractorPicker({
   const issuersQuery = useIssuers();
   const specsQuery = useLayoutSpecs();
   const settingsQuery = useImportSettings();
-  const { labelFor } = useTemplateLabels();
+  const templatesQuery = useParserTemplates();
   const createIssuer = useCreateIssuer();
   const [isCreatingIssuer, setIsCreatingIssuer] = React.useState(false);
   const [newIssuerName, setNewIssuerName] = React.useState("");
@@ -46,7 +46,21 @@ export function IssuerExtractorPicker({
   const existingIssuer =
     (existingId !== null ? issuers.find((i) => i.id === existingId) : undefined) ?? nameMatch;
   const selectIssuer = (issuerId: number) =>
-    onIssuerChange(issuerId, extractorChoiceForIssuer(issuerId, specs, fallbackParserId));
+    onIssuerChange(
+      issuerId,
+      extractorChoiceForIssuer(
+        issuerId,
+        issuers,
+        fallbackParserId,
+        // While the settings or layouts are still loading, nothing is ruled out.
+        settingsQuery.data && specsQuery.data
+          ? {
+              llmConfigured: settingsQuery.data.llm.mode !== "none",
+              approvedSpecIds: new Set(specsQuery.data.filter((s) => s.approved).map((s) => s.id)),
+            }
+          : undefined,
+      ),
+    );
   const closeCreateForm = () => {
     setIsCreatingIssuer(false);
     setNewIssuerName("");
@@ -54,11 +68,29 @@ export function IssuerExtractorPicker({
   };
   const specs = specsQuery.data ?? [];
   const specsForIssuer = specs.filter((s) => s.issuer_id === item.issuerId && s.approved);
-  const fallbackParserId = item.proposal?.parser_id ?? null;
+  // The built-in template the proposal detected. A spec-based proposal (layout_spec_id set) has
+  // no template guess: `parser_id` is not a template there.
+  const proposal = item.proposal;
+  const detectedParserId =
+    proposal && proposal.layout_spec_id === null && proposal.parser_id !== null && proposal.parser_id !== "llm"
+      ? proposal.parser_id
+      : null;
+  const fallbackParserId = detectedParserId;
+  const builtInParserId = detectedParserId;
+  const templates = React.useMemo(() => {
+    const all = templatesQuery.data ?? [];
+    return [...all.filter((t) => !t.is_fallback), ...all.filter((t) => t.is_fallback)];
+  }, [templatesQuery.data]);
+  const knownTemplateIds = new Set(templates.map((t) => t.id));
+  const choiceParserId = item.extractorChoice?.kind === "parser" ? item.extractorChoice.parserId : null;
+  // A template that is chosen/detected but missing from the list (not loaded yet) stays selectable.
+  const extraTemplateIds = [builtInParserId, choiceParserId].filter(
+    (id, i, all): id is string =>
+      id !== null && id !== "auto" && id !== "llm" && !knownTemplateIds.has(id) && all.indexOf(id) === i,
+  );
 
   const llmMode = settingsQuery.data?.llm.mode;
   const llmUnavailable = llmMode === undefined || llmMode === "none";
-  const builtInParserId = fallbackParserId !== null && fallbackParserId !== "llm" ? fallbackParserId : null;
 
   const extractorValue =
     item.extractorChoice === null
@@ -160,6 +192,7 @@ export function IssuerExtractorPicker({
         <select
           className="h-8 rounded-md border border-input bg-transparent px-2 text-sm text-foreground"
           value={extractorValue}
+          // The server requires an issuer to run an extraction, so choose one first.
           disabled={item.issuerId === null}
           onChange={(event) => {
             const [kind, rest] = event.target.value.split(":", 2);
@@ -173,20 +206,33 @@ export function IssuerExtractorPicker({
           <option value="" disabled>
             Select an extractor…
           </option>
-          {builtInParserId !== null ? (
-            <option value={`parser:${builtInParserId}`} title={builtInParserId}>
-              Auto-detected: {labelFor(builtInParserId) ?? builtInParserId}
-              {item.proposal ? ` (${Math.round(item.proposal.confidence * 100)}% match)` : ""}
-            </option>
+          <option value="parser:auto">Auto-detect (best template)</option>
+          <optgroup label="Built-in templates">
+            {templates.map((t) => (
+              <option key={t.id} value={`parser:${t.id}`} title={t.id}>
+                {templateLabel(t)}
+                {t.id === builtInParserId && proposal ? ` (detected, ${Math.round(proposal.confidence * 100)}%)` : ""}
+              </option>
+            ))}
+            {extraTemplateIds.map((id) => (
+              <option key={id} value={`parser:${id}`} title={id}>
+                {id.replace(/_/g, " ")}
+                {id === builtInParserId && proposal ? ` (detected, ${Math.round(proposal.confidence * 100)}%)` : ""}
+              </option>
+            ))}
+          </optgroup>
+          {specsForIssuer.length > 0 ? (
+            <optgroup label="This issuer's layouts">
+              {specsForIssuer.map((spec) => (
+                <option key={spec.id} value={`spec:${spec.id}`}>
+                  {spec.name} v{spec.version}
+                </option>
+              ))}
+            </optgroup>
           ) : null}
           <option value="parser:llm" disabled={llmUnavailable && extractorValue !== "parser:llm"}>
             LLM (reads the selected pages)
           </option>
-          {specsForIssuer.map((spec) => (
-            <option key={spec.id} value={`spec:${spec.id}`}>
-              {spec.name} v{spec.version}
-            </option>
-          ))}
         </select>
         {llmMode === "none" ? (
           <span className="font-normal">

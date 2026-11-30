@@ -24,8 +24,13 @@ function readHidden(): string | null {
 
 export function AttentionHint({
   attention,
+  onDismissAll,
+  dismissing = false,
 }: {
   attention: Pick<ImportAttention, "statements" | "folderProblems"> & { signature?: string };
+  /** Dismiss every flag behind this hint; the button only shows when given. */
+  onDismissAll?: () => void;
+  dismissing?: boolean;
 }) {
   const signature = attention.signature ?? `${attention.statements}|${attention.folderProblems}`;
   const [hidden, setHidden] = React.useState<string | null>(readHidden);
@@ -62,13 +67,25 @@ export function AttentionHint({
           {plural(attention.folderProblems, "folder file", "folder files")} could not be imported
         </Link>
       ) : null}
-      <button
-        type="button"
-        onClick={hide}
-        className="ml-auto text-xs font-medium underline underline-offset-2 hover:opacity-80"
-      >
-        Hide
-      </button>
+      <span className="ml-auto flex items-center gap-3">
+        {onDismissAll ? (
+          <button
+            type="button"
+            onClick={onDismissAll}
+            disabled={dismissing}
+            className="text-xs font-medium underline underline-offset-2 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {dismissing ? "Dismissing…" : "Dismiss all"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={hide}
+          className="text-xs font-medium underline underline-offset-2 hover:opacity-80"
+        >
+          Hide
+        </button>
+      </span>
     </div>
   );
 }

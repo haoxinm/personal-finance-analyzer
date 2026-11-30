@@ -155,6 +155,32 @@ export interface paths {
         patch: operations["patch_statement_api_statements__statement_id__patch"];
         trace?: never;
     };
+    "/statements/attention-dismissals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss All Attention
+         * @description Dismiss the "needs attention" flags showing on statements (of `user_id` when given).
+         *
+         *     `codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses
+         *     (`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner
+         *     sends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every
+         *     flag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its
+         *     value changes. Returns how many statements had something to dismiss.
+         */
+        post: operations["dismiss_all_attention_api_statements_attention_dismissals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}/attention-dismissals": {
         parameters: {
             query?: never;
@@ -172,7 +198,7 @@ export interface paths {
          *     changes (another reconciliation delta, other layout warnings, other totals behind a suggested
          *     sign flip). Dismissed flags move to
          *     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
-         *     that is not imported, 400 for a flag the statement is not showing.
+         *     that is neither imported nor stuck, 400 for a flag the statement is not showing.
          */
         post: operations["dismiss_attention_api_statements__statement_id__attention_dismissals_post"];
         /**
@@ -2128,6 +2154,14 @@ export interface components {
             base_url: string;
         };
         /**
+         * AttentionDismissAllResponse
+         * @description `POST /api/statements/attention-dismissals`: statements that had something to dismiss.
+         */
+        AttentionDismissAllResponse: {
+            /** Dismissed */
+            dismissed: number;
+        };
+        /**
          * AttentionDismissal
          * @description `POST /api/statements/{id}/attention-dismissals`: dismiss one flag, or every flag the
          *     statement currently shows when `code` is omitted.
@@ -2474,14 +2508,16 @@ export interface components {
         /**
          * ExtractorCandidate
          * @description `GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported
-         *     with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request.
+         *     with. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request. The first
+         *     row is always the `"auto"` pseudo-extractor (`kind="auto"`, `parser_id="auto"`); its `label`
+         *     names what it would pick for this document and `score` is that pick's score.
          */
         ExtractorCandidate: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "parser" | "spec" | "llm";
+            kind: "auto" | "parser" | "spec" | "llm";
             /** Parser Id */
             parser_id?: string | null;
             /** Layout Spec Id */
@@ -2873,6 +2909,8 @@ export interface components {
             match_terms?: string[] | null;
             /** Default Spec Id */
             default_spec_id?: number | null;
+            /** Default Parser Id */
+            default_parser_id?: string | null;
         };
         /** Job */
         Job: {
@@ -3312,6 +3350,11 @@ export interface components {
             default_label: string;
             /** Display Name */
             display_name?: string | null;
+            /**
+             * Is Fallback
+             * @default false
+             */
+            is_fallback: boolean;
         };
         /**
          * PiiTestRequest
@@ -3739,6 +3782,11 @@ export interface components {
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
             attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /**
+             * Stuck Dismissed
+             * @default false
+             */
+            stuck_dismissed: boolean;
             /** Currency */
             currency?: string | null;
             /**
@@ -3885,6 +3933,11 @@ export interface components {
             attention?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
             /** Attention Dismissed */
             attention_dismissed?: ("no_transactions" | "all_duplicates" | "reconciliation_mismatch" | "layout_drift" | "pdf_missing" | "sign_flip")[];
+            /**
+             * Stuck Dismissed
+             * @default false
+             */
+            stuck_dismissed: boolean;
             /** Currency */
             currency?: string | null;
             /**
@@ -5793,6 +5846,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatementPatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_all_attention_api_statements_attention_dismissals_post: {
+        parameters: {
+            query?: {
+                user_id?: number | null;
+                codes?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionDismissAllResponse"];
                 };
             };
             /** @description Validation Error */

@@ -627,13 +627,82 @@
         }
       }
     },
+    "/statements/attention-dismissals": {
+      "post": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Dismiss All Attention",
+        "description": "Dismiss the \"needs attention\" flags showing on statements (of `user_id` when given).\n\n`codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses\n(`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner\nsends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every\nflag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its\nvalue changes. Returns how many statements had something to dismiss.",
+        "operationId": "dismiss_all_attention_api_statements_attention_dismissals_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "codes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Codes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionDismissAllResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/statements/{statement_id}/attention-dismissals": {
       "post": {
         "tags": [
           "statements"
         ],
         "summary": "Dismiss Attention",
-        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings, other totals behind a suggested\nsign flip). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is not imported, 400 for a flag the statement is not showing.",
+        "description": "Dismiss one \"needs attention\" flag (`code`), or all that are showing (`code` omitted).\n\nThe dismissal is remembered with the flag's current value, so it holds only until that value\nchanges (another reconciliation delta, other layout warnings, other totals behind a suggested\nsign flip). Dismissed flags move to\n`attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one\nthat is neither imported nor stuck, 400 for a flag the statement is not showing.",
         "operationId": "dismiss_attention_api_statements__statement_id__attention_dismissals_post",
         "parameters": [
           {
@@ -8228,6 +8297,20 @@
         "title": "ApiKeyPut",
         "description": "`PUT /api/settings/api-key` body (I7: the key is written straight to the OS keychain via\n`config.set_api_key` \u2014 never to `config.toml`, the database, a response, or a log line).\nThe key is stored for `base_url`'s host (default: the saved `[llm] base_url`), so it is only\never sent to that host."
       },
+      "AttentionDismissAllResponse": {
+        "properties": {
+          "dismissed": {
+            "type": "integer",
+            "title": "Dismissed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dismissed"
+        ],
+        "title": "AttentionDismissAllResponse",
+        "description": "`POST /api/statements/attention-dismissals`: statements that had something to dismiss."
+      },
       "AttentionDismissal": {
         "properties": {
           "code": {
@@ -9222,6 +9305,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "auto",
               "parser",
               "spec",
               "llm"
@@ -9282,7 +9366,7 @@
           "label"
         ],
         "title": "ExtractorCandidate",
-        "description": "`GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported\nwith. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request."
+        "description": "`GET /api/statements/{id}/extractors` row: an extractor the statement could be re-imported\nwith. Send `parser_id` or `layout_spec_id` (exactly one) in the re-import request. The first\nrow is always the `\"auto\"` pseudo-extractor (`kind=\"auto\"`, `parser_id=\"auto\"`); its `label`\nnames what it would pick for this document and `score` is that pick's score."
       },
       "ExtractorProposal": {
         "properties": {
@@ -10547,6 +10631,17 @@
               }
             ],
             "title": "Default Spec Id"
+          },
+          "default_parser_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Parser Id"
           }
         },
         "type": "object",
@@ -11687,6 +11782,11 @@
               }
             ],
             "title": "Display Name"
+          },
+          "is_fallback": {
+            "type": "boolean",
+            "title": "Is Fallback",
+            "default": false
           }
         },
         "type": "object",
@@ -12859,6 +12959,11 @@
             "type": "array",
             "title": "Attention Dismissed"
           },
+          "stuck_dismissed": {
+            "type": "boolean",
+            "title": "Stuck Dismissed",
+            "default": false
+          },
           "currency": {
             "anyOf": [
               {
@@ -13304,6 +13409,11 @@
             },
             "type": "array",
             "title": "Attention Dismissed"
+          },
+          "stuck_dismissed": {
+            "type": "boolean",
+            "title": "Stuck Dismissed",
+            "default": false
           },
           "currency": {
             "anyOf": [

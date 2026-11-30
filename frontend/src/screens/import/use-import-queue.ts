@@ -11,7 +11,7 @@ import {
 } from "./api";
 import { isSkipConfirmForIssuer } from "./storage";
 import type { components } from "@/api/client";
-import type { ExtractorChoice, ExtractorProposal, ImportItem, ImportItemStatus, LayoutSpec, Statement } from "./types";
+import type { ExtractorChoice, ExtractorProposal, ImportItem, ImportItemStatus, Issuer, Statement } from "./types";
 
 /** A parser/spec is a "confident" proposal (§2f.2: "the parser's `detect_score` is >= 0.8")
  * worth pre-selecting and importable in one click. Mirrors the backend's own
@@ -37,16 +37,34 @@ export function extractorChoiceFromProposal(proposal: {
   return null;
 }
 
-/** The extractor to fall back to when the user switches issuer: that issuer's own approved
- * layout spec if it has one, else the original built-in parser guess (layout detection is
- * issuer-agnostic), else nothing (the user must pick from that issuer's specs, if any). */
+/** What can actually be run: a remembered LLM needs the LLM configured, a remembered spec must be
+ * an approved layout of the issuer. Omitted: nothing is checked. */
+export interface ExtractorAvailability {
+  llmConfigured: boolean;
+  approvedSpecIds: ReadonlySet<number>;
+}
+
+/** The extractor to offer when the user switches issuer: what that issuer remembered (its
+ * `default_spec_id`, or `default_parser_id` including "auto"), else the original built-in template
+ * guess (layout detection is issuer-agnostic), else nothing. An issuer's approved spec is not
+ * preferred merely for existing: the template guess wins unless the issuer remembered the spec.
+ * A remembered choice that cannot be run (see `ExtractorAvailability`) is skipped for the guess. */
 export function extractorChoiceForIssuer(
   issuerId: number,
-  specs: LayoutSpec[],
+  issuers: readonly Pick<Issuer, "id" | "default_spec_id" | "default_parser_id">[],
   fallbackParserId: string | null,
+  availability?: ExtractorAvailability,
 ): ExtractorChoice | null {
-  const ownSpec = specs.find((s) => s.issuer_id === issuerId && s.approved);
-  if (ownSpec) return { kind: "spec", layoutSpecId: ownSpec.id };
+  const issuer = issuers.find((i) => i.id === issuerId);
+  if (issuer?.default_spec_id != null) {
+    if (!availability || availability.approvedSpecIds.has(issuer.default_spec_id)) {
+      return { kind: "spec", layoutSpecId: issuer.default_spec_id };
+    }
+  } else if (issuer?.default_parser_id) {
+    if (issuer.default_parser_id !== "llm" || !availability || availability.llmConfigured) {
+      return { kind: "parser", parserId: issuer.default_parser_id };
+    }
+  }
   if (fallbackParserId !== null) return { kind: "parser", parserId: fallbackParserId };
   return null;
 }

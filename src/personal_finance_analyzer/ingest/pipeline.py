@@ -89,8 +89,13 @@ from personal_finance_analyzer.ingest.layout_spec import build_parser_for_row, r
 from personal_finance_analyzer.ingest.normalize import normalize
 from personal_finance_analyzer.ingest.pages import dump_pages, load_pages, validate_pages
 from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
-from personal_finance_analyzer.ingest.registry import default_label, discover_all_parsers
-from personal_finance_analyzer.ingest.registry import select as select_parser
+from personal_finance_analyzer.ingest.registry import (
+    AUTO_EXTRACTOR_ID,
+    TEMPLATE_CONFIDENT_SCORE,
+    default_label,
+    discover_all_parsers,
+    select_template_first,
+)
 
 logger = get_logger("ingest.pipeline")
 
@@ -113,7 +118,7 @@ NO_TEXT_LAYER_MESSAGE = (
 NO_TRANSACTIONS_WARNING = "No transactions were found in the selected pages."
 
 #: A parser must score strictly above this for a proposal to be `confident` (§3.12a).
-CONFIDENT_SCORE_THRESHOLD = 0.8
+CONFIDENT_SCORE_THRESHOLD = TEMPLATE_CONFIDENT_SCORE
 
 #: A drift signal (§2d.1): the winning parser's `detect_score` moved by at least this much from
 #: the account's previous statement. Not specified numerically by the plan beyond its own
@@ -300,6 +305,7 @@ def propose_import(
             else:
                 _stage_pdf(pdf_path, file_sha256)
             extra["user_id"] = user_id
+            extra["attention_dismissed"] = None  # a retry: a dismissed stuck state lapses
             failed_parser = existing.parser_id if retry_after_failure else None
             if retry_after_failure:
                 # A failed built-in parse is retryable: re-proposing reopens the statement
@@ -589,8 +595,8 @@ def _remembered_selection(
             return None
         return spec_parser.id, spec_parser.version, score, row.id
     remembered = issuer.default_parser_id
-    if remembered is None or remembered in exclude:
-        return None
+    if remembered is None or remembered in exclude or remembered == AUTO_EXTRACTOR_ID:
+        return None  # "auto" is just normal template-first scoring
     if remembered == "llm":
         if not settings.llm.is_configured:
             return None
@@ -636,22 +642,28 @@ def _select_parser(
     """Score every built-in/entry-point parser plus, when an issuer matched, every approved
     layout spec remembered for that issuer (§2f.1, §2f.2) — for every account type, since the
     account type is not known until parsing runs and a spec's own `account_type` is usually a
-    stronger signal than guessing one first. Returns the winning parser, its `detect()` score,
-    and the `layout_specs.id` it came from (`None` for a built-in parser)."""
-    candidates: list[StatementParser] = [p for p in discover_all_parsers() if p.id not in exclude]
+    stronger signal than guessing one first. Templates are scored first and specs only consulted
+    when no template is confident (`registry.select_template_first`). Returns the winning parser,
+    its `detect()` score, and the `layout_specs.id` it came from (`None` for a built-in
+    parser)."""
+    templates = [p for p in discover_all_parsers() if p.id not in exclude]
     spec_by_parser_id: dict[str, LayoutSpec] = {}
-    if issuer_id is not None:
-        for account_type in ("credit", "checking", "savings"):
-            spec_row = resolve_spec(session, issuer_id=issuer_id, account_type=account_type)
-            if (
-                spec_row is not None
-                and spec_row.parser_id not in spec_by_parser_id
-                and spec_row.parser_id not in exclude
-            ):
-                spec_by_parser_id[spec_row.parser_id] = spec_row
-                candidates.append(cast(StatementParser, build_parser_for_row(spec_row)))
+    spec_parsers: list[StatementParser] = []
 
-    selected = select_parser(doc, candidates)
+    def specs() -> list[StatementParser]:
+        if issuer_id is not None:
+            for account_type in ("credit", "checking", "savings"):
+                spec_row = resolve_spec(session, issuer_id=issuer_id, account_type=account_type)
+                if (
+                    spec_row is not None
+                    and spec_row.parser_id not in spec_by_parser_id
+                    and spec_row.parser_id not in exclude
+                ):
+                    spec_by_parser_id[spec_row.parser_id] = spec_row
+                    spec_parsers.append(cast(StatementParser, build_parser_for_row(spec_row)))
+        return spec_parsers
+
+    selected = select_template_first(doc, templates, specs)
     score = _detect_score(selected, doc)
     layout_spec_id = spec_by_parser_id[selected.id].id if selected.id in spec_by_parser_id else None
     return selected, score, layout_spec_id
@@ -733,9 +745,14 @@ def confirm_import(
         raise ValueError("exactly one of parser_id or layout_spec_id must be given")
 
     user_id, path = _resolve_source(statement)
+    # A new extraction attempt: any "dismissed" stuck state no longer applies to its outcome.
+    statement.attention_dismissed = None
     settings = load_settings()
     full_doc = extract(path)
     doc = _apply_page_selection(statement, full_doc, pages)
+    remember_as_auto = parser_id == AUTO_EXTRACTOR_ID
+    if remember_as_auto:
+        parser_id, layout_spec_id = resolve_auto(session, doc, issuer_id)
     parser = _resolve_parser(
         session, parser_id=parser_id, layout_spec_id=layout_spec_id, user_id=user_id
     )
@@ -761,6 +778,7 @@ def confirm_import(
         parser=parser,
         layout_spec_id=layout_spec_id,
         remember=remember,
+        remember_as_auto=remember_as_auto,
     )
     _finish_pdf(session, statement, path, settings, in_place=keep_in_place)
     return result
@@ -798,6 +816,7 @@ def _resolve_source(statement: Statement) -> tuple[int, Path]:
 def _mark_failed(session: Session, statement: Statement, status: str, error_detail: str) -> None:
     statement.status = status
     statement.error_detail = error_detail
+    statement.attention_dismissed = None  # a fresh failure is shown again, even if identical
     session.commit()
 
 
@@ -829,6 +848,20 @@ def _resolve_parser(
     raise UnsupportedLayoutError(f"no parser registered with id={parser_id!r}")
 
 
+def resolve_auto(
+    session: Session,
+    doc: ExtractedDoc,
+    issuer_id: int | None,
+    *,
+    exclude: frozenset[str] = frozenset(),
+) -> tuple[str | None, int | None]:
+    """Resolve the ``"auto"`` pseudo extractor on ``doc`` to the real winner as
+    ``(parser_id, layout_spec_id)`` (exactly one is set): the template-first selection, never
+    picking a parser id in ``exclude``."""
+    selected, _score, spec_id = _select_parser(session, doc, issuer_id, exclude=exclude)
+    return (None, spec_id) if spec_id is not None else (selected.id, None)
+
+
 def extractor_exists(
     session: Session, *, parser_id: str | None, layout_spec_id: int | None
 ) -> bool:
@@ -836,7 +869,7 @@ def extractor_exists(
     LLM call). Lets the API reject an unusable recorded extractor up front."""
     if layout_spec_id is not None:
         return session.get(LayoutSpec, layout_spec_id) is not None
-    if parser_id in ("llm", generic_table.id):
+    if parser_id in ("llm", generic_table.id, AUTO_EXTRACTOR_ID):
         return True
     return any(candidate.id == parser_id for candidate in discover_all_parsers())
 
@@ -859,6 +892,7 @@ def _persist_parsed_statement(
     commit: bool = True,
     absorb: bool = True,
     manual_baseline: Counter[tuple[str, int]] | None = None,
+    remember_as_auto: bool = False,
 ) -> ImportResult:
     """Insert `parsed`'s rows and mark `statement` parsed. Commits (twice: the rows, then the
     transfer pairing) unless `commit=False`, which `reparse` uses so the rebuild and the restore of
@@ -977,7 +1011,12 @@ def _persist_parsed_statement(
     # not block it; an extractor that found nothing is not worth remembering.
     remembered = remember and bool(parsed.transactions)
     if remembered:
-        if layout_spec_id is not None:
+        if remember_as_auto:
+            # The user picked "auto": remember that, never whichever template or layout spec
+            # happened to win this time.
+            issuer.default_parser_id = AUTO_EXTRACTOR_ID
+            issuer.default_spec_id = None
+        elif layout_spec_id is not None:
             issuer.default_spec_id = layout_spec_id
             issuer.default_parser_id = None
         else:
@@ -1549,6 +1588,8 @@ def reparse(
     doc = full_doc.select_pages(
         load_pages(new_selection if new_selection is not None else statement.selected_pages)
     )
+    if parser_id == AUTO_EXTRACTOR_ID:
+        parser_id, layout_spec_id = resolve_auto(session, doc, account.issuer_id)
     parser = _resolve_parser(
         session, parser_id=parser_id, layout_spec_id=layout_spec_id, user_id=account.user_id
     )
@@ -2162,7 +2203,7 @@ def repropose(session: Session, statement_id: int) -> ImportProposal:
 class ExtractorCandidate:
     """One extractor a statement could be (re-)imported with."""
 
-    kind: str  # 'parser' | 'spec' | 'llm'
+    kind: str  # 'auto' | 'parser' | 'spec' | 'llm'
     parser_id: str | None  # the built-in parser id, or 'llm'; None for a spec
     layout_spec_id: int | None
     label: str
@@ -2198,6 +2239,49 @@ def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorC
 
     names = {row.parser_id: row.display_name for row in session.scalars(select(TemplateName))}
     out: list[ExtractorCandidate] = []
+    # Like `repropose`, the extractor that just failed on this statement is not the auto pick.
+    failed_parser = (
+        statement.parser_id
+        if statement.status in (STATUS_UNSUPPORTED_LAYOUT, STATUS_ERROR) and statement.parser_id
+        else None
+    )
+    auto_id, auto_spec_id = resolve_auto(
+        session,
+        doc,
+        statement.issuer_id,
+        exclude=frozenset({failed_parser}) if failed_parser else frozenset(),
+    )
+    auto_score: float | None = None
+    auto_name = default_label(AUTO_EXTRACTOR_ID)
+    if auto_spec_id is None and auto_id is not None:
+        winner = next(
+            (p for p in (*discover_all_parsers(), generic_table) if p.id == auto_id), None
+        )
+        if winner is not None:
+            auto_score = _detect_score(winner, doc)
+        auto_name = (
+            f"{auto_name}: Generic table"
+            if auto_id == generic_table.id
+            else f"{auto_name}: {_parser_label(auto_id, names)}"
+        )
+    elif auto_spec_id is not None:
+        spec_row = session.get(LayoutSpec, auto_spec_id)
+        if spec_row is not None:
+            auto_name = f"{auto_name}: {spec_row.name} (v{spec_row.version})"
+            auto_score = _detect_score(cast(StatementParser, build_parser_for_row(spec_row)), doc)
+    out.append(
+        ExtractorCandidate(
+            kind="auto",
+            parser_id=AUTO_EXTRACTOR_ID,
+            layout_spec_id=None,
+            label=auto_name,
+            score=auto_score,
+            recorded=False,
+            remembered=issuer is not None
+            and issuer.default_spec_id is None
+            and issuer.default_parser_id == AUTO_EXTRACTOR_ID,
+        )
+    )
     for parser in (*discover_all_parsers(), generic_table):
         out.append(
             ExtractorCandidate(
@@ -2252,4 +2336,5 @@ def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorC
             )
         )
     out.sort(key=lambda c: (not c.recorded, -(c.score if c.score is not None else -1.0), c.label))
+    out.sort(key=lambda c: c.kind != "auto")  # stable: the "auto" entry always leads
     return out

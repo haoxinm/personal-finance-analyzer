@@ -503,6 +503,20 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
       {!parsed && statement.error_detail ? (
         <p className="text-xs text-muted-foreground">{statement.error_detail}</p>
       ) : null}
+      {!parsed && statement.stuck_dismissed ? (
+        <p className="text-xs text-muted-foreground" data-testid="stuck-dismissed">
+          Dismissed from the Overview.{" "}
+          <button
+            type="button"
+            className={linkButton}
+            disabled={attn.pending}
+            onClick={() => attn.restore()}
+            aria-label={`Show ${name} on the Overview again`}
+          >
+            Restore
+          </button>
+        </p>
+      ) : null}
       {mode === "idle" ? (
         <div className="flex flex-wrap items-center gap-2">
           {parsed ? (

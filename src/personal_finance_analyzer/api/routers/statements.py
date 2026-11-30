@@ -15,7 +15,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, cast, get_args
 
 from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
@@ -79,6 +79,26 @@ def _attention_flags(
     if sign_flip is not None:
         flags["sign_flip"] = sign_flip
     return flags
+
+
+#: Statuses of a statement that is stuck (never imported); dismissible, keyed by the status.
+STUCK_STATUSES = ("error", "unsupported_layout", "awaiting_extractor", "no_text_layer")
+
+
+def _stuck_fingerprint(statement: Statement) -> str | None:
+    """Set for a stuck statement: a hash of its error. A dismissal lapses when the error text
+    changes and whenever a new attempt starts (a re-upload, confirm or re-extract clears
+    `attention_dismissed`; so does recording a fresh failure), even if it fails the same way."""
+    if statement.status not in STUCK_STATUSES:
+        return None
+    return hashlib.sha256((statement.error_detail or "").encode()).hexdigest()[:16]
+
+
+def _stuck_dismissed(statement: Statement) -> bool:
+    fingerprint = _stuck_fingerprint(statement)
+    return (
+        fingerprint is not None and _load_dismissed(statement).get(statement.status) == fingerprint
+    )
 
 
 def _sign_flip_fingerprint(found: crud.Reconciliation | None) -> str | None:
@@ -147,6 +167,7 @@ def _statement_response(
         ),
     )
     return schemas.Statement(
+        stuck_dismissed=_stuck_dismissed(statement),
         id=statement.id,
         user_id=crud.statement_user_id(session, statement),
         account_id=statement.account_id,
@@ -262,6 +283,50 @@ def _store_dismissed(
     return _statement_response(session, statement)
 
 
+@router.post("/statements/attention-dismissals", response_model=schemas.AttentionDismissAllResponse)
+def dismiss_all_attention(
+    session: SessionDep,
+    user_id: int | None = None,
+    codes: Annotated[list[str] | None, Query()] = None,
+) -> schemas.AttentionDismissAllResponse:
+    """Dismiss the "needs attention" flags showing on statements (of `user_id` when given).
+
+    `codes` (repeatable) limits what is dismissed to those flag codes and stuck statuses
+    (`error`, `unsupported_layout`, `awaiting_extractor`, `no_text_layer`); the Overview banner
+    sends exactly the codes it counts, so nothing it never showed is dismissed. Omitted: every
+    flag and every stuck statement. 400 for an unknown code. Each dismissal holds only until its
+    value changes. Returns how many statements had something to dismiss."""
+    if codes is not None:
+        unknown = set(codes) - set(get_args(schemas.StatementAttention)) - set(STUCK_STATUSES)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"unknown code(s): {sorted(unknown)}")
+    wanted = None if codes is None else set(codes)
+    changed = 0
+    for statement in crud.list_statements(session, user_id=user_id):
+        stuck = _stuck_fingerprint(statement)
+        if stuck is not None:
+            if (wanted is None or statement.status in wanted) and not _stuck_dismissed(statement):
+                statement.attention_dismissed = json.dumps({statement.status: stuck})
+                changed += 1
+            continue
+        if statement.status != "parsed":
+            continue
+        flags = {
+            c: f
+            for c, f in _current_flags(session, statement).items()
+            if wanted is None or c in wanted
+        }
+        dismissed = _load_dismissed(statement)
+        if any(dismissed.get(c) != f for c, f in flags.items()):
+            # Keep earlier dismissals that still hold; add the ones asked for.
+            current = _current_flags(session, statement)
+            kept = {c: f for c, f in dismissed.items() if current.get(c) == f}
+            statement.attention_dismissed = json.dumps({**kept, **flags}, sort_keys=True)
+            changed += 1
+    session.commit()
+    return schemas.AttentionDismissAllResponse(dismissed=changed)
+
+
 @router.post("/statements/{statement_id}/attention-dismissals", response_model=schemas.Statement)
 def dismiss_attention(
     statement_id: int, body: schemas.AttentionDismissal, session: SessionDep
@@ -272,10 +337,17 @@ def dismiss_attention(
     changes (another reconciliation delta, other layout warnings, other totals behind a suggested
     sign flip). Dismissed flags move to
     `attention_dismissed` and no longer count anywhere. 404 for an unknown statement, 409 for one
-    that is not imported, 400 for a flag the statement is not showing."""
+    that is neither imported nor stuck, 400 for a flag the statement is not showing."""
     statement = crud.get_statement(session, statement_id)
     if statement is None:
         raise HTTPException(status_code=404, detail="statement not found")
+    stuck = _stuck_fingerprint(statement)
+    if stuck is not None:
+        if body.code is not None:
+            raise HTTPException(
+                status_code=400, detail="that flag is not showing on this statement"
+            )
+        return _store_dismissed(session, statement, {statement.status: stuck})
     if statement.status != "parsed":
         raise HTTPException(status_code=409, detail="only imported statements have flags")
     flags = _current_flags(session, statement)
@@ -712,6 +784,10 @@ def extract_statement(
         problem = crud.remembered_spec_problem(session, body.issuer_id, body.layout_spec_id)
         if problem is not None:
             raise HTTPException(status_code=400, detail=problem)
+    if body.parser_id is not None and not gateway.extractor_exists(
+        session, parser_id=body.parser_id, layout_spec_id=None
+    ):
+        raise HTTPException(status_code=400, detail=f"unknown extractor {body.parser_id!r}")
 
     job_id = enqueue_import_then_classify(
         runner,
