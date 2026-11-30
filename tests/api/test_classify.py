@@ -106,4 +106,7 @@ def test_preview_classify_calls_egress_guard(
     assert response.status_code == 200
     rows = response.json()
     assert rows[0]["description_clean"] == "Trader Joes"
+    # The exact system prompt (taxonomy keys and labels) is disclosed alongside the CSV.
+    assert "TAXONOMY" in rows[0]["system_prompt"]
+    assert "grocery (" in rows[0]["system_prompt"]
     assert len(calls) == 1

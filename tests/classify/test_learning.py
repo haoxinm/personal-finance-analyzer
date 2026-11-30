@@ -741,3 +741,58 @@ def test_token_fallback_never_beats_the_cache(session: Session) -> None:
     index = _index(session, learn_token_fallback=True)
     outcome = _deterministic(session, _txn(session, seed, 1, "tonys pizza"), learned=index)
     assert outcome is not None and outcome.classified_by == "cache"
+
+
+def test_apply_user_correction_with_create_rule_forgets_an_earlier_vote(session: Session) -> None:
+    seed = base(session)
+    txn = _txn(session, seed, 1, "shop")
+    _correct(session, txn, DINING)
+    assert _events(session) == 1
+    _correct(session, txn, GAS, create_rule=True)
+    assert _events(session) == 0
+    assert session.execute(select(Rule).where(Rule.pattern == "shop")).scalar_one() is not None
+
+
+# --------------------------------------------------------------------------------------------
+# Undo never restores onto a dead subcategory.
+# --------------------------------------------------------------------------------------------
+
+
+def _accept_from_grocery(session: Session) -> tuple[Transaction, cascade.AcceptResult]:
+    seed = base(session)
+    txn = _txn(session, seed, 1, "shop", category=GROCERY, needs_review=True, classified_by="llm")
+    result = cascade.accept_review(
+        session,
+        txn.id,
+        category_key=DINING[0],
+        subcategory_key=DINING[1],
+        create_rule=False,
+    )
+    session.flush()
+    return txn, result
+
+
+def test_undo_skips_a_row_whose_old_subcategory_was_archived(session: Session) -> None:
+    from personal_finance_analyzer.classify import taxonomy_admin as admin
+
+    txn, result = _accept_from_grocery(session)
+    admin.archive_subcategory(session, _sub_id(session, GROCERY))
+    outcome = cascade.undo_accept(session, result.undo)
+    assert outcome.restored == ()
+    assert outcome.taxonomy_skipped == (txn.id,)
+    assert (txn.category_id, txn.subcategory_id) == category_ids(session, *DINING)
+    assert txn.classified_by == "user"
+
+
+def test_undo_remaps_a_row_to_the_merge_target(session: Session) -> None:
+    from personal_finance_analyzer.classify import taxonomy_admin as admin
+
+    txn, result = _accept_from_grocery(session)
+    admin.archive_subcategory(
+        session, _sub_id(session, GROCERY), reassign_to_id=_sub_id(session, WHOLESALE)
+    )
+    outcome = cascade.undo_accept(session, result.undo)
+    assert outcome.restored == (txn.id,)
+    assert outcome.remapped == (txn.id,)
+    assert outcome.taxonomy_skipped == ()
+    assert (txn.category_id, txn.subcategory_id) == category_ids(session, *WHOLESALE)

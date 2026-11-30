@@ -2420,7 +2420,7 @@
           "review"
         ],
         "summary": "Undo Review",
-        "description": "Reverse one accept (or one rule application) from its undo token. `restored` is how many\ntransactions went back; `skipped` lists the ones left alone because they changed afterwards,\nand `rule_skipped` says the accept's rule was left alone for the same reason.",
+        "description": "Reverse one accept (or one rule application) from its undo token. `restored` is how many\ntransactions went back; `skipped` lists the ones left alone because they changed afterwards,\n`rule_skipped` says the accept's rule was left alone for the same reason, `taxonomy_skipped` lists\nrows whose old subcategory was archived (not restored), `remapped` rows moved to a merge target.",
         "operationId": "undo_review_api_review_undo_post",
         "requestBody": {
           "content": {
@@ -2503,7 +2503,7 @@
           "classify"
         ],
         "summary": "Preview Classify",
-        "description": "The exact CSV the next run would send (A5), decoded back into rows. No network call.",
+        "description": "The exact CSV the next run would send (A5), decoded back into rows, each carrying the system\nprompt (taxonomy keys and labels) that goes with it. No network call.",
         "operationId": "preview_classify_api_classify_preview_get",
         "parameters": [
           {
@@ -9664,6 +9664,11 @@
           "description_clean": {
             "type": "string",
             "title": "Description Clean"
+          },
+          "system_prompt": {
+            "type": "string",
+            "title": "System Prompt",
+            "default": ""
           }
         },
         "type": "object",
@@ -13161,6 +13166,20 @@
             "type": "boolean",
             "title": "Rule Skipped",
             "default": false
+          },
+          "taxonomy_skipped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Taxonomy Skipped"
+          },
+          "remapped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Remapped"
           }
         },
         "type": "object",

@@ -224,7 +224,13 @@ def test_undo_token_restores_the_one_time_edit(
     undone = client.post("/api/review/undo", json=reverted["undo"])
 
     assert undone.status_code == 200, undone.text
-    assert undone.json() == {"restored": 1, "skipped": [], "rule_skipped": False}
+    assert undone.json() == {
+        "restored": 1,
+        "skipped": [],
+        "rule_skipped": False,
+        "taxonomy_skipped": [],
+        "remapped": [],
+    }
     session.expire_all()
     restored = session.get(Transaction, txn.id)
     assert restored is not None
@@ -260,7 +266,13 @@ def test_undo_does_not_overwrite_an_edit_made_after_the_revert(
     undone = client.post("/api/review/undo", json=reverted["undo"])
 
     assert undone.status_code == 200, undone.text
-    assert undone.json() == {"restored": 1, "skipped": [one.id], "rule_skipped": False}
+    assert undone.json() == {
+        "restored": 1,
+        "skipped": [one.id],
+        "rule_skipped": False,
+        "taxonomy_skipped": [],
+        "remapped": [],
+    }
     assert _pair(session, one) == WHOLESALE  # the newer edit survives
     assert _pair(session, two) == GAS  # the untouched row went back to its one-time edit
     stored = session.get(Transaction, two.id)
@@ -329,7 +341,13 @@ def test_bulk_revert_skips_unedited_and_missing_rows_and_undoes_as_one(
     assert audit == 0  # the unedited row was not rewritten
 
     undone = client.post("/api/review/undo", json=body["undo"])
-    assert undone.json() == {"restored": 2, "skipped": [], "rule_skipped": False}
+    assert undone.json() == {
+        "restored": 2,
+        "skipped": [],
+        "rule_skipped": False,
+        "taxonomy_skipped": [],
+        "remapped": [],
+    }
     assert _pair(session, one) == GAS and _pair(session, two) == GAS
     stored = session.get(Transaction, one.id)
     assert stored is not None and stored.classified_by == "user"

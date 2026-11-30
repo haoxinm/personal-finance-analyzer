@@ -647,6 +647,11 @@ class ReviewUndoResponse(_Model):
     skipped: list[int] = Field(default_factory=list)
     #: The accept's rule was left alone because it was edited, deleted or replaced since.
     rule_skipped: bool = False
+    #: Transactions left as they are because their pre-accept subcategory has since been archived
+    #: (or its category deactivated) with no merge target to restore onto.
+    taxonomy_skipped: list[int] = Field(default_factory=list)
+    #: Restored transactions that went onto the merge target of a since-merged subcategory.
+    remapped: list[int] = Field(default_factory=list)
 
 
 class BulkUpdateRequest(_Model):
@@ -720,6 +725,9 @@ class ClassifyRunResponse(_Model):
 class ClassifyPreviewRow(_Model):
     merchant_key: str
     description_clean: str
+    #: The exact system prompt sent with the CSV (fixed instructions plus taxonomy keys and
+    #: labels, I1). The same on every row of one response.
+    system_prompt: str = ""
 
 
 class LlmRun(_Model):

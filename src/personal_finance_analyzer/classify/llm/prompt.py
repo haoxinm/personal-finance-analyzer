@@ -7,11 +7,15 @@ template version plus the snapshot's fingerprint, so a stored classification say
 wording produced it.
 
 What leaves the machine from this module: the fixed instructions, and for each active category and
-subcategory its key and label — nothing else the user typed (I1). The taxonomy labels are the
-only user-authored text in the prompt.
+subcategory its key and label (I1: "taxonomy keys and labels" egress alongside `description_clean`)
+— nothing else the user typed. The taxonomy labels are the only user-authored text in the prompt.
+`egress.py` scans them against its `FORBIDDEN` patterns before every send and omits a label that
+matches (the key is still sent).
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from personal_finance_analyzer.classify.llm.schema import answerable_categories
 from personal_finance_analyzer.classify.taxonomy import SnapshotCategory, TaxonomySnapshot
@@ -19,6 +23,10 @@ from personal_finance_analyzer.classify.taxonomy import SnapshotCategory, Taxono
 #: Bump whenever the fixed wording of `build_system_prompt` changes. The recorded version is
 #: `prompt_version(snapshot)`: this plus the taxonomy fingerprint (I10).
 PROMPT_TEMPLATE_VERSION = "v2"
+
+#: Decides whether a user-authored label may be sent. `egress` passes one that rejects labels
+#: matching its FORBIDDEN patterns; `None` sends every label.
+LabelFilter = Callable[[str], bool]
 
 
 def prompt_version(snapshot: TaxonomySnapshot) -> str:
@@ -32,15 +40,23 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _category_line(cat: SnapshotCategory) -> str:
-    parts = [f"{sub.key} ({_one_line(sub.label)})" for sub in cat.subcategories]
+def _named(key: str, label: str, label_ok: LabelFilter | None) -> str:
+    """`key (label)`, or just `key` when the label is filtered out."""
+    text = _one_line(label)
+    if label_ok is not None and not label_ok(text):
+        return key
+    return f"{key} ({text})"
+
+
+def _category_line(cat: SnapshotCategory, label_ok: LabelFilter | None) -> str:
+    parts = [_named(sub.key, sub.label, label_ok) for sub in cat.subcategories]
     if cat.dynamic:
         parts.append("... (dynamic: any lowercase_slug of the store name)")
-    return f"- {cat.key} ({_one_line(cat.label)}): {', '.join(parts)}"
+    return f"- {_named(cat.key, cat.label, label_ok)}: {', '.join(parts)}"
 
 
-def _taxonomy_block(snapshot: TaxonomySnapshot) -> str:
-    return "\n".join(_category_line(cat) for cat in answerable_categories(snapshot))
+def _taxonomy_block(snapshot: TaxonomySnapshot, label_ok: LabelFilter | None) -> str:
+    return "\n".join(_category_line(cat, label_ok) for cat in answerable_categories(snapshot))
 
 
 def _rules(snapshot: TaxonomySnapshot) -> list[str]:
@@ -74,9 +90,11 @@ def _rules(snapshot: TaxonomySnapshot) -> list[str]:
     return rules
 
 
-def build_system_prompt(snapshot: TaxonomySnapshot) -> str:
+def build_system_prompt(snapshot: TaxonomySnapshot, *, label_ok: LabelFilter | None = None) -> str:
     """The system prompt for one run, generated from `snapshot` so it cannot drift from the schema
-    (`schema.batch_json_schema`) or the validation (`Item` against the same snapshot)."""
+    (`schema.batch_json_schema`) or the validation (`Item` against the same snapshot).
+
+    `label_ok` (see `LabelFilter`) lets the egress boundary drop a label it refuses to send."""
     rules = "\n".join(f"- {line}" for line in _rules(snapshot))
     return f"""You classify payment-card and bank transaction descriptions into a fixed taxonomy.
 
@@ -89,5 +107,5 @@ RULES
 {rules}
 
 TAXONOMY (answer with the key before the parentheses; the text in parentheses is its display name)
-{_taxonomy_block(snapshot)}
+{_taxonomy_block(snapshot, label_ok)}
 """

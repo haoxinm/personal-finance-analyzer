@@ -107,6 +107,7 @@ def enqueue_reparse_then_classify(
                     discard_edits=discard_edits,
                     allow_empty=allow_empty,
                     flip_sign=flip_sign,
+                    learning=load_settings().classify,
                 )
             except PfaError:
                 # A failed re-import must not change the already-parsed statement: discard

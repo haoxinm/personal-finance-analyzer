@@ -199,6 +199,7 @@ def reparse(
     discard_edits: bool = False,
     allow_empty: bool = False,
     flip_sign: bool | None = None,
+    learning: ClassifyConfig | None = None,
 ) -> ImportResult:
     """Re-run extraction with a different extractor, rebuilding the statement's rows. A result
     with no transactions replaces a statement that has some only with ``allow_empty``.
@@ -211,6 +212,8 @@ def reparse(
     extra: dict[str, Any] = {"allow_empty": True} if allow_empty else {}
     if flip_sign is not None:
         extra["flip_sign"] = flip_sign
+    if learning is not None:
+        extra["learning"] = learning
     return cast(
         ImportResult,
         fn(
@@ -291,7 +294,12 @@ def add_manual_transaction(
 
 
 def reassign(
-    session: Session, statement_id: int, *, user_id: int, account_id: int
+    session: Session,
+    statement_id: int,
+    *,
+    user_id: int,
+    account_id: int,
+    learning: ClassifyConfig | None = None,
 ) -> tuple[int, int]:
     """Reassign a statement's user/account, recomputing `dedupe_hash` for its rows (§3.5).
     Returns `(rows_moved, duplicates_deleted)`.
@@ -300,7 +308,11 @@ def reassign(
         ModuleNotFoundError: `ingest/pipeline.py` (P2-A) is not present in this build.
     """
     fn = _resolve("personal_finance_analyzer.ingest.pipeline", "reassign")
-    return cast(tuple[int, int], fn(session, statement_id, user_id=user_id, account_id=account_id))
+    extra: dict[str, Any] = {} if learning is None else {"learning": learning}
+    return cast(
+        tuple[int, int],
+        fn(session, statement_id, user_id=user_id, account_id=account_id, **extra),
+    )
 
 
 # ---------------------------------------------------------------------------
