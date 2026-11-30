@@ -390,10 +390,18 @@ class Job(_Model):
 
 #: Where a one-click category suggestion comes from (`classify/candidates.py`), in precedence
 #: order: a one-time edit you made, a payment/transfer's fixed filing, your rules (and legacy
-#: pins), built-in rules, the issuer's own label, the learned merchant cache, and the saved
-#: answer of an earlier LLM run.
+#: pins), what your own earlier corrections of the merchant add up to (`learned`), built-in rules,
+#: the issuer's own label, the learned merchant cache, the saved answer of an earlier LLM run and,
+#: last, a guess from similar merchants you corrected (also `learned`; its label says so).
 CandidateSource = Literal[
-    "one_time_edit", "kind", "user_rule", "builtin_rule", "issuer", "merchant_cache", "llm"
+    "one_time_edit",
+    "kind",
+    "user_rule",
+    "learned",
+    "builtin_rule",
+    "issuer",
+    "merchant_cache",
+    "llm",
 ]
 
 
@@ -639,6 +647,11 @@ class ReviewUndoResponse(_Model):
     skipped: list[int] = Field(default_factory=list)
     #: The accept's rule was left alone because it was edited, deleted or replaced since.
     rule_skipped: bool = False
+    #: Transactions left as they are because their pre-accept subcategory has since been archived
+    #: (or its category deactivated) with no merge target to restore onto.
+    taxonomy_skipped: list[int] = Field(default_factory=list)
+    #: Restored transactions that went onto the merge target of a since-merged subcategory.
+    remapped: list[int] = Field(default_factory=list)
 
 
 class BulkUpdateRequest(_Model):
@@ -712,6 +725,9 @@ class ClassifyRunResponse(_Model):
 class ClassifyPreviewRow(_Model):
     merchant_key: str
     description_clean: str
+    #: The exact system prompt sent with the CSV (fixed instructions plus taxonomy keys and
+    #: labels, I1). The same on every row of one response.
+    system_prompt: str = ""
 
 
 class LlmRun(_Model):
@@ -886,12 +902,70 @@ class Subcategory(_Model):
     name: str
     pending: bool
     merged_into: str | None = None
+    # The fields below are always populated. They are declared nullable-with-default only so the
+    # generated TypeScript types stay optional (openapi-typescript makes any non-null default a
+    # required property), which keeps older clients and fixtures that predate them compiling.
+    protected: bool | None = None
+    origin: str | None = None  # seed | user
+    archived: bool | None = None  # archived or merged away (only listed with include_archived)
+    sort_order: int | None = None
 
 
 class Category(_Model):
     key: str
     name: str
     subcategories: list[Subcategory]
+    id: int | None = None
+    sort_order: int | None = None
+    protected: bool | None = None
+    origin: str | None = None  # seed | user
+    archived: bool | None = None  # archived or merged away
+    dynamic: bool | None = None  # accepts store-slug subcategories (online_shopping)
+
+
+class CategoryCreate(_Model):
+    name: str
+    subcategory_names: list[str] | None = None
+
+
+class CategoryUpdate(_Model):
+    name: str | None = None
+
+
+class CategoryReorder(_Model):
+    keys: list[str]
+
+
+class CategoryMergeRequest(_Model):
+    into_key: str
+
+
+class SubcategoryCreate(_Model):
+    name: str
+
+
+class SubcategoryUpdate(_Model):
+    name: str | None = None
+    category_key: str | None = None
+
+
+class SubcategoryImpact(_Model):
+    id: int
+    key: str
+    name: str
+    transactions: int
+    merchant_map: int
+    rules: int
+    learned: int
+
+
+class CategoryImpact(_Model):
+    category_key: str
+    transactions: int
+    merchant_map: int
+    rules: int
+    learned: int
+    subcategories: list[SubcategoryImpact]
 
 
 class MergeRequest(_Model):
@@ -906,6 +980,8 @@ class Issuer(_Model):
     name: str
     slug: str
     match_terms: list[str]
+    #: Identifiers (domain, phone) learned from statements the user assigned by hand.
+    learned_terms: list[str] = Field(default_factory=list)
     default_spec_id: int | None = None
     #: A remembered built-in parser id (or `"llm"`); exclusive with `default_spec_id`.
     default_parser_id: str | None = None
@@ -919,6 +995,8 @@ class IssuerCreate(_Model):
 class IssuerUpdate(_Model):
     name: str | None = None
     match_terms: list[str] | None = None
+    #: Replaces the learned terms (send `[]` to forget what was learned).
+    learned_terms: list[str] | None = None
     default_spec_id: int | None = None
     #: A template id, `"generic_table"`, `"auto"` or `"llm"`. Setting it clears `default_spec_id`
     #: and vice versa; give only one. Sending either field as an explicit `null` (with the other
@@ -1061,6 +1139,38 @@ class Rule(_Model):
     existing_matches: int | None = None
 
 
+class LearnedMerchant(_Model):
+    """A merchant whose category was learned from the user's corrections (`GET /learned`)."""
+
+    merchant_key: str
+    #: A friendlier label for the merchant (its canonical name, else a representative description).
+    merchant_name: str
+    category_key: str
+    subcategory_key: str
+    #: Separate days the user chose this category (the evidence that counts).
+    votes: int
+    #: Distinct corrected transactions behind those days.
+    transactions: int
+    #: Days of any category chosen for this merchant (how consistent the user has been).
+    total_votes: int
+    #: This category's share of the recency-weighted votes, 0..1.
+    share: float
+    #: What the categorizer records as the confidence of a learned answer, 0.6..0.95.
+    confidence: float
+    #: When the user last chose this category (ISO timestamp).
+    last_seen: str
+    #: `True` when the evidence is strong enough for the categorizer to apply it. `False` only
+    #: with `include_pending=true`: still collecting evidence, or too inconsistent.
+    active: bool
+
+
+class LearnedPromoteResponse(_Model):
+    """The exact rule a learned merchant became (`existing_matches` counts transactions that
+    `POST /rules/{id}/apply` would change)."""
+
+    rule: Rule
+
+
 class RuleApplyResponse(_Model):
     updated: int
     #: Hand to `POST /review/undo` to reverse this application (rows edited since are skipped).
@@ -1172,6 +1282,19 @@ class WatchSettings(_Model):
     watched_folder: str = ""
 
 
+class ClassifySettings(_Model):
+    """`[classify]`: learning categories from your own corrections (local only)."""
+
+    #: Remember the categories you pick by hand and apply them to the same merchant's other
+    #: transactions once you have chosen the same one on enough separate days.
+    learn_from_corrections: bool = True
+    #: How many separate days the same correction is needed before it is applied (at least 1).
+    learn_min_support: int = Field(default=2, ge=1, le=20)
+    #: Also guess merchants you never corrected from the words they share with ones you did.
+    #: Always goes to Review.
+    learn_token_fallback: bool = False
+
+
 class Settings(_Model):
     llm: LlmSettings
     privacy: PrivacySettings
@@ -1181,6 +1304,8 @@ class Settings(_Model):
     tax: TaxSettings = Field(default_factory=TaxSettings)
     #: Optional on `PUT`, like `tax`.
     watch: WatchSettings = Field(default_factory=WatchSettings)
+    #: Optional on `PUT`, like `tax`.
+    classify: ClassifySettings = Field(default_factory=ClassifySettings)
     #: Read-only (ignored on `PUT`): the settings an environment variable currently controls, as
     #: ``section.field`` (e.g. ``llm.enabled``). Their values here are the effective ones; saving
     #: never writes them to `config.toml`.

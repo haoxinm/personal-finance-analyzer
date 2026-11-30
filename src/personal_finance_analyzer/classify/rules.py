@@ -1,8 +1,9 @@
 """Rule matching, built-in rule seeding, and the issuer-category map (§2b P2-B, D8, A16).
 
-Two static files back this module, both loaded once at import time and validated against
-`taxonomy.py` (an unknown category/subcategory key fails fast rather than silently mis-classifying
-later):
+Two static files back this module, both loaded once at import time and validated *structurally*
+against the seed taxonomy (`taxonomy.load_seed_taxonomy`: an unknown category/subcategory key is a
+typo and fails fast). The live taxonomy is user-editable, so targets are resolved against the
+database (`taxonomy.resolve_pair`, following merges) when they are *used*, never at import:
 
 - `builtin_rules.yaml` — cascade step 4. `sync_builtin_rules()` idempotently upserts these into
   the `rules` table with `source='builtin'` (mirroring `taxonomy.sync_taxonomy`'s pattern), so the
@@ -29,9 +30,13 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from personal_finance_analyzer.classify.taxonomy import CATEGORY_KEYS, subcategories_for
+from personal_finance_analyzer.classify.taxonomy import (
+    SeedTaxonomy,
+    load_seed_taxonomy,
+    resolve_pair,
+)
 from personal_finance_analyzer.core.errors import ConfigError
-from personal_finance_analyzer.db.models import Category, Rule, Subcategory
+from personal_finance_analyzer.db.models import Rule
 from personal_finance_analyzer.ingest.normalize import normalize
 
 _BUILTIN_RULES_RESOURCE = "builtin_rules.yaml"
@@ -40,6 +45,17 @@ _ISSUER_CATEGORY_MAP_RESOURCE = "issuer_category_map.yaml"
 #: `Rule.match_type` values this module understands (§3.2 lists a third, `exact`, for
 #: user-authored rules; no built-in rule uses it — see `builtin_rules.yaml`'s header).
 _MATCH_TYPES = ("exact", "contains", "regex")
+
+
+def _seed_has_pair(seed: SeedTaxonomy, category_key: str, subcategory_key: str) -> bool:
+    return any(
+        cat.key == category_key and any(sub.key == subcategory_key for sub in cat.subcategories)
+        for cat in seed.categories
+    )
+
+
+def _seed_has_category(seed: SeedTaxonomy, category_key: str) -> bool:
+    return any(cat.key == category_key for cat in seed.categories)
 
 
 def _load_yaml_resource(name: str) -> object:
@@ -103,6 +119,7 @@ def load_builtin_rules() -> tuple[BuiltinRuleDef, ...]:
     Raises:
         ConfigError: any of the above checks fails, or the YAML is malformed.
     """
+    seed = load_seed_taxonomy()
     raw = _load_yaml_resource(_BUILTIN_RULES_RESOURCE)
     if not isinstance(raw, list) or not raw:
         raise ConfigError(f"{_BUILTIN_RULES_RESOURCE}: must be a non-empty list at the top level")
@@ -127,9 +144,9 @@ def load_builtin_rules() -> tuple[BuiltinRuleDef, ...]:
 
         if match_type not in _MATCH_TYPES:
             raise ConfigError(f"{_BUILTIN_RULES_RESOURCE}: invalid match_type {match_type!r}")
-        if category_key not in CATEGORY_KEYS:
+        if not _seed_has_category(seed, category_key):
             raise ConfigError(f"{_BUILTIN_RULES_RESOURCE}: unknown category {category_key!r}")
-        if subcategory_key not in subcategories_for(category_key):
+        if not _seed_has_pair(seed, category_key, subcategory_key):
             raise ConfigError(
                 f"{_BUILTIN_RULES_RESOURCE}: unknown subcategory {subcategory_key!r} for "
                 f"category {category_key!r}"
@@ -157,17 +174,18 @@ def load_builtin_rules() -> tuple[BuiltinRuleDef, ...]:
     return tuple(rules)
 
 
-#: Loaded and validated once at import time, exactly like `taxonomy.CATEGORIES` (P0-4's pattern).
+#: Loaded and validated once at import time against the seed taxonomy.
 BUILTIN_RULES: tuple[BuiltinRuleDef, ...] = load_builtin_rules()
 
 
 def sync_builtin_rules(session: Session) -> None:
     """Idempotently upsert `BUILTIN_RULES` into the `rules` table with `source='builtin'`.
 
-    Mirrors `taxonomy.sync_taxonomy`'s upsert pattern: matched by `(pattern, match_type)` among
-    existing `source='builtin'` rows, never deletes a row, and never touches a `source='user'`
-    row. Requires the taxonomy to already be synced (`sync_taxonomy`, P0-4) — every category and
-    subcategory `BUILTIN_RULES` references must already exist.
+    Insert-only, like `taxonomy.sync_taxonomy`: matched by `(pattern, match_type)` among existing
+    `source='builtin'` rows, never deletes or modifies an existing row (so a merged/archived
+    target stays as the user left it), never touches a `source='user'` row, and skips a rule whose
+    `(category, subcategory)` no longer resolves. Merged targets are followed. Expects the
+    taxonomy to be synced (`sync_taxonomy`, P0-4).
 
     Called automatically, and cheaply (a handful of rows), at the start of every
     `cascade.classify_transactions` run, so callers never need to invoke it themselves.
@@ -177,33 +195,27 @@ def sync_builtin_rules(session: Session) -> None:
         for row in session.execute(select(Rule).where(Rule.source == "builtin")).scalars()
     }
     for defn in BUILTIN_RULES:
-        category = session.execute(
-            select(Category).where(Category.key == defn.category_key)
-        ).scalar_one()
-        subcategory = session.execute(
-            select(Subcategory).where(
-                Subcategory.category_id == category.id, Subcategory.key == defn.subcategory_key
+        if (defn.pattern, defn.match_type) in existing:
+            # The target is set on insert only: a later merge/archive repoints the row through
+            # `taxonomy_admin.remap_subcategory`, and a re-sync must not undo that.
+            continue
+        pair = resolve_pair(session, defn.category_key, defn.subcategory_key)
+        if pair is None:  # the user archived/removed that pair: skip rather than resurrect it
+            continue
+        category, subcategory = pair
+        session.add(
+            Rule(
+                user_id=None,
+                match_type=defn.match_type,
+                pattern=defn.pattern,
+                category_id=category.id,
+                subcategory_id=subcategory.id,
+                kind_override=None,
+                priority=100,
+                enabled=True,
+                source="builtin",
             )
-        ).scalar_one()
-
-        row = existing.get((defn.pattern, defn.match_type))
-        if row is None:
-            session.add(
-                Rule(
-                    user_id=None,
-                    match_type=defn.match_type,
-                    pattern=defn.pattern,
-                    category_id=category.id,
-                    subcategory_id=subcategory.id,
-                    kind_override=None,
-                    priority=100,
-                    enabled=True,
-                    source="builtin",
-                )
-            )
-        else:
-            row.category_id = category.id
-            row.subcategory_id = subcategory.id
+        )
     session.flush()
 
 
@@ -225,6 +237,7 @@ def _normalize_label(label: str) -> str:
 
 
 def _load_issuer_category_map() -> dict[str, dict[str, IssuerCategoryMatch]]:
+    seed = load_seed_taxonomy()
     raw = _load_yaml_resource(_ISSUER_CATEGORY_MAP_RESOURCE)
     if raw is None:
         return {}
@@ -246,12 +259,12 @@ def _load_issuer_category_map() -> dict[str, dict[str, IssuerCategoryMatch]]:
                 )
             category_key = str(mapping.get("category", ""))
             subcategory_key = str(mapping.get("subcategory", ""))
-            if category_key not in CATEGORY_KEYS:
+            if not _seed_has_category(seed, category_key):
                 raise ConfigError(
                     f"{_ISSUER_CATEGORY_MAP_RESOURCE}: {parser_id!r}/{label!r}: unknown "
                     f"category {category_key!r}"
                 )
-            if subcategory_key not in subcategories_for(category_key):
+            if not _seed_has_pair(seed, category_key, subcategory_key):
                 raise ConfigError(
                     f"{_ISSUER_CATEGORY_MAP_RESOURCE}: {parser_id!r}/{label!r}: unknown "
                     f"subcategory {subcategory_key!r} for category {category_key!r}"
@@ -267,7 +280,9 @@ def _load_issuer_category_map() -> dict[str, dict[str, IssuerCategoryMatch]]:
 ISSUER_CATEGORY_MAP: dict[str, dict[str, IssuerCategoryMatch]] = _load_issuer_category_map()
 
 
-def resolve_issuer_category(parser_id: str | None, label: str | None) -> IssuerCategoryMatch | None:
+def resolve_issuer_category(
+    session: Session, parser_id: str | None, label: str | None
+) -> IssuerCategoryMatch | None:
     """Look up an unambiguous `(category, subcategory)` for `label` (A16).
 
     Tries `parser_id`'s own bucket first, then the parser-agnostic `"*"` bucket. `label` is
@@ -277,6 +292,10 @@ def resolve_issuer_category(parser_id: str | None, label: str | None) -> IssuerC
         The match, or `None` when there is no unambiguous entry for this `(parser_id, label)` —
         the caller (cascade step 5) falls through to the LLM. `label` is local-only (I1b) and is
         never included in any egress payload by this function or its callers.
+
+        The mapped seed pair is resolved against the live taxonomy (`resolve_pair`): a merge is
+        followed (the returned keys are the current ones), and a pair the user archived or
+        removed counts as no match.
     """
     if not label:
         return None
@@ -286,5 +305,9 @@ def resolve_issuer_category(parser_id: str | None, label: str | None) -> IssuerC
             continue
         bucket = ISSUER_CATEGORY_MAP.get(key)
         if bucket is not None and normalized in bucket:
-            return bucket[normalized]
+            target = bucket[normalized]
+            pair = resolve_pair(session, target.category_key, target.subcategory_key)
+            if pair is None:
+                return None
+            return IssuerCategoryMatch(category_key=pair[0].key, subcategory_key=pair[1].key)
     return None

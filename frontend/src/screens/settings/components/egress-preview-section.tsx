@@ -36,6 +36,7 @@ export function EgressPreviewSection({ settings }: EgressPreviewSectionProps) {
     () => previewQuery.data?.map((row) => row.description_clean) ?? [],
     [previewQuery.data],
   );
+  const systemPrompt = previewQuery.data?.[0]?.system_prompt ?? "";
   const csv = React.useMemo(() => buildPreviewCsv(descriptions), [descriptions]);
   const summary = React.useMemo(() => summarizeRedactionSignals(descriptions), [descriptions]);
 
@@ -55,8 +56,10 @@ export function EgressPreviewSection({ settings }: EgressPreviewSectionProps) {
             <p className="text-sm text-muted-foreground">
               This is exactly what the next classify run would send to <strong>{llmHost(settings.llm.base_url)}</strong>
               {mode === "local" ? " (running locally — nothing leaves this machine)" : ""}: one row per
-              distinct merchant, as <code>description_clean</code> only (I1) — never the raw statement text,
-              dates, amounts, issuer names or account identifiers.
+              distinct merchant, as <code>description_clean</code>, plus your category and subcategory names
+              (keys and labels) in the instructions below (I1) — never the raw statement text, dates, amounts,
+              issuer names or account identifiers. Category names are sent to your LLM provider, so keep
+              personal details out of them.
             </p>
 
             <label className="flex flex-col gap-1">
@@ -114,6 +117,19 @@ export function EgressPreviewSection({ settings }: EgressPreviewSectionProps) {
                 >
                   {csv}
                 </pre>
+                {systemPrompt ? (
+                  <details data-testid="egress-preview-system-prompt-section" className="rounded-md border border-border">
+                    <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
+                      Instructions sent with it (includes your category names)
+                    </summary>
+                    <pre
+                      data-testid="egress-preview-system-prompt"
+                      className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-border bg-muted p-3 font-mono text-xs"
+                    >
+                      {systemPrompt}
+                    </pre>
+                  </details>
+                ) : null}
                 <Button variant="outline" size="sm" onClick={() => void previewQuery.refetch()}>
                   Refresh preview
                 </Button>

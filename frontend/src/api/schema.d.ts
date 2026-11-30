@@ -619,7 +619,8 @@ export interface paths {
          * Undo Review
          * @description Reverse one accept (or one rule application) from its undo token. `restored` is how many
          *     transactions went back; `skipped` lists the ones left alone because they changed afterwards,
-         *     and `rule_skipped` says the accept's rule was left alone for the same reason.
+         *     `rule_skipped` says the accept's rule was left alone for the same reason, `taxonomy_skipped` lists
+         *     rows whose old subcategory was archived (not restored), `remapped` rows moved to a merge target.
          */
         post: operations["undo_review_api_review_undo_post"];
         delete?: never;
@@ -654,7 +655,8 @@ export interface paths {
         };
         /**
          * Preview Classify
-         * @description The exact CSV the next run would send (A5), decoded back into rows. No network call.
+         * @description The exact CSV the next run would send (A5), decoded back into rows, each carrying the system
+         *     prompt (taxonomy keys and labels) that goes with it. No network call.
          */
         get: operations["preview_classify_api_classify_preview_get"];
         put?: never;
@@ -808,6 +810,127 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories/{key}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Category Impact */
+        get: operations["get_category_impact_api_taxonomy_categories__key__impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Category */
+        post: operations["create_category_api_taxonomy_categories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Categories */
+        post: operations["reorder_categories_api_taxonomy_categories_reorder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive Category */
+        delete: operations["archive_category_api_taxonomy_categories__key__delete"];
+        options?: never;
+        head?: never;
+        /** Update Category */
+        patch: operations["update_category_api_taxonomy_categories__key__patch"];
+        trace?: never;
+    };
+    "/taxonomy/categories/{key}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Category */
+        post: operations["merge_category_api_taxonomy_categories__key__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories/{key}/subcategories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Subcategory */
+        post: operations["create_subcategory_api_taxonomy_categories__key__subcategories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/subcategories/{subcategory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive Subcategory */
+        delete: operations["archive_subcategory_api_taxonomy_subcategories__subcategory_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Subcategory */
+        patch: operations["update_subcategory_api_taxonomy_subcategories__subcategory_id__patch"];
         trace?: never;
     };
     "/taxonomy/subcategories/{subcategory_id}/approve": {
@@ -1111,6 +1234,73 @@ export interface paths {
         head?: never;
         /** Update Rule */
         patch: operations["update_rule_api_rules__rule_id__patch"];
+        trace?: never;
+    };
+    "/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Learned
+         * @description Merchants with a learned category, most recently corrected first. `include_pending` also
+         *     lists merchants with too little or inconsistent evidence (`active=false`). Listed even while
+         *     learning is switched off in Settings (so it can still be reviewed and cleared).
+         */
+        get: operations["list_learned_api_learned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learned/{merchant_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget Learned Merchant
+         * @description Forget what was learned about a merchant. Transactions already filed from it keep their
+         *     category (and `classified_by='learned'`); only future runs stop using it. `404` when nothing
+         *     was recorded for the merchant.
+         */
+        delete: operations["forget_learned_merchant_api_learned__merchant_key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learned/{merchant_key}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Learned Merchant
+         * @description Make the merchant's learned category a real rule (an exact user rule, priority 50: the
+         *     "always categorize this merchant this way" rule) and forget the evidence. Existing
+         *     transactions change only through `POST /rules/{id}/apply`; `rule.existing_matches` says how
+         *     many would. `404` when nothing is learned for the merchant.
+         */
+        post: operations["promote_learned_merchant_api_learned__merchant_key__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/settings": {
@@ -2367,6 +2557,55 @@ export interface components {
             name: string;
             /** Subcategories */
             subcategories: components["schemas"]["Subcategory"][];
+            /** Id */
+            id?: number | null;
+            /** Sort Order */
+            sort_order?: number | null;
+            /** Protected */
+            protected?: boolean | null;
+            /** Origin */
+            origin?: string | null;
+            /** Archived */
+            archived?: boolean | null;
+            /** Dynamic */
+            dynamic?: boolean | null;
+        };
+        /** CategoryCreate */
+        CategoryCreate: {
+            /** Name */
+            name: string;
+            /** Subcategory Names */
+            subcategory_names?: string[] | null;
+        };
+        /** CategoryImpact */
+        CategoryImpact: {
+            /** Category Key */
+            category_key: string;
+            /** Transactions */
+            transactions: number;
+            /** Merchant Map */
+            merchant_map: number;
+            /** Rules */
+            rules: number;
+            /** Learned */
+            learned: number;
+            /** Subcategories */
+            subcategories: components["schemas"]["SubcategoryImpact"][];
+        };
+        /** CategoryMergeRequest */
+        CategoryMergeRequest: {
+            /** Into Key */
+            into_key: string;
+        };
+        /** CategoryReorder */
+        CategoryReorder: {
+            /** Keys */
+            keys: string[];
+        };
+        /** CategoryUpdate */
+        CategoryUpdate: {
+            /** Name */
+            name?: string | null;
         };
         /** ClassifyPreviewRow */
         ClassifyPreviewRow: {
@@ -2374,6 +2613,11 @@ export interface components {
             merchant_key: string;
             /** Description Clean */
             description_clean: string;
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt: string;
         };
         /** ClassifyRunRequest */
         ClassifyRunRequest: {
@@ -2398,6 +2642,27 @@ export interface components {
              * @default 0
              */
             transaction_count: number;
+        };
+        /**
+         * ClassifySettings
+         * @description `[classify]`: learning categories from your own corrections (local only).
+         */
+        ClassifySettings: {
+            /**
+             * Learn From Corrections
+             * @default true
+             */
+            learn_from_corrections: boolean;
+            /**
+             * Learn Min Support
+             * @default 2
+             */
+            learn_min_support: number;
+            /**
+             * Learn Token Fallback
+             * @default false
+             */
+            learn_token_fallback: boolean;
         };
         /** ConflictResponse */
         ConflictResponse: {
@@ -2853,6 +3118,8 @@ export interface components {
             slug: string;
             /** Match Terms */
             match_terms: string[];
+            /** Learned Terms */
+            learned_terms?: string[];
             /** Default Spec Id */
             default_spec_id?: number | null;
             /** Default Parser Id */
@@ -2907,6 +3174,8 @@ export interface components {
             name?: string | null;
             /** Match Terms */
             match_terms?: string[] | null;
+            /** Learned Terms */
+            learned_terms?: string[] | null;
             /** Default Spec Id */
             default_spec_id?: number | null;
             /** Default Parser Id */
@@ -3036,6 +3305,42 @@ export interface components {
             posted_date: string;
             /** Amount Minor */
             amount_minor: number;
+        };
+        /**
+         * LearnedMerchant
+         * @description A merchant whose category was learned from the user's corrections (`GET /learned`).
+         */
+        LearnedMerchant: {
+            /** Merchant Key */
+            merchant_key: string;
+            /** Merchant Name */
+            merchant_name: string;
+            /** Category Key */
+            category_key: string;
+            /** Subcategory Key */
+            subcategory_key: string;
+            /** Votes */
+            votes: number;
+            /** Transactions */
+            transactions: number;
+            /** Total Votes */
+            total_votes: number;
+            /** Share */
+            share: number;
+            /** Confidence */
+            confidence: number;
+            /** Last Seen */
+            last_seen: string;
+            /** Active */
+            active: boolean;
+        };
+        /**
+         * LearnedPromoteResponse
+         * @description The exact rule a learned merchant became (`existing_matches` counts transactions that
+         *     `POST /rules/{id}/apply` would change).
+         */
+        LearnedPromoteResponse: {
+            rule: components["schemas"]["Rule"];
         };
         /**
          * LlmParsePreview
@@ -3527,6 +3832,10 @@ export interface components {
              * @default false
              */
             rule_skipped: boolean;
+            /** Taxonomy Skipped */
+            taxonomy_skipped?: number[];
+            /** Remapped */
+            remapped?: number[];
         };
         /** Rule */
         Rule: {
@@ -3716,6 +4025,7 @@ export interface components {
             server: components["schemas"]["ServerSettings"];
             tax?: components["schemas"]["TaxSettings"];
             watch?: components["schemas"]["WatchSettings"];
+            classify?: components["schemas"]["ClassifySettings"];
             /** Env Overrides */
             env_overrides?: string[];
         };
@@ -4031,6 +4341,43 @@ export interface components {
             pending: boolean;
             /** Merged Into */
             merged_into?: string | null;
+            /** Protected */
+            protected?: boolean | null;
+            /** Origin */
+            origin?: string | null;
+            /** Archived */
+            archived?: boolean | null;
+            /** Sort Order */
+            sort_order?: number | null;
+        };
+        /** SubcategoryCreate */
+        SubcategoryCreate: {
+            /** Name */
+            name: string;
+        };
+        /** SubcategoryImpact */
+        SubcategoryImpact: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Transactions */
+            transactions: number;
+            /** Merchant Map */
+            merchant_map: number;
+            /** Rules */
+            rules: number;
+            /** Learned */
+            learned: number;
+        };
+        /** SubcategoryUpdate */
+        SubcategoryUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Category Key */
+            category_key?: string | null;
         };
         /** TaxCategoryAmount */
         TaxCategoryAmount: {
@@ -5081,7 +5428,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "one_time_edit" | "kind" | "user_rule" | "builtin_rule" | "issuer" | "merchant_cache" | "llm";
+            source: "one_time_edit" | "kind" | "user_rule" | "learned" | "builtin_rule" | "issuer" | "merchant_cache" | "llm";
             /** Category Key */
             category_key: string;
             /** Subcategory Key */
@@ -5223,7 +5570,7 @@ export interface components {
             /** Confidence */
             confidence?: number | null;
             /** Classified By */
-            classified_by: ("cache" | "user_rule" | "builtin_rule" | "issuer" | "llm" | "user" | "kind" | "unplaced") | null;
+            classified_by: ("cache" | "user_rule" | "builtin_rule" | "issuer" | "llm" | "user" | "kind" | "unplaced" | "learned") | null;
             /** Needs Review */
             needs_review: boolean;
             kind: components["schemas"]["Kind"];
@@ -6993,7 +7340,9 @@ export interface operations {
     };
     get_taxonomy_api_taxonomy_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7007,6 +7356,319 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Category"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_category_impact_api_taxonomy_categories__key__impact_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryImpact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_category_api_taxonomy_categories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reorder_categories_api_taxonomy_categories_reorder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryReorder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_category_api_taxonomy_categories__key__delete: {
+        parameters: {
+            query?: {
+                reassign_category?: string | null;
+                reassign_subcategory?: string | null;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_category_api_taxonomy_categories__key__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_category_api_taxonomy_categories__key__merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_subcategory_api_taxonomy_categories__key__subcategories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubcategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subcategory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_subcategory_api_taxonomy_subcategories__subcategory_id__delete: {
+        parameters: {
+            query?: {
+                reassign_to_id?: number | null;
+            };
+            header?: never;
+            path: {
+                subcategory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subcategory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_subcategory_api_taxonomy_subcategories__subcategory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subcategory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubcategoryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subcategory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7696,6 +8358,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_learned_api_learned_get: {
+        parameters: {
+            query?: {
+                include_pending?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedMerchant"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_learned_merchant_api_learned__merchant_key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                merchant_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_learned_merchant_api_learned__merchant_key__promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                merchant_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnedPromoteResponse"];
                 };
             };
             /** @description Validation Error */

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/utils";
 
 import { ExtractorsTab } from "./extractors-tab";
+import { LearnedTab } from "./learned-tab";
 import { RulesTab } from "./rules-tab";
 import { TaxonomyTab } from "./taxonomy-tab";
 
@@ -13,6 +14,7 @@ const TABS = [
   { id: "rules", label: "Rules" },
   { id: "extractors", label: "Extractors" },
   { id: "taxonomy", label: "Taxonomy" },
+  { id: "learned", label: "Learned" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -99,6 +101,7 @@ export default function RulesScreen() {
           {tab.id === "rules" && activeTab === "rules" ? <RulesTab /> : null}
           {tab.id === "extractors" && activeTab === "extractors" ? <ExtractorsTab /> : null}
           {tab.id === "taxonomy" && activeTab === "taxonomy" ? <TaxonomyTab /> : null}
+          {tab.id === "learned" && activeTab === "learned" ? <LearnedTab /> : null}
         </div>
       ))}
     </Page>

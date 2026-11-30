@@ -33,7 +33,15 @@ export function TestProviders({
   );
 }
 
+/** A handler may return a ready-made `Response` (e.g. a 409) instead of a JSON body. */
 export type ApiHandler = (req: Request) => unknown;
+
+export function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 /**
  * `@/api/client` reads `globalThis.fetch` once, as a default parameter, when `createClient()`
@@ -76,6 +84,7 @@ export async function dynamicMockFetch(
     throw new Error(`No mock handler for ${method} ${url.pathname}`);
   }
   const result = await handlers[key]?.(request);
+  if (result instanceof Response) return result;
   if (result === undefined) {
     return new Response(null, { status: 204 });
   }

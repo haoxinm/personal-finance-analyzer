@@ -7,13 +7,18 @@ There are two kinds of user correction, and they never mix:
 
 - A **one-time edit** (a "patch": the edit popover, a bulk update, Review's Accept) changes exactly
   one transaction and marks it `classified_by='user'`. It writes no rule and no `merchant_map`
-  row, so it says nothing about any other or future transaction of the merchant.
+  row and never changes another transaction directly. It is, however, *remembered as evidence*
+  (`category_corrections`, `classify/learning.py`): a merchant corrected the same way on several
+  separate days is categorized that way by step 4 below (`classified_by='learned'`), which the
+  Rules screen lists and lets you forget or turn into a real rule. A one-time edit with
+  "Also create a rule" is a rule instead and records no evidence.
 - A **merchant rule** (Review's "Always categorize ... this way", the edit popover's "Also create a
   rule", or a rule added on the Rules screen) is a `rules` row with `source='user'`. It decides
   future transactions of the merchant, and existing ones only through an explicit "Apply to
   existing".
 
-Precedence, highest first: one-time edit > your rules > built-in rules > merchant cache > LLM.
+Precedence, highest first: one-time edit > your rules > learned from your corrections > built-in
+rules > merchant cache > LLM.
 
 0. **One-time edits** — a transaction with `classified_by='user'` is never processed by anything
    here: not by a re-run, not by a rule, not by the cache or the LLM (I6). The cascade skips it
@@ -31,23 +36,32 @@ Precedence, highest first: one-time edit > your rules > built-in rules > merchan
    not yet migrated) is still honored, but ranks *below* your rules, exactly like that low-priority
    rule would, and is recorded as `classified_by='user_rule'` (never as a one-time edit, so it can
    still be changed later). Increments `hit_count`.
-4. **Built-in rules** — `rules` where `source='builtin'`, seeded from `builtin_rules.yaml` by
+4. **Learned from corrections** — `learning.LearnedIndex.lookup(merchant_key)`: the subcategory
+   the user has filed this merchant under on at least `[classify] learn_min_support` separate
+   days (default 2), consistently (>= 70% of the recency-weighted votes). Recorded as
+   `classified_by='learned'` with a confidence of 0.6-0.95 (below the review threshold it is
+   flagged for review); writes no `merchant_map` row. Computed from the evidence on every run, so
+   forgetting evidence or switching `learn_from_corrections` off takes effect at once.
+5. **Built-in rules** — `rules` where `source='builtin'`, seeded from `builtin_rules.yaml` by
    `rules.sync_builtin_rules` (D8).
-5. **Issuer category** — `Transaction.issuer_category` resolved via `rules.resolve_issuer_category`
+6. **Issuer category** — `Transaction.issuer_category` resolved via `rules.resolve_issuer_category`
    (A16); writes `merchant_map(source='issuer')` on a hit. `issuer_category` is local-only (I1b)
    and never appears in any egress payload.
-6. **Learned cache** — a `merchant_map` hit with `source IN ('llm', 'issuer')`; increments
-   `hit_count`.
-7. **LLM batch** — everything left, deduplicated by `merchant_key`, one representative
+7. **Learned cache** — a `merchant_map` hit with `source IN ('llm', 'issuer')`; increments
+   `hit_count`. (With `learn_token_fallback` on, a merchant never corrected before may then get a
+   naive-Bayes guess from the words it shares with corrected ones: `classified_by='learned'`,
+   always `needs_review`.)
+8. **LLM batch** — everything left, deduplicated by `merchant_key`, one representative
    `description_clean` per key (A5: the modal value, tie-broken shortest then lexicographic).
    A row the LLM never successfully classifies (`classify.llm.batching`'s own fallback, or no
    provider configured at all, D2) lands in `others/uncategorized` with `needs_review=True` and
    `classified_by='unplaced'` (not `llm`: no model answered) and is never written to the merchant
-   cache — step 8's fallback is already built into that result, so there is no separate step.
+   cache — the fallback is already built into that result, so there is no separate step.
 
 A one-time edit (`classified_by='user'`) sits above all of these and is final for every pass of
 `classify_transactions`. The one way out is `revert_to_automatic`: it clears the edit and runs steps
-1-6 (never the LLM) for that row.
+1-7 (never the LLM) for that row. The edit's own evidence is forgotten first, so the row is not
+"learned" from itself.
 
 "Always categorize this merchant this way" (`create_rule`) updates the merchant's own exact rule
 instead of stacking a second one, so the newest choice wins; it also patches the transaction it
@@ -62,15 +76,18 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from personal_finance_analyzer.classify import learning as learning_mod
 from personal_finance_analyzer.classify.kinds import is_spend as kind_is_spend
+from personal_finance_analyzer.classify.learning import LearnedIndex, LearnedMatch
 from personal_finance_analyzer.classify.llm.batching import classify_all
 from personal_finance_analyzer.classify.llm.egress import BatchResult, preview_payload
 from personal_finance_analyzer.classify.llm.schema import Item
@@ -80,11 +97,16 @@ from personal_finance_analyzer.classify.rules import (
     rule_matches,
     sync_builtin_rules,
 )
-from personal_finance_analyzer.classify.taxonomy import is_dynamic
-from personal_finance_analyzer.config import LLMConfig
+from personal_finance_analyzer.classify.taxonomy import (
+    TaxonomySnapshot,
+    load_snapshot,
+    resolve_pair,
+)
+from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.core.types import (
     CLASSIFIED_BY_VALUES,
+    LEARNED_CLASSIFIED,
     UNPLACED_CLASSIFIED,
     USER_CLASSIFIED,
     Kind,
@@ -105,7 +127,7 @@ logger = logging.getLogger(__name__)
 #: Kinds that never reach the classification cascade at all (I11, A26, cascade step 1).
 _NON_SPEND_KINDS: frozenset[str] = frozenset({"payment", "transfer"})
 
-#: How many transactions the deterministic phase (steps 1-6) processes before an intermediate
+#: How many transactions the deterministic phase (steps 1-7) processes before an intermediate
 #: commit, so a long run's progress survives a crash or reload without waiting for the whole
 #: batch (the plan's "commits per batch"; the LLM phase commits once, after `classify_all`
 #: returns, since it already batches and retries internally — see `classify_transactions`).
@@ -136,7 +158,7 @@ class _Outcome:
     category_key: str
     subcategory_key: str
     confidence: float | None
-    # cache|user_rule|builtin_rule|issuer|llm|user (one-time edit)|kind|unplaced
+    # cache|user_rule|builtin_rule|issuer|llm|user (one-time edit)|kind|unplaced|learned
     classified_by: str
     merchant_canonical: str | None = None
     kind_override: str | None = None
@@ -150,16 +172,18 @@ def classify_transactions(
     cfg: LLMConfig,
     group_id: str,
     progress_cb: Callable[[int, int, float], None],
+    learning: ClassifyConfig | None = None,
 ) -> ClassifyResult:
     """Run the cascade over `transaction_ids` and persist a classification for every one of them.
 
     Args:
         session_factory: opens a new `Session`; called once per phase (the deterministic
-            steps 1-6, then, if anything remains, the LLM phase), so a caller-provided
+            steps 1-7, then, if anything remains, the LLM phase), so a caller-provided
             connection pool is never held open longer than necessary.
         transaction_ids: the transactions to classify. An id that no longer exists is skipped.
         cfg: the LLM provider configuration (`[llm]`, `config.toml`).
         group_id: shared across every `llm_runs` row this call writes (A2).
+        learning: `[classify]` settings (learned categories); `None` = the defaults.
         progress_cb: called as `progress_cb(done, total, cost_usd)` after every deterministic
             commit chunk and once more after the LLM phase completes. `done`/`total` count
             transactions; during the LLM phase, `done` is estimated from `classify_all`'s own
@@ -189,6 +213,7 @@ def classify_transactions(
         session.commit()
 
         user_rules, builtin_rules = _load_rule_sets(session)
+        learned = LearnedIndex.build(session, learning=learning)
 
         done = 0
         since_commit = 0
@@ -201,7 +226,7 @@ def classify_transactions(
                 # excluded row is not worth any LLM money.
                 continue
             outcome = _classify_deterministic(
-                session, txn, user_rules=user_rules, builtin_rules=builtin_rules
+                session, txn, user_rules=user_rules, builtin_rules=builtin_rules, learned=learned
             )
             if outcome is None:
                 pending_llm.setdefault(txn.merchant_key, []).append(txn.id)
@@ -262,6 +287,9 @@ def _run_llm_phase(
 
     session = session_factory()
     try:
+        # One snapshot per run: the prompt, the schema enum, the validation of every answer and
+        # the dynamic-subcategory check all read the same view of the user's taxonomy.
+        snapshot = load_snapshot(session)
         representative = {
             key: _select_representative(
                 [
@@ -283,6 +311,7 @@ def _run_llm_phase(
         run_result = classify_all(
             [representative[key] for key in merchant_keys],
             cfg,
+            snapshot,
             group_id=group_id,
             progress_cb=_llm_progress,
         )
@@ -300,7 +329,9 @@ def _run_llm_phase(
             outcome = (
                 _unplaced_outcome()
                 if result.unplaced
-                else _outcome_from_item(session, result.item, batch_flagged=result.needs_review)
+                else _outcome_from_item(
+                    session, result.item, snapshot, batch_flagged=result.needs_review
+                )
             )
             if not result.unplaced:
                 # A placeholder is not an answer: caching it would replay "uncategorized" as a
@@ -330,15 +361,18 @@ def _run_llm_phase(
         session.close()
 
 
-def preview_egress(session: Session, transaction_ids: Sequence[int]) -> str:
+def preview_egress(
+    session: Session, transaction_ids: Sequence[int], *, learning: ClassifyConfig | None = None
+) -> str:
     """Return exactly the CSV `classify_transactions` would send next for `transaction_ids`.
 
-    Applies cascade steps 1-6 as a dry run (no writes, including no `merchant_map` writes) to
+    Applies the deterministic cascade steps as a dry run (no writes, including no `merchant_map` writes) to
     determine which transactions would actually reach the LLM, then deduplicates the rest by
-    `merchant_key` exactly as step 7 does (A5). Makes no network call.
+    `merchant_key` exactly as step 8 does (A5). Makes no network call.
     """
     sync_builtin_rules(session)
     user_rules, builtin_rules = _load_rule_sets(session)
+    learned = LearnedIndex.build(session, learning=learning)
 
     pending: dict[str, list[str]] = {}
     for txn_id in transaction_ids:
@@ -346,7 +380,12 @@ def preview_egress(session: Session, transaction_ids: Sequence[int]) -> str:
         if txn is None or txn.classified_by == USER_CLASSIFIED:
             continue
         outcome = _classify_deterministic(
-            session, txn, user_rules=user_rules, builtin_rules=builtin_rules, dry_run=True
+            session,
+            txn,
+            user_rules=user_rules,
+            builtin_rules=builtin_rules,
+            learned=learned,
+            dry_run=True,
         )
         if outcome is None:
             pending.setdefault(txn.merchant_key, []).append(txn.description_clean)
@@ -363,13 +402,17 @@ def apply_user_correction(
     subcategory_key: str,
     kind: Kind | None,
     create_rule: bool,
+    learning: ClassifyConfig | None = None,
 ) -> Rule | None:
     """Apply a user's edit to one transaction (I6, §3.12a). Does not commit.
 
     The edit is a **one-time patch**: the transaction gets the category (and `kind`, if given),
     `confidence=1.0`, `needs_review=False` and `classified_by='user'`, and nothing else changes —
     no `merchant_map` row, no rule. Every later automated pass (re-classify, rule application,
-    re-import, the LLM) leaves it alone, and no other transaction of the merchant is affected.
+    re-import, the LLM) leaves it alone, and no other transaction of the merchant is changed
+    directly. The edit is recorded as evidence for learned categories
+    (`learning.record_correction`, skipped when `create_rule` is set: the rule is the stronger
+    statement) and may influence the merchant's other transactions only through that layer.
 
     With `create_rule=True` this is also the explicit "always categorize this merchant this way"
     action: a `rules` row (`source='user'`, `match_type='exact'`, matched against `merchant_key`)
@@ -380,25 +423,28 @@ def apply_user_correction(
 
     Raises:
         ConfigError: `transaction_id` does not exist, or `category_key`/`subcategory_key` is not
-            a valid taxonomy pair.
+            a valid, active taxonomy pair (archived and merged ones are rejected).
     """
     txn = session.get(Transaction, transaction_id)
     if txn is None:
         raise ConfigError(f"no transaction with id {transaction_id}")
 
     category = session.execute(
-        select(Category).where(Category.key == category_key)
+        select(Category).where(Category.key == category_key, Category.status == "active")
     ).scalar_one_or_none()
     if category is None:
         raise ConfigError(f"unknown category {category_key!r}")
     subcategory = session.execute(
         select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == subcategory_key
+            Subcategory.category_id == category.id,
+            Subcategory.key == subcategory_key,
+            Subcategory.status.in_(("active", "pending_approval")),
         )
     ).scalar_one_or_none()
     if subcategory is None:
         raise ConfigError(f"unknown subcategory {subcategory_key!r} for category {category_key!r}")
 
+    prior_classified_by = txn.classified_by
     _write_user_patch(
         session,
         txn,
@@ -408,8 +454,20 @@ def apply_user_correction(
         subcategory_key=subcategory_key,
         kind=kind,
     )
+    if not create_rule:
+        learning_mod.record_correction(
+            session,
+            txn,
+            category_id=category.id,
+            subcategory_id=subcategory.id,
+            prior_classified_by=prior_classified_by,
+            learning=learning,
+        )
 
     rule: Rule | None = None
+    if create_rule:
+        # The rule is the stronger statement: an earlier learned vote for this row would be stale.
+        learning_mod.forget_transaction(session, txn.id)
     if create_rule and txn.merchant_key:
         rule = _upsert_exact_rule(
             session,
@@ -423,7 +481,9 @@ def apply_user_correction(
     return rule
 
 
-def apply_kind_edit(session: Session, txn: Transaction, kind: Kind) -> None:
+def apply_kind_edit(
+    session: Session, txn: Transaction, kind: Kind, *, learning: ClassifyConfig | None = None
+) -> None:
     """Apply a kind-only edit to `txn` and keep its category consistent with the new kind. Does
     not commit.
 
@@ -431,7 +491,7 @@ def apply_kind_edit(session: Session, txn: Transaction, kind: Kind) -> None:
       `others/payments_transfers` exactly as the kind step would (`classified_by='kind'`).
     * Payment/transfer -> spend: the `payments_transfers` filing came from the kind step, not
       from the user, so it is cleared and the deterministic cascade (user rules, user merchant
-      map, built-in rules, issuer category, cache; never the LLM, which a kind edit does not
+      map, learned categories, built-in rules, issuer category, cache; never the LLM, which a kind edit does not
       trigger) is re-run for this one row. When nothing places it the row is left in
       `others/uncategorized` and flagged `needs_review`, still open to a later classify pass.
     * Otherwise a row with a real category becomes a one-time edit (`classified_by='user'`);
@@ -465,7 +525,11 @@ def apply_kind_edit(session: Session, txn: Transaction, kind: Kind) -> None:
     if was_non_spend or txn.classified_by == "kind":
         user_rules, builtin_rules = _load_rule_sets(session)
         outcome = _classify_deterministic(
-            session, txn, user_rules=user_rules, builtin_rules=builtin_rules
+            session,
+            txn,
+            user_rules=user_rules,
+            builtin_rules=builtin_rules,
+            learned=LearnedIndex.build(session, learning=learning),
         )
         if outcome is not None:
             _write_outcome(
@@ -781,6 +845,11 @@ class UndoResult:
     restored: tuple[int, ...]
     skipped: tuple[int, ...]
     rule_skipped: bool
+    #: Transactions left as they are because their pre-accept category/subcategory has since been
+    #: archived (or its category deactivated) with nowhere to follow it to.
+    taxonomy_skipped: tuple[int, ...] = ()
+    #: Restored transactions put on the merge target of a subcategory that was merged away.
+    remapped: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -830,11 +899,13 @@ def accept_review(
     create_rule: bool,
     similar_ids: Sequence[int] = (),
     kind: Kind | None = None,
+    learning: ClassifyConfig | None = None,
 ) -> AcceptResult:
     """Accept one Review-queue transaction as `category_key/subcategory_key`.
 
     By default this is a one-time patch of that transaction (`apply_user_correction` with no
-    rule): nothing is remembered about the merchant. With `create_rule` it is the explicit
+    rule): it only adds evidence for learned categories (`classify/learning.py`; nothing else is
+    remembered about the merchant). With `create_rule` it is the explicit
     "always categorize this merchant this way" action, which also saves the merchant's exact
     rule. `similar_ids` — other still-pending rows of the *same merchant* the user is looking
     at — are simply patched the same way (each one is its own one-time edit; they do not become a
@@ -882,6 +953,7 @@ def accept_review(
         subcategory_key=subcategory_key,
         kind=kind,
         create_rule=create_rule,
+        learning=learning,
     )
     snapshots = [TransactionSnapshot(txn.id, before_main, _state_of(txn), txn.dedupe_hash)]
     rule_snapshot = (
@@ -910,6 +982,7 @@ def accept_review(
             subcategory_key=subcategory_key,
             kind=None,
             create_rule=False,
+            learning=learning,
         )
         snapshots.append(
             TransactionSnapshot(other.id, before_other, _state_of(other), other.dedupe_hash)
@@ -936,15 +1009,20 @@ class RevertResult:
 
 
 def revert_to_automatic(
-    session: Session, transaction_ids: Sequence[int], *, confidence_threshold: float
+    session: Session,
+    transaction_ids: Sequence[int],
+    *,
+    confidence_threshold: float,
+    learning: ClassifyConfig | None = None,
 ) -> RevertResult:
     """Hand one-time-edited rows back to automatic classification. Does not commit.
 
     A one-time edit (`classified_by='user'`) is otherwise final: no rule change, re-classify or
     re-import ever reconsiders the row. This is the one explicit way out. For each listed row that
-    carries an edit, the edit is dropped and the **deterministic** cascade (steps 1-6: kind,
-    your rules, legacy pins, built-in rules, issuer label, learned merchant cache / saved LLM
-    answer) is run for that row alone and its answer written with the usual provenance
+    carries an edit, the edit is dropped (and the evidence it recorded for learned categories is
+    forgotten, so the row is not "learned" from itself) and the **deterministic** cascade (kind,
+    your rules, legacy pins, learned categories, built-in rules, issuer label, merchant cache /
+    saved LLM answer) is run for that row alone and its answer written with the usual provenance
     (`user_rule`, `builtin_rule`, ..., `cache`). If no deterministic layer has an answer, the row
     gets what the LLM phase writes for a row it could not place: `others/uncategorized`,
     confidence 0, `needs_review=True` (a later "Re-classify" may still ask the model, because
@@ -960,14 +1038,26 @@ def revert_to_automatic(
     reverted: list[int] = []
     skipped: list[int] = []
     snapshots: list[TransactionSnapshot] = []
+    eligible: list[Transaction] = []
     for transaction_id in dict.fromkeys(transaction_ids):
         txn = session.get(Transaction, transaction_id)
         if txn is None or txn.classified_by != USER_CLASSIFIED:
             skipped.append(transaction_id)
-            continue
+        else:
+            eligible.append(txn)
+    # Forget the edits' evidence before the learned index is read.
+    for txn in eligible:
+        learning_mod.forget_transaction(session, txn.id)
+    learned = LearnedIndex.build(session, learning=learning)
+    for txn in eligible:
         before = _state_of(txn)
         outcome = _classify_deterministic(
-            session, txn, user_rules=user_rules, builtin_rules=builtin_rules, dry_run=True
+            session,
+            txn,
+            user_rules=user_rules,
+            builtin_rules=builtin_rules,
+            learned=learned,
+            dry_run=True,
         )
         if outcome is None:
             outcome = _unplaced_outcome()
@@ -994,21 +1084,31 @@ def revert_to_automatic(
 
 
 def classify_deterministic(
-    session: Session, transaction_ids: Sequence[int], *, confidence_threshold: float
+    session: Session,
+    transaction_ids: Sequence[int],
+    *,
+    confidence_threshold: float,
+    learning: ClassifyConfig | None = None,
 ) -> list[int]:
-    """Run the **deterministic** cascade (steps 1-6) over the listed rows that are not edited by
+    """Run the **deterministic** cascade (no LLM) over the listed rows that are not edited by
     hand and write the answer; a row nothing answers becomes `others/uncategorized` with
     `needs_review=True`. Never calls the LLM and writes no `merchant_map` row or hit count
     (`dry_run`), so a hand-typed row never teaches the merchant cache. Does not commit. Returns
     the ids written."""
     user_rules, builtin_rules = _load_rule_sets(session)
+    learned = LearnedIndex.build(session, learning=learning)
     written: list[int] = []
     for transaction_id in dict.fromkeys(transaction_ids):
         txn = session.get(Transaction, transaction_id)
         if txn is None or txn.classified_by == USER_CLASSIFIED:
             continue
         outcome = _classify_deterministic(
-            session, txn, user_rules=user_rules, builtin_rules=builtin_rules, dry_run=True
+            session,
+            txn,
+            user_rules=user_rules,
+            builtin_rules=builtin_rules,
+            learned=learned,
+            dry_run=True,
         )
         if outcome is None:
             outcome = _unplaced_outcome()
@@ -1065,7 +1165,27 @@ def validate_undo(session: Session, undo: AcceptUndo) -> None:
             raise ConfigError("invalid undo token: unknown category/subcategory pair")
 
 
-def undo_accept(session: Session, undo: AcceptUndo) -> UndoResult:
+def _live_pair_ids(
+    session: Session, category_id: int | None, subcategory_id: int | None
+) -> tuple[int | None, int | None] | None:
+    """`(category_id, subcategory_id)` to restore a row onto: the pair itself when live, its merge
+    target when it was merged or archived into one, None when it is dead. `(None, None)` (a row
+    that was uncategorized) is always live."""
+    if category_id is None or subcategory_id is None:
+        return (None, None)
+    sub = session.get(Subcategory, subcategory_id)
+    category = session.get(Category, category_id)
+    if sub is None or category is None:
+        return None
+    resolved = resolve_pair(session, category.key, sub.key)
+    if resolved is None:
+        return None
+    return (resolved[0].id, resolved[1].id)
+
+
+def undo_accept(
+    session: Session, undo: AcceptUndo, *, learning: ClassifyConfig | None = None
+) -> UndoResult:
     """Reverse one `accept_review` (or `apply_rule_to_existing`) without clobbering anything the
     user did afterwards.
 
@@ -1077,12 +1197,22 @@ def undo_accept(session: Session, undo: AcceptUndo) -> UndoResult:
     `classifications` audit rows the accept wrote stay (history, never read back). Does not
     commit.
 
+    A row whose pre-accept subcategory has been archived (or whose category is no longer active)
+    is not restored onto it: it moves to the merge target when there is one (`remapped`), else it
+    is left alone and reported in `taxonomy_skipped`.
+
+    The evidence an accept recorded for learned categories goes with it: a restored row that is
+    not a one-time edit any more loses its correction, and one restored *to* a one-time edit (the
+    undo of a "Revert to automatic") gets its correction back.
+
     Raises:
         ConfigError: `undo` fails `validate_undo` (nothing is changed).
     """
     validate_undo(session, undo)
     restored: list[int] = []
     skipped: list[int] = []
+    taxonomy_skipped: list[int] = []
+    remapped: list[int] = []
     first_txn: Transaction | None = None
     for index, snap in enumerate(undo.transactions):
         txn = session.get(Transaction, snap.transaction_id)
@@ -1092,8 +1222,18 @@ def undo_accept(session: Session, undo: AcceptUndo) -> UndoResult:
             skipped.append(snap.transaction_id)
             continue
         before = snap.before
-        txn.category_id = before.category_id
-        txn.subcategory_id = before.subcategory_id
+        live = _live_pair_ids(session, before.category_id, before.subcategory_id)
+        if live is None:
+            taxonomy_skipped.append(txn.id)
+            continue
+        target_category_id, target_subcategory_id = live
+        if (target_category_id, target_subcategory_id) != (
+            before.category_id,
+            before.subcategory_id,
+        ):
+            remapped.append(txn.id)
+        txn.category_id = target_category_id
+        txn.subcategory_id = target_subcategory_id
         txn.confidence = before.confidence
         txn.classified_by = before.classified_by
         txn.needs_review = before.needs_review
@@ -1102,6 +1242,21 @@ def undo_accept(session: Session, undo: AcceptUndo) -> UndoResult:
         txn.merchant_canonical = before.merchant_canonical
         txn.updated_at = utcnow_iso()
         restored.append(txn.id)
+        if (
+            before.classified_by == USER_CLASSIFIED
+            and target_category_id is not None
+            and target_subcategory_id is not None
+        ):
+            learning_mod.record_correction(
+                session,
+                txn,
+                category_id=target_category_id,
+                subcategory_id=target_subcategory_id,
+                prior_classified_by=None,
+                learning=learning,
+            )
+        else:
+            learning_mod.forget_transaction(session, txn.id)
 
     rule_skipped = False
     rule_snap = undo.rule
@@ -1119,78 +1274,87 @@ def undo_accept(session: Session, undo: AcceptUndo) -> UndoResult:
             rule_skipped = True
         elif rule_snap.before is None:
             session.delete(rule_row)
+        elif (
+            _live_pair_ids(session, rule_snap.before.category_id, rule_snap.before.subcategory_id)
+            is None
+        ):
+            rule_skipped = True
         else:
             rule_row.category_id = rule_snap.before.category_id
             rule_row.subcategory_id = rule_snap.before.subcategory_id
             rule_row.kind_override = rule_snap.before.kind_override
             rule_row.enabled = rule_snap.before.enabled
     session.flush()
-    return UndoResult(restored=tuple(restored), skipped=tuple(skipped), rule_skipped=rule_skipped)
+    return UndoResult(
+        restored=tuple(restored),
+        skipped=tuple(skipped),
+        rule_skipped=rule_skipped,
+        taxonomy_skipped=tuple(taxonomy_skipped),
+        remapped=tuple(remapped),
+    )
+
+
+def promote_learned(
+    session: Session, merchant_key: str, *, learning: ClassifyConfig | None = None
+) -> tuple[Rule, int]:
+    """Turn what was learned about `merchant_key` into the user's exact rule for it (the same rule
+    "always categorize this merchant this way" saves), then forget the evidence it came from.
+    Existing transactions change only through "Apply to existing", as for any new rule. Returns
+    the rule and how many existing transactions applying it would change. Does not commit.
+
+    Raises:
+        ConfigError: nothing has been learned about the merchant, or the learned target is gone.
+    """
+    match = learning_mod.learned_merchant(session, merchant_key, learning=learning)
+    target = learned_target(session, match)
+    if target is None:
+        raise ConfigError(f"the category learned for {merchant_key!r} no longer exists")
+    category, subcategory = target
+    rule = _upsert_exact_rule(
+        session,
+        user_id=match.user_id,
+        merchant_key=merchant_key,
+        category_id=category.id,
+        subcategory_id=subcategory.id,
+        kind=None,
+    )
+    session.flush()
+    learning_mod.forget_merchant(session, merchant_key)
+    return rule, len(rule_target_ids(session, rule))
 
 
 def approve_subcategory(session: Session, subcategory_id: int) -> None:
     """Flip a `pending_approval` dynamic subcategory to `active` (§2b P2-B). Does not commit.
 
     Raises:
-        ConfigError: no such subcategory.
+        TaxonomyNotFound: no such subcategory.
+        TaxonomyConflict: it is not pending approval (never revives archived/merged rows).
     """
-    subcategory = session.get(Subcategory, subcategory_id)
-    if subcategory is None:
-        raise ConfigError(f"no subcategory with id {subcategory_id}")
-    subcategory.status = "active"
-    session.flush()
+    from personal_finance_analyzer.classify import taxonomy_admin
+
+    taxonomy_admin.approve_subcategory(session, subcategory_id)
 
 
 def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) -> None:
     """Merge `subcategory_id` into `into_id`, atomically (A14). Does not commit.
 
-    Rewrites every `transactions` row, `merchant_map` row and `rules` row that references
-    `subcategory_id` to reference `into_id` (and `into_id`'s category) instead, then marks
-    `subcategory_id` as `merged`, recording `merged_into`. Future cache and rule hits resolve
-    straight to `into_id`. A transaction the user edited by hand is *remapped* like any other —
-    it keeps its `classified_by='user'`, `confidence` and `needs_review`, and just follows the
-    category it pointed at into its new home; a merge never resets an edit.
+    Rewrites every `transactions`, `merchant_map`, `rules` and learned-correction row that
+    references `subcategory_id` to reference `into_id` (and its category), then marks
+    `subcategory_id` as `merged`, recording `merged_into`. A transaction the user edited by hand
+    is remapped like any other and keeps its `classified_by`, `confidence` and `needs_review`.
+    All invariants live in `taxonomy_admin.merge_subcategory` (protected, tombstone, last live
+    subcategory, inactive target or target category).
 
     Raises:
-        ConfigError: either id does not exist, or `into_id` is itself already merged away.
+        TaxonomyNotFound, TaxonomyInvalid, TaxonomyConflict: see `taxonomy_admin`.
     """
-    source = session.get(Subcategory, subcategory_id)
-    target = session.get(Subcategory, into_id)
-    if source is None:
-        raise ConfigError(f"no subcategory with id {subcategory_id}")
-    if target is None:
-        raise ConfigError(f"no subcategory with id {into_id}")
-    if target.status == "merged":
-        raise ConfigError(f"subcategory {into_id} is itself merged; merge into its target instead")
+    from personal_finance_analyzer.classify import taxonomy_admin
 
-    now = utcnow_iso()
-    for txn in session.execute(
-        select(Transaction).where(Transaction.subcategory_id == subcategory_id)
-    ).scalars():
-        txn.subcategory_id = target.id
-        txn.category_id = target.category_id
-        txn.updated_at = now
-
-    for row in session.execute(
-        select(MerchantMap).where(MerchantMap.subcategory_id == subcategory_id)
-    ).scalars():
-        row.subcategory_id = target.id
-        row.category_id = target.category_id
-        row.updated_at = now
-
-    for rule_row in session.execute(
-        select(Rule).where(Rule.subcategory_id == subcategory_id)
-    ).scalars():
-        rule_row.subcategory_id = target.id
-        rule_row.category_id = target.category_id
-
-    source.status = "merged"
-    source.merged_into = target.id
-    session.flush()
+    taxonomy_admin.merge_subcategory(session, subcategory_id, into_id=into_id)
 
 
 # --------------------------------------------------------------------------------------------
-# Deterministic cascade, steps 1-6.
+# Deterministic cascade, steps 1-7.
 # --------------------------------------------------------------------------------------------
 
 
@@ -1235,11 +1399,14 @@ def first_matching_rule(
     return None
 
 
-def issuer_match(parser_id: str | None, issuer_category: str | None) -> IssuerCategoryMatch | None:
-    """Cascade step 5's lookup: the category an issuer's own label implies, or `None`."""
+def issuer_match(
+    session: Session, parser_id: str | None, issuer_category: str | None
+) -> IssuerCategoryMatch | None:
+    """Cascade step 5's lookup: the category an issuer's own label implies, or `None`. The target
+    is resolved against the live taxonomy (merges followed; a pair the user removed is `None`)."""
     if not issuer_category:
         return None
-    return resolve_issuer_category(parser_id, issuer_category)
+    return resolve_issuer_category(session, parser_id, issuer_category)
 
 
 def _classify_deterministic(
@@ -1248,9 +1415,12 @@ def _classify_deterministic(
     *,
     user_rules: Sequence[Rule],
     builtin_rules: Sequence[Rule],
+    learned: LearnedIndex | None = None,
     dry_run: bool = False,
 ) -> _Outcome | None:
-    """Cascade steps 1-6 for one transaction. `None` means it must go to the LLM (step 7).
+    """The deterministic cascade steps for one transaction. `None` means it must go to the LLM.
+
+    `learned` is the run's `LearnedIndex` (`None` = nothing learned, e.g. a caller that opted out).
 
     `dry_run=True` (used by `preview_egress`) performs every read but skips every write
     (`merchant_map.hit_count` increments, the issuer-category `merchant_map` write), so nothing
@@ -1284,6 +1454,13 @@ def _classify_deterministic(
             # Recorded as a rule result, never as a one-time edit (`classified_by='user'`).
             return _outcome_from_map(session, user_map, classified_by="user_rule")
 
+    if learned is not None and txn.merchant_key:
+        learned_match = learned.lookup(txn.merchant_key)
+        if learned_match is not None:
+            learned_outcome = _outcome_from_learned(session, learned_match)
+            if learned_outcome is not None:
+                return learned_outcome
+
     builtin_rule = first_matching_rule(
         builtin_rules, user_id=txn.user_id, merchant_key=txn.merchant_key
     )
@@ -1291,7 +1468,7 @@ def _classify_deterministic(
         return _outcome_from_rule(session, builtin_rule, classified_by="builtin_rule")
 
     parser_id = txn.statement.parser_id if txn.statement is not None else None
-    match = issuer_match(parser_id, txn.issuer_category)
+    match = issuer_match(session, parser_id, txn.issuer_category)
     if match is not None:
         outcome = _Outcome(
             category_key=match.category_key,
@@ -1321,7 +1498,47 @@ def _classify_deterministic(
                 cache_map.hit_count += 1
             return _outcome_from_map(session, cache_map, classified_by="cache")
 
+    if learned is not None and txn.merchant_key:
+        guess = learned.predict_tokens(txn.merchant_key)
+        if guess is not None:
+            return _outcome_from_learned(session, guess)
+
     return None
+
+
+def learned_target(session: Session, match: LearnedMatch) -> tuple[Category, Subcategory] | None:
+    """The category/subcategory `match` points at, following a merge; `None` when either is gone
+    or it is a fixed placeholder (`others/uncategorized`, `others/payments_transfers`), which a
+    learned mapping never applies. Shared with `classify.candidates`."""
+    category = session.get(Category, match.category_id)
+    subcategory = session.get(Subcategory, match.subcategory_id)
+    if category is None or subcategory is None:
+        return None
+    resolved = resolve_pair(session, category.key, subcategory.key)
+    if resolved is None:
+        return None
+    category, subcategory = resolved
+    if (category.key, subcategory.key) in (
+        (_UNCATEGORIZED_CATEGORY, _UNCATEGORIZED_SUBCATEGORY),
+        (_PAYMENTS_TRANSFERS_CATEGORY, _PAYMENTS_TRANSFERS_SUBCATEGORY),
+    ):
+        return None
+    return category, subcategory
+
+
+def _outcome_from_learned(session: Session, match: LearnedMatch) -> _Outcome | None:
+    target = learned_target(session, match)
+    if target is None:
+        return None
+    category, subcategory = target
+    return _Outcome(
+        category_key=category.key,
+        subcategory_key=subcategory.key,
+        confidence=match.confidence,
+        classified_by=LEARNED_CLASSIFIED,
+        # A naive-Bayes guess about a merchant never corrected is always for the user to confirm.
+        needs_review_override=match.basis == "tokens",
+    )
 
 
 def _rule_applies_to_user(rule: Rule, user_id: int) -> bool:
@@ -1370,14 +1587,10 @@ def _write_merchant_map(
     row (I6), and never writes an empty `merchant_key` (A27, guarded by callers)."""
     if not merchant_key:
         return
-    category = session.execute(
-        select(Category).where(Category.key == outcome.category_key)
-    ).scalar_one()
-    subcategory = session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == outcome.subcategory_key
-        )
-    ).scalar_one()
+    pair = resolve_pair(session, outcome.category_key, outcome.subcategory_key)
+    if pair is None:  # archived/removed mid-run: never cache a pair that no longer exists
+        return
+    category, subcategory = pair
 
     row = session.get(MerchantMap, merchant_key)
     if row is not None and row.source == "user":
@@ -1453,15 +1666,20 @@ def _write_outcome(
     needs_review: bool,
     llm_run_id: int | None = None,
 ) -> None:
-    """Persist `outcome` onto `txn` (category, kind override, provenance) and log it."""
-    category = session.execute(
-        select(Category).where(Category.key == outcome.category_key)
-    ).scalar_one()
-    subcategory = session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == category.id, Subcategory.key == outcome.subcategory_key
-        )
-    ).scalar_one()
+    """Persist `outcome` onto `txn` (category, kind override, provenance) and log it.
+
+    The pair is resolved through `resolve_pair`, so a subcategory merged since the outcome was
+    computed lands on its target. A pair that no longer exists at all (archived mid-run) is
+    recorded honestly as `others/uncategorized`, `unplaced`, needs review.
+    """
+    pair = resolve_pair(session, outcome.category_key, outcome.subcategory_key)
+    if pair is None:
+        outcome = _unplaced_outcome()
+        needs_review = True
+        pair = resolve_pair(session, _UNCATEGORIZED_CATEGORY, _UNCATEGORIZED_SUBCATEGORY)
+        if pair is None:  # protected rows cannot be archived; a missing one is a broken database
+            raise ConfigError("taxonomy is missing the protected others/uncategorized pair")
+    category, subcategory = pair
 
     # A hand-added row's kind is the user's own choice (or was resolved when it was added): a
     # rule's kind override never rewrites it, same as a one-time edit stays final.
@@ -1484,8 +1702,8 @@ def _write_outcome(
     session.add(
         Classification(
             transaction_id=txn.id,
-            category_key=outcome.category_key,
-            subcategory_key=outcome.subcategory_key,
+            category_key=category.key,
+            subcategory_key=subcategory.key,
             confidence=outcome.confidence,
             method=outcome.classified_by,
             llm_run_id=llm_run_id,
@@ -1494,7 +1712,7 @@ def _write_outcome(
 
 
 # --------------------------------------------------------------------------------------------
-# LLM batch (step 7) and dynamic online_shopping subcategories.
+# LLM batch (step 8) and dynamic online_shopping subcategories.
 # --------------------------------------------------------------------------------------------
 
 
@@ -1527,27 +1745,50 @@ def _unplaced_outcome() -> _Outcome:
     )
 
 
-def _outcome_from_item(session: Session, item: Item, *, batch_flagged: bool) -> _Outcome:
+def _outcome_from_item(
+    session: Session, item: Item, snapshot: TaxonomySnapshot, *, batch_flagged: bool
+) -> _Outcome:
     """Turn one LLM `Item` into an `_Outcome`, resolving a dynamic `online_shopping`
     subcategory (create-or-merge-follow) as needed."""
-    if is_dynamic(item.category):
-        subcategory = _resolve_dynamic_subcategory(
-            session, item.category, item.merchant_canonical or item.subcategory
-        )
+    merchant_canonical = item.merchant_canonical or None
+    if snapshot.is_dynamic(item.category):
+        raw_label = item.merchant_canonical or item.subcategory
+        merchant_canonical = _clean_store_label(item.merchant_canonical) or None
+        pair = _resolve_dynamic_subcategory(session, item.category, raw_label)
+        if pair is None:
+            # The store's key exists but was archived without a target: say so explicitly.
+            return replace(_unplaced_outcome(), merchant_canonical=merchant_canonical)
+        category, subcategory = pair
+        category_key = category.key
         subcategory_key = subcategory.key
         pending = subcategory.status == "pending_approval"
     else:
+        category_key = item.category
         subcategory_key = item.subcategory
         pending = False
 
     return _Outcome(
-        category_key=item.category,
+        category_key=category_key,
         subcategory_key=subcategory_key,
         confidence=item.confidence,
         classified_by="llm",
-        merchant_canonical=item.merchant_canonical or None,
+        merchant_canonical=merchant_canonical,
         needs_review_override=batch_flagged or pending,
     )
+
+
+_MAX_STORE_LABEL = 60
+
+
+def _clean_store_label(name: str) -> str:
+    """A dynamic store label from model output: control/format characters stripped, whitespace
+    collapsed, capped at 60 characters (it is later echoed into prompts and the UI)."""
+    kept = "".join(
+        " " if ch.isspace() else ch
+        for ch in name
+        if ch.isspace() or unicodedata.category(ch)[0] != "C"
+    )
+    return " ".join(kept.split())[:_MAX_STORE_LABEL].strip()
 
 
 def _slugify_store_name(name: str) -> str:
@@ -1557,34 +1798,40 @@ def _slugify_store_name(name: str) -> str:
 
 def _resolve_dynamic_subcategory(
     session: Session, category_key: str, merchant_canonical: str
-) -> Subcategory:
+) -> tuple[Category, Subcategory] | None:
     """`online_shopping`'s dynamic subcategory create-or-merge-follow (§2b P2-B):
 
     - exists and `active` -> use it;
-    - exists and `merged` -> follow `merged_into`;
+    - exists and `merged` (or archived with a target) -> follow `merged_into` via `resolve_pair`;
+    - archived without a target -> `None` (the caller leaves the row unplaced for review);
     - new -> insert `pending_approval` (the caller flags the transaction for review).
     """
     category = session.execute(select(Category).where(Category.key == category_key)).scalar_one()
-    slug = _slugify_store_name(merchant_canonical)
-    subcategory = session.execute(
+    label = _clean_store_label(merchant_canonical)
+    slug = _slugify_store_name(label)
+    existing = session.execute(
         select(Subcategory).where(Subcategory.category_id == category.id, Subcategory.key == slug)
     ).scalar_one_or_none()
-    if subcategory is None:
+    if existing is None:
         subcategory = Subcategory(
             category_id=category.id,
             key=slug,
-            label=merchant_canonical.strip() or slug.replace("_", " ").title(),
+            label=label or slug.replace("_", " ").title(),
             is_dynamic=True,
             status="pending_approval",
         )
         session.add(subcategory)
         session.flush()
-        return subcategory
-    if subcategory.status == "merged" and subcategory.merged_into is not None:
-        target = session.get(Subcategory, subcategory.merged_into)
-        if target is not None:
-            return target
-    return subcategory
+        return category, subcategory
+    pair = resolve_pair(session, category_key, slug)
+    if pair is None:
+        logger.warning(
+            "dynamic subcategory %s/%s is %s with no live target; leaving the row unplaced",
+            category_key,
+            slug,
+            existing.status,
+        )
+    return pair
 
 
 def _persist_llm_run(session: Session, result: BatchResult, *, group_id: str) -> int:
@@ -1630,6 +1877,7 @@ __all__ = [
     "issuer_match",
     "merge_subcategory",
     "preview_egress",
+    "promote_learned",
     "rule_target_ids",
     "undo_accept",
 ]

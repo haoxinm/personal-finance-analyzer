@@ -15,8 +15,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from personal_finance_analyzer.api import schemas
-from personal_finance_analyzer.api.deps import SettingsDep
+from personal_finance_analyzer.api.deps import SessionDep, SettingsDep
+from personal_finance_analyzer.classify.taxonomy import load_snapshot
 from personal_finance_analyzer.config import (
+    ClassifyConfig,
     IngestConfig,
     LLMConfig,
     PrivacyConfig,
@@ -126,6 +128,11 @@ def _settings_schema(settings: Settings) -> schemas.Settings:
             interval_seconds=settings.watch.interval_seconds,
             watched_folder=str(documents_dir()),
         ),
+        classify=schemas.ClassifySettings(
+            learn_from_corrections=settings.classify.learn_from_corrections,
+            learn_min_support=settings.classify.learn_min_support,
+            learn_token_fallback=settings.classify.learn_token_fallback,
+        ),
         env_overrides=sorted(f"{section}.{name}" for section, name in env_overridden_fields()),
     )
 
@@ -167,6 +174,15 @@ def put_settings(request: Request, body: schemas.Settings) -> schemas.Settings:
             WatchConfig(enabled=body.watch.enabled, interval_seconds=body.watch.interval_seconds)
             if "watch" in body.model_fields_set
             else current.watch
+        ),
+        classify=(
+            ClassifyConfig(
+                learn_from_corrections=body.classify.learn_from_corrections,
+                learn_min_support=body.classify.learn_min_support,
+                learn_token_fallback=body.classify.learn_token_fallback,
+            )
+            if "classify" in body.model_fields_set
+            else current.classify
         ),
         # config.toml-only: the Settings API must not reset it.
         storage=current.storage,
@@ -338,12 +354,13 @@ def pii_test(body: schemas.PiiTestRequest, settings: SettingsDep) -> schemas.Pii
 @router.post("/settings/test-llm", response_model=schemas.TestLlmResponse)
 def test_llm_settings(
     settings: SettingsDep,
+    session: SessionDep,
     body: Annotated[schemas.TestLlmRequest | None, Body()] = None,
 ) -> schemas.TestLlmResponse:
     """One-row round trip via the same `classify_batch` egress path every real classification
     uses. Tests the unsaved draft in `body.llm` when given, else the saved settings."""
     cfg = _llm_config(body.llm) if body is not None and body.llm is not None else settings.llm
-    result = check_connection(cfg)
+    result = check_connection(cfg, load_snapshot(session))
     return schemas.TestLlmResponse(
         ok=result.ok,
         detail=result.detail,

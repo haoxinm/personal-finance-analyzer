@@ -23,6 +23,7 @@ import {
 } from "./imported-statements-api";
 import { ReimportPanel } from "./reimport-panel";
 import { StatementDetailsPanel } from "./statement-details-panel";
+import { StatementSortControl } from "./statement-sort-control";
 import {
   PDF_MISSING_REASON,
   attentionNotes,
@@ -34,6 +35,7 @@ import {
   statementTransactionsUrl,
   transactionCountText,
 } from "./statement-format";
+import { useStatementSort } from "./use-statement-sort";
 import { errorMessage, useSafeToast } from "./use-safe-toast";
 
 type Statement = components["schemas"]["Statement"];
@@ -652,7 +654,31 @@ export function ImportedStatementsPanel({
   const onHandledRef = React.useRef(onRequestHandled);
   onHandledRef.current = onRequestHandled;
 
-  const rows = React.useMemo(() => sortStatements(statements.data ?? []), [statements.data]);
+  // "Chase credit" for an imported statement's account; the sort by name uses it too.
+  const accountLabel = React.useMemo(() => {
+    const issuerName = new Map((issuers.data ?? []).map((i) => [i.id, i.name]));
+    const accountById = new Map((accounts.data ?? []).map((a) => [a.id, a]));
+    return (id: number | null): string | null => {
+      if (id === null) return null;
+      const account = accountById.get(id);
+      if (!account) return null;
+      const issuer = account.issuer_id != null ? issuerName.get(account.issuer_id) : undefined;
+      const base = [issuer, account.account_type].filter(Boolean).join(" ");
+      // No mask or name comes with the accounts list: tell look-alike accounts apart by id.
+      const clash = (accounts.data ?? []).some(
+        (other) =>
+          other.id !== account.id &&
+          other.account_type === account.account_type &&
+          (other.issuer_id != null ? issuerName.get(other.issuer_id) : undefined) === issuer,
+      );
+      return clash ? `${base} #${account.id}` : base;
+    };
+  }, [issuers.data, accounts.data]);
+  const [sort, setSort] = useStatementSort();
+  const rows = React.useMemo(
+    () => sortStatements(statements.data ?? [], sort, (s) => accountLabel(s.account_id)),
+    [statements.data, sort, accountLabel],
+  );
 
   // A request for a statement outside the current person's list (a folder problem that belongs to
   // someone else): fetch it and show it pinned above the list, so "Re-import…" always lands
@@ -687,25 +713,9 @@ export function ImportedStatementsPanel({
   }, [pinnedId, pinnedQuery.isFetched, pinnedQuery.data, toast, request?.nonce]);
 
   const ctx = React.useMemo<RowContext>(() => {
-    const issuerName = new Map((issuers.data ?? []).map((i) => [i.id, i.name]));
-    const accountById = new Map((accounts.data ?? []).map((a) => [a.id, a]));
     const userName = new Map((users.data ?? []).map((u) => [u.id, u.name]));
     return {
-      accountLabel: (id) => {
-        if (id === null) return null;
-        const account = accountById.get(id);
-        if (!account) return null;
-        const issuer = account.issuer_id != null ? issuerName.get(account.issuer_id) : undefined;
-        const base = [issuer, account.account_type].filter(Boolean).join(" ");
-        // No mask or name comes with the accounts list: tell look-alike accounts apart by id.
-        const clash = (accounts.data ?? []).some(
-          (other) =>
-            other.id !== account.id &&
-            other.account_type === account.account_type &&
-            (other.issuer_id != null ? issuerName.get(other.issuer_id) : undefined) === issuer,
-        );
-        return clash ? `${base} #${account.id}` : base;
-      },
+      accountLabel,
       ownerName: (id) => (userId === null && id != null ? (userName.get(id) ?? null) : null),
       specs: specs.data ?? [],
       llmConfigured: settings.data !== undefined && settings.data.llm.mode !== "none",
@@ -735,7 +745,7 @@ export function ImportedStatementsPanel({
       defaultCurrency: settings.data?.ingest?.default_currency,
       onDeleted: () => document.getElementById("imported-statements-title")?.focus(),
     };
-  }, [issuers.data, accounts.data, users.data, specs.data, settings.data, userId, onFinishImport, request, rows]);
+  }, [issuers.data, accounts.data, users.data, specs.data, settings.data, userId, onFinishImport, request, rows, accountLabel]);
 
   // A request for a row beyond the first page must be able to reach it.
   const requestedId = request?.statementId;
@@ -746,11 +756,14 @@ export function ImportedStatementsPanel({
 
   return (
     <Card id="imported-statements" data-testid="imported-statements-panel" role="region" aria-labelledby="imported-statements-title">
-      <CardHeader>
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-1.5">
         <CardTitle id="imported-statements-title" tabIndex={-1} className="outline-none focus-visible:ring-2 focus-visible:ring-ring">Imported statements</CardTitle>
         <CardDescription>
           Re-import a statement from its PDF to fix how it was read, edit its period, currency or bank, add a missing transaction, move it to another person, or delete it.
         </CardDescription>
+        </div>
+        {rows.length > 1 ? <StatementSortControl sort={sort} onChange={setSort} /> : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {statements.isPending ? (

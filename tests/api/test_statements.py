@@ -168,7 +168,7 @@ def test_reassign_calls_gateway(
     calls: list[tuple[int, int]] = []
 
     def fake_reassign(
-        db_session: Session, stmt_id: int, *, user_id: int, account_id: int
+        db_session: Session, stmt_id: int, *, user_id: int, account_id: int, **_: object
     ) -> tuple[int, int]:
         calls.append((user_id, account_id))
         return (2, 0)
@@ -191,3 +191,26 @@ def _wait_for_job(client: TestClient, job_id: str, *, attempts: int = 50) -> dic
             return job
         time.sleep(0.05)
     raise AssertionError(f"job {job_id} did not finish in time")
+
+
+def test_list_is_newest_import_first_with_id_as_tiebreaker(
+    client: TestClient, session: Session
+) -> None:
+    def add(sha: str, ingested_at: str) -> int:
+        statement = Statement(
+            file_sha256=sha * 64,
+            original_name=f"{sha}.pdf",
+            status="awaiting_extractor",
+            ingested_at=ingested_at,
+        )
+        session.add(statement)
+        session.commit()
+        return statement.id
+
+    # Insertion order deliberately differs from import-time order.
+    middle = add("a", "2026-02-01T00:00:00Z")
+    oldest = add("b", "2026-01-01T00:00:00Z")
+    tie_low = add("c", "2026-03-01T00:00:00Z")
+    tie_high = add("d", "2026-03-01T00:00:00Z")
+    listed = [s["id"] for s in client.get("/api/statements").json()]
+    assert listed == [tie_high, tie_low, middle, oldest]

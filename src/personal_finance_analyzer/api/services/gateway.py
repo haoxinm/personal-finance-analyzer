@@ -29,7 +29,7 @@ from typing import Any, cast
 
 from sqlalchemy.orm import Session
 
-from personal_finance_analyzer.config import LLMConfig
+from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.tax_types import TaxFallbackExtractor
 from personal_finance_analyzer.core.types import Kind
 
@@ -199,6 +199,7 @@ def reparse(
     discard_edits: bool = False,
     allow_empty: bool = False,
     flip_sign: bool | None = None,
+    learning: ClassifyConfig | None = None,
 ) -> ImportResult:
     """Re-run extraction with a different extractor, rebuilding the statement's rows. A result
     with no transactions replaces a statement that has some only with ``allow_empty``.
@@ -211,6 +212,8 @@ def reparse(
     extra: dict[str, Any] = {"allow_empty": True} if allow_empty else {}
     if flip_sign is not None:
         extra["flip_sign"] = flip_sign
+    if learning is not None:
+        extra["learning"] = learning
     return cast(
         ImportResult,
         fn(
@@ -238,6 +241,15 @@ def repropose(session: Session, statement_id: int) -> ImportProposal:
     commit. Raises `PfaError` when it is parsed or its PDF is unavailable."""
     fn = _resolve("personal_finance_analyzer.ingest.pipeline", "repropose")
     return cast(ImportProposal, fn(session, statement_id))
+
+
+def learn_issuer_correction(session: Session, statement_id: int, issuer_id: int) -> bool:
+    """Teach ``issuer_id`` the identifiers of a statement the user moved to it by hand. Does not
+    commit."""
+    fn = _resolve(
+        "personal_finance_analyzer.ingest.pipeline", "learn_issuer_correction_for_statement"
+    )
+    return cast(bool, fn(session, statement_id, issuer_id))
 
 
 def extractor_candidates(session: Session, statement_id: int) -> list[ExtractorCandidate]:
@@ -282,7 +294,12 @@ def add_manual_transaction(
 
 
 def reassign(
-    session: Session, statement_id: int, *, user_id: int, account_id: int
+    session: Session,
+    statement_id: int,
+    *,
+    user_id: int,
+    account_id: int,
+    learning: ClassifyConfig | None = None,
 ) -> tuple[int, int]:
     """Reassign a statement's user/account, recomputing `dedupe_hash` for its rows (§3.5).
     Returns `(rows_moved, duplicates_deleted)`.
@@ -291,7 +308,11 @@ def reassign(
         ModuleNotFoundError: `ingest/pipeline.py` (P2-A) is not present in this build.
     """
     fn = _resolve("personal_finance_analyzer.ingest.pipeline", "reassign")
-    return cast(tuple[int, int], fn(session, statement_id, user_id=user_id, account_id=account_id))
+    extra: dict[str, Any] = {} if learning is None else {"learning": learning}
+    return cast(
+        tuple[int, int],
+        fn(session, statement_id, user_id=user_id, account_id=account_id, **extra),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +327,7 @@ def classify_transactions(
     cfg: LLMConfig,
     group_id: str,
     progress_cb: Callable[[int, int, float], None],
+    learning: ClassifyConfig | None = None,
 ) -> ClassifyResult:
     """Run the classification cascade over `transaction_ids`, committing per batch.
 
@@ -321,29 +343,41 @@ def classify_transactions(
             cfg=cfg,
             group_id=group_id,
             progress_cb=progress_cb,
+            learning=learning,
         ),
     )
 
 
 def classify_deterministic(
-    session: Session, transaction_ids: Sequence[int], *, confidence_threshold: float
+    session: Session,
+    transaction_ids: Sequence[int],
+    *,
+    confidence_threshold: float,
+    learning: ClassifyConfig | None = None,
 ) -> list[int]:
     """Run the deterministic cascade (no LLM, no cache writes) over the rows; does not commit."""
     fn = _resolve("personal_finance_analyzer.classify.cascade", "classify_deterministic")
     return cast(
         list[int],
-        fn(session, transaction_ids, confidence_threshold=confidence_threshold),
+        fn(
+            session,
+            transaction_ids,
+            confidence_threshold=confidence_threshold,
+            learning=learning,
+        ),
     )
 
 
-def preview_egress(session: Session, transaction_ids: Sequence[int]) -> str:
+def preview_egress(
+    session: Session, transaction_ids: Sequence[int], *, learning: ClassifyConfig | None = None
+) -> str:
     """The exact CSV the next classify run would send (A5). No network call.
 
     Raises:
         ModuleNotFoundError: `classify/cascade.py` (P2-B) is not present in this build.
     """
     fn = _resolve("personal_finance_analyzer.classify.cascade", "preview_egress")
-    return cast(str, fn(session, transaction_ids))
+    return cast(str, fn(session, transaction_ids, learning=learning))
 
 
 def apply_user_correction(
@@ -354,8 +388,10 @@ def apply_user_correction(
     subcategory_key: str,
     kind: Kind | None,
     create_rule: bool,
+    learning: ClassifyConfig | None = None,
 ) -> None:
-    """Record a user correction (I6: wins forever), optionally creating a `rules` row.
+    """Record a user correction (I6: wins forever), optionally creating a `rules` row. Without a
+    rule it is also recorded as evidence for learned categories (`[classify]` settings).
 
     Raises:
         ModuleNotFoundError: `classify/cascade.py` (P2-B) is not present in this build.
@@ -368,13 +404,42 @@ def apply_user_correction(
         subcategory_key=subcategory_key,
         kind=kind,
         create_rule=create_rule,
+        learning=learning,
     )
 
 
-def apply_kind_edit(session: Session, txn: Any, kind: Kind) -> None:
+def list_learned(
+    session: Session, *, learning: ClassifyConfig | None = None, include_pending: bool = False
+) -> list[Any]:
+    """The merchants learned from the user's corrections (`classify.learning.list_learned`)."""
+    fn = _resolve("personal_finance_analyzer.classify.learning", "list_learned")
+    return cast(list[Any], fn(session, learning=learning, include_pending=include_pending))
+
+
+def forget_learned_merchant(session: Session, merchant_key: str) -> int:
+    """Forget everything learned about one merchant (does not commit); the events removed."""
+    fn = _resolve("personal_finance_analyzer.classify.learning", "forget_merchant")
+    return cast(int, fn(session, merchant_key))
+
+
+def promote_learned(
+    session: Session, merchant_key: str, *, learning: ClassifyConfig | None = None
+) -> tuple[Any, int]:
+    """Turn a learned merchant into the user's exact rule; `(rule, existing matches)`. Does not
+    commit.
+
+    Raises:
+        ConfigError: nothing is learned about the merchant."""
+    fn = _resolve("personal_finance_analyzer.classify.cascade", "promote_learned")
+    return cast(tuple[Any, int], fn(session, merchant_key, learning=learning))
+
+
+def apply_kind_edit(
+    session: Session, txn: Any, kind: Kind, *, learning: ClassifyConfig | None = None
+) -> None:
     """Apply a kind-only edit to `txn` and re-file its category to match (does not commit)."""
     fn = _resolve("personal_finance_analyzer.classify.cascade", "apply_kind_edit")
-    fn(session, txn, kind)
+    fn(session, txn, kind, learning=learning)
 
 
 def advance_remembered_spec(session: Session, spec: Any) -> None:
@@ -402,6 +467,79 @@ def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) ->
     """
     fn = _resolve("personal_finance_analyzer.classify.cascade", "merge_subcategory")
     fn(session, subcategory_id, into_id=into_id)
+
+
+# --- Taxonomy edits (classify/taxonomy_admin.py) --------------------------------------------------
+
+_ADMIN = "personal_finance_analyzer.classify.taxonomy_admin"
+
+
+def create_category(session: Session, name: str, subcategory_names: list[str] | None = None) -> Any:
+    """Add a user category (does not commit)."""
+    return _resolve(_ADMIN, "create_category")(session, name, subcategory_names)
+
+
+def update_category(session: Session, category_key: str, *, name: str | None = None) -> Any:
+    """Rename a category (does not commit)."""
+    return _resolve(_ADMIN, "update_category")(session, category_key, name=name)
+
+
+def reorder_categories(session: Session, keys: list[str]) -> Any:
+    """Set the category display order (does not commit)."""
+    return _resolve(_ADMIN, "reorder_categories")(session, keys)
+
+
+def category_impact(session: Session, category_key: str) -> Any:
+    """Usage counts per subcategory of a category."""
+    return _resolve(_ADMIN, "category_impact")(session, category_key)
+
+
+def archive_category(
+    session: Session,
+    category_key: str,
+    *,
+    reassign_category: str | None = None,
+    reassign_subcategory: str | None = None,
+) -> Any:
+    """Archive a category, reassigning its data when given a target (does not commit)."""
+    return _resolve(_ADMIN, "archive_category")(
+        session,
+        category_key,
+        reassign_category=reassign_category,
+        reassign_subcategory=reassign_subcategory,
+    )
+
+
+def merge_category(session: Session, category_key: str, into_key: str) -> Any:
+    """Merge one category into another (does not commit)."""
+    return _resolve(_ADMIN, "merge_category")(session, category_key, into_key)
+
+
+def create_subcategory(session: Session, category_key: str, name: str) -> Any:
+    """Add a user subcategory (does not commit)."""
+    return _resolve(_ADMIN, "create_subcategory")(session, category_key, name)
+
+
+def update_subcategory(
+    session: Session,
+    subcategory_id: int,
+    *,
+    name: str | None = None,
+    category_key: str | None = None,
+) -> Any:
+    """Rename and/or move a subcategory (does not commit)."""
+    return _resolve(_ADMIN, "update_subcategory")(
+        session, subcategory_id, name=name, category_key=category_key
+    )
+
+
+def archive_subcategory(
+    session: Session, subcategory_id: int, *, reassign_to_id: int | None = None
+) -> Any:
+    """Archive a subcategory, reassigning its data when given a target (does not commit)."""
+    return _resolve(_ADMIN, "archive_subcategory")(
+        session, subcategory_id, reassign_to_id=reassign_to_id
+    )
 
 
 # ---------------------------------------------------------------------------

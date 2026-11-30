@@ -1,7 +1,8 @@
 """Classification egress boundary (§3.7).
 
-This module owns invariants **I1** (only `description_clean`, as CSV, ever leaves the machine
-for classification), **I2** (it is one of only two modules allowed to call the LLM transport,
+This module owns invariants **I1** (only `description_clean`, as CSV, plus the taxonomy keys and
+labels in the system prompt, ever leave the machine for classification; both are scanned against
+`FORBIDDEN` before every send), **I2** (it is one of only two modules allowed to call the LLM transport,
 `personal_finance_analyzer.llm.client`; the other is `personal_finance_analyzer.llm.statement_parser`, which runs only
 for a statement the user explicitly chose to parse with the LLM), and **I10** (every automated classification records
 provider, model, prompt version, schema mode, cost, and confidence — via `BatchResult`).
@@ -15,6 +16,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -22,8 +24,9 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from personal_finance_analyzer.classify.llm.prompt import PROMPT_VERSION, SYSTEM_PROMPT
-from personal_finance_analyzer.classify.llm.schema import ClassificationBatch, Item
+from personal_finance_analyzer.classify.llm.prompt import build_system_prompt, prompt_version
+from personal_finance_analyzer.classify.llm.schema import Item, batch_json_schema
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import EgressViolation, LLMError
 from personal_finance_analyzer.llm import client
@@ -41,6 +44,14 @@ FORBIDDEN: tuple[str, ...] = (
 )
 
 _FORBIDDEN_RE = tuple(re.compile(pattern) for pattern in FORBIDDEN)
+
+logger = logging.getLogger(__name__)
+
+
+def matches_forbidden(text: str) -> bool:
+    """True if `text` matches any `FORBIDDEN` pattern (the non-raising form of `assert_safe`)."""
+    return any(pattern.search(text) for pattern in _FORBIDDEN_RE)
+
 
 SchemaMode = Literal["json_schema", "json_object", "text_fallback"]
 
@@ -106,6 +117,39 @@ def assert_safe(csv_payload: str) -> None:
             )
 
 
+def system_prompt_for(snapshot: TaxonomySnapshot) -> str:
+    """The exact system prompt `classify_batch` sends for `snapshot`.
+
+    The taxonomy labels are user-authored, so each is scanned against `FORBIDDEN`: a label that
+    matches is omitted (its key is still sent) rather than failing the run, and the omission is
+    logged (count only; the text is never logged). `taxonomy_admin` rejects such labels at entry,
+    so this is defence in depth for rows that predate the check or were written another way.
+    """
+    omitted = 0
+
+    def label_ok(text: str) -> bool:
+        nonlocal omitted
+        if matches_forbidden(text):
+            omitted += 1
+            return False
+        return True
+
+    prompt = build_system_prompt(snapshot, label_ok=label_ok)
+    if omitted:
+        logger.warning(
+            "omitted %d taxonomy label(s) from the LLM system prompt: they look like personal data",
+            omitted,
+        )
+    return prompt
+
+
+def request_fingerprint(system_prompt: str, csv_payload: str) -> str:
+    """`request_sha256`: covers the whole outbound request (system prompt and CSV), so provenance
+    changes when the taxonomy does."""
+    material = system_prompt + "\x00" + csv_payload
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
 def preview_payload(descriptions: list[str]) -> str:
     """Return exactly the CSV payload that `classify_batch` would send for `descriptions`.
 
@@ -122,10 +166,13 @@ def preview_payload(descriptions: list[str]) -> str:
     return payload
 
 
-def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+def classify_batch(
+    descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+) -> BatchResult:
     """Classify `descriptions` in a single LLM request.
 
-    Sends only `description` values, as a two-column CSV (`id,description`), through
+    Sends only `description` values, as a two-column CSV (`id,description`), plus the system
+    prompt (fixed instructions and the taxonomy's keys and labels), through
     `personal_finance_analyzer.llm.client.complete`. Never sends raw PDF text, dates, amounts, issuer names, account
     identifiers, or any other local-only field (I1, I1b) — callers are responsible for passing
     already-normalized `description_clean` values.
@@ -134,6 +181,9 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
         descriptions: one `description_clean` per row, in the order the returned `Item.id`
             values (1-based) refer to.
         cfg: the LLM endpoint configuration (`config.toml` `[llm]` section).
+        snapshot: the live taxonomy for this run (`taxonomy.load_snapshot`). It generates the
+            system prompt and the schema's category enum, and every returned item is validated
+            against it. Only taxonomy keys and labels reach the provider from it.
 
     Returns:
         A `BatchResult` with every row that validated (schema + taxonomy) and the ids of every
@@ -151,19 +201,20 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
     rows = list(enumerate(descriptions, start=1))
     csv_payload = build_csv(rows)
     assert_safe(csv_payload)
-    request_sha256 = hashlib.sha256(csv_payload.encode("utf-8")).hexdigest()
+    system_prompt = system_prompt_for(snapshot)
+    request_sha256 = request_fingerprint(system_prompt, csv_payload)
 
     resp = client.complete(
         cfg,
-        system=SYSTEM_PROMPT,
+        system=system_prompt,
         user=csv_payload,
-        json_schema=ClassificationBatch.model_json_schema(),  # A8: dict, never the class
+        json_schema=batch_json_schema(snapshot),  # A8: dict, never the class
         schema_name="classification",
     )
 
     raw_items = _parse_raw_items(resp.text)
     expected_ids = set(range(1, len(descriptions) + 1))
-    items, missing_ids = _validate_items(raw_items, expected_ids)
+    items, missing_ids = _validate_items(raw_items, expected_ids, snapshot)
 
     schema_mode: SchemaMode = (
         "json_schema" if resp.schema_mode == "json_schema" else "text_fallback"
@@ -173,7 +224,7 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
         missing_ids=tuple(missing_ids),
         provider=cfg.api_format,
         model=cfg.model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=prompt_version(snapshot),
         schema_mode=schema_mode,
         row_count=len(descriptions),
         tokens_in=resp.tokens_in,
@@ -201,7 +252,7 @@ def _parse_raw_items(content: str) -> list[object]:
 
 
 def _validate_items(
-    raw_items: list[object], expected_ids: set[int]
+    raw_items: list[object], expected_ids: set[int], snapshot: TaxonomySnapshot
 ) -> tuple[list[Item], list[int]]:
     """Validate each raw item independently against the schema and taxonomy, so **one bad row
     never fails a run**: an invalid item is simply excluded, not the whole response.
@@ -217,7 +268,7 @@ def _validate_items(
             continue
         raw_id = raw.get("id")
         try:
-            item = Item.model_validate(raw)
+            item = Item.model_validate(raw, context={"taxonomy": snapshot})
         except ValidationError:
             if isinstance(raw_id, int):
                 id_counts[raw_id] += 1

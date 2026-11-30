@@ -148,3 +148,119 @@ def test_non_table_page_one_text_falls_back_to_full_page_when_no_band_located() 
     text = issuer_match.non_table_page_one_text(doc, ())
 
     assert text == page.text
+
+
+# --- whole-word matching and learning from manual corrections -----------------------------------
+
+#: Synthetic BoA-like letterhead: nothing here is a real statement. It carries generic words a
+#: short Chase term can sit inside ("PURCHASES"), plus the distinctive domain and phone.
+_BOA_LETTERHEAD = [
+    "Customer Service Information:",
+    "www.examplebank-of-america.com",
+    "1.800.555.0142",
+    "Account Summary/Payment Information",
+    "Purchases and Adjustments $619.04",
+    "Visa Signature",
+]
+
+
+def _boa_doc(tmp_path: Path) -> ExtractedDoc:
+    pdf_path = tmp_path / "boa.pdf"
+    _build_statement_pdf(pdf_path, _BOA_LETTERHEAD)
+    return _extract(pdf_path)
+
+
+def test_a_term_does_not_match_inside_a_longer_word(session: Session, tmp_path: Path) -> None:
+    """`chase` must not fire on "PURCHASES" (root cause of BoA -> Chase)."""
+    _make_issuer(session, "Chase", ["chase"])
+    doc = _boa_doc(tmp_path)
+    assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) is None
+
+
+def test_compact_form_still_bridges_a_spacing_difference(session: Session, tmp_path: Path) -> None:
+    jp = _make_issuer(session, "JP Morgan Chase", ["jp morgan chase"])
+    pdf_path = tmp_path / "s.pdf"
+    _build_statement_pdf(pdf_path, ["JPMorgan Chase Bank", "Statement Period: 01/01/2026"])
+    doc = _extract(pdf_path)
+    assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) == jp.id
+
+
+def test_learned_terms_outweigh_a_generic_term_of_another_issuer(
+    session: Session, tmp_path: Path
+) -> None:
+    _make_issuer(session, "Chase", ["purchases"])  # deliberately generic
+    boa = _make_issuer(session, "BoA", ["boa"])
+    doc = _boa_doc(tmp_path)
+    bands = locate_table_bands(doc)
+    assert issuer_match.match_issuer(session, doc, bands) != boa.id
+    text = issuer_match.non_table_page_one_text(doc, bands)
+    assert issuer_match.learn_from_text(session, boa, text)
+    assert issuer_match.match_issuer(session, doc, bands) == boa.id
+
+
+def test_learning_skips_identifiers_another_issuer_claims_and_is_idempotent(
+    session: Session, tmp_path: Path
+) -> None:
+    other = _make_issuer(session, "Other", ["examplebank-of-america"])
+    boa = _make_issuer(session, "BoA", ["boa"])
+    doc = _boa_doc(tmp_path)
+    text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+    first = issuer_match.learn_from_text(session, boa, text)
+    assert all("examplebank" not in t for t in first)
+    assert issuer_match.learn_from_text(session, boa, text) == []
+    assert other.learned_terms == "[]"
+
+
+# --- what is never learned ---------------------------------------------------------------------
+
+
+def test_derive_skips_other_parties_domains_and_email_addresses() -> None:
+    text = (
+        "Questions? www.mastercard.com or paypal.com, amazon.com, write to jane@gmail.com "
+        "or help@mail.somebank.com. Visit www.realbank.com"
+    )
+    assert issuer_match.derive_learned_terms(text) == ["realbank"]
+
+
+def test_phones_are_normalised_without_the_country_code() -> None:
+    terms = issuer_match.derive_learned_terms("Call 1-800-555-0100 or (800) 555-0100")
+    assert terms == ["800-555-0100"]
+
+
+def test_a_learned_phone_matches_with_and_without_country_code(
+    session: Session, tmp_path: Path
+) -> None:
+    issuer = _make_issuer(session, "Phone Bank", ["phone bank"])
+    issuer.learned_terms = '["800-555-0100"]'
+    for printed in ("1-800-555-0100", "800-555-0100"):
+        path = tmp_path / f"{printed}.pdf"
+        _build_statement_pdf(path, [f"Customer service {printed}", "Statement Period: 01/01/2026"])
+        doc = _extract(path)
+        assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) == issuer.id
+
+
+def test_nothing_is_learned_without_a_table_band() -> None:
+    page = PageText(1, "visit www.realbank.com", (), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+    assert issuer_match.learnable_page_one_text(doc, ()) == ""
+    assert issuer_match.non_table_page_one_text(doc, ())  # matching still falls back
+
+
+def test_a_short_term_does_not_match_across_a_word_split() -> None:
+    def hit(term: str, text: str) -> int:
+        spaced, compact = issuer_match._normalize(text)
+        t_spaced, t_compact = issuer_match._normalize(term)
+        return issuer_match._term_matches(
+            t_spaced, t_compact, spaced, compact, issuer_match._boundaries(spaced)
+        )
+
+    assert hit("chase", "PUR CH ASE") == 0
+    assert hit("chase", "PUR CHASE") == 5
+    assert hit("jp morgan chase", "JPMorgan Chase") > 0
+    assert hit("bankofamerica", "Bank of America") > 0
+
+
+def test_clean_terms_strips_dedupes_and_caps() -> None:
+    cleaned = issuer_match.clean_terms([" a ", "A", "", "  ", "b", *[f"t{i}" for i in range(20)]])
+    assert cleaned[:2] == ["a", "b"]
+    assert len(cleaned) == issuer_match.MAX_LEARNED_TERMS

@@ -147,6 +147,8 @@ function makeFetch(world: World) {
   return { fn, calls };
 }
 
+let seedPeriodSort = true;
+
 interface PanelExtras {
   request?: { statementId: number; nonce: number } | null;
   onRequestHandled?: (nonce: number) => void;
@@ -161,6 +163,11 @@ async function renderPanel(
 ) {
   vi.resetModules();
   vi.stubGlobal("fetch", fetchMock);
+  // These tests were written against a newest-statement-period-first list; the default is now
+  // newest import first (see the "sort" tests below, which clear this).
+  if (seedPeriodSort && !window.localStorage.getItem("pfa:import:statement-sort")) {
+    window.localStorage.setItem("pfa:import:statement-sort", "statement:desc");
+  }
   const { ImportedStatementsPanel } = await import("./imported-statements-panel");
   const { Toaster } = await import("@/components/ui/toaster");
   const { ToastContextProvider } = await import("@/components/ui/toast-provider");
@@ -186,12 +193,57 @@ describe("statement helpers", () => {
   it("formats a period and sorts newest first", () => {
     expect(formatPeriod("2026-03-01", "2026-03-31")).toMatch(/Mar 1 – Mar 31, 2026/);
     expect(formatPeriod(null, null)).toBe("Period unknown");
-    const sorted = sortStatements([
-      statement({ id: 1, period_end: "2026-01-31" }),
-      statement({ id: 2, period_end: "2026-03-31" }),
-      statement({ id: 3, period_end: null }),
-    ] as never);
+    const sorted = sortStatements(
+      [
+        statement({ id: 1, period_end: "2026-01-31" }),
+        statement({ id: 2, period_end: "2026-03-31" }),
+        statement({ id: 3, period_end: null, period_start: null }),
+      ] as never,
+      { key: "statement", dir: "desc" },
+    );
     expect(sorted.map((s) => s.id)).toEqual([2, 1, 3]);
+  });
+
+  describe("sortStatements", () => {
+    const rows = [
+      statement({ id: 1, created_at: "2026-04-01T10:00:00Z", period_end: "2026-01-31", original_name: "b.pdf" }),
+      statement({ id: 2, created_at: "2026-04-03T10:00:00Z", period_end: null, period_start: null, original_name: "a.pdf" }),
+      statement({ id: 3, created_at: "2026-04-02T10:00:00Z", period_end: "2026-03-31", original_name: "C.pdf" }),
+      statement({ id: 4, created_at: "2026-04-02T10:00:00Z", period_end: "2026-03-31", original_name: "d.pdf" }),
+    ] as never[];
+    const ids = (sort: { key: "imported" | "statement" | "name"; dir: "asc" | "desc" }, nameOf?: (s: never) => string | null) =>
+      sortStatements(rows, sort, nameOf as never).map((s) => s.id);
+
+    it("defaults to newest import first", () => {
+      expect(sortStatements(rows).map((s) => s.id)).toEqual([2, 4, 3, 1]);
+      expect(ids({ key: "imported", dir: "asc" })).toEqual([1, 4, 3, 2]); // ties: newest import first, whichever way
+    });
+
+    it("sorts by statement date, with a missing date last in both directions and ties by import then id", () => {
+      expect(ids({ key: "statement", dir: "desc" })).toEqual([4, 3, 1, 2]);
+      expect(ids({ key: "statement", dir: "asc" })).toEqual([1, 4, 3, 2]);
+    });
+
+    it("falls back to the start date when a statement has no end date", () => {
+      const only = [
+        statement({ id: 1, period_start: "2026-05-01", period_end: null }),
+        statement({ id: 2, period_start: "2026-02-01", period_end: "2026-02-28" }),
+      ] as never;
+      expect(sortStatements(only, { key: "statement", dir: "desc" }).map((s) => s.id)).toEqual([1, 2]);
+    });
+
+    it("sorts by name A-Z (case-insensitive), using the label else the file name", () => {
+      expect(ids({ key: "name", dir: "asc" })).toEqual([2, 1, 3, 4]);
+      expect(ids({ key: "name", dir: "desc" })).toEqual([4, 3, 1, 2]);
+      const label = (s: { id: number }) => (s.id === 1 ? "Zeta credit" : s.id === 2 ? "Alpha credit" : null);
+      expect(ids({ key: "name", dir: "asc" }, label)).toEqual([2, 3, 4, 1]);
+    });
+
+    it("does not mutate its input", () => {
+      const copy = [...rows];
+      sortStatements(rows, { key: "name", dir: "asc" });
+      expect(rows).toEqual(copy);
+    });
   });
 
   it("describes a re-import result", () => {
@@ -213,10 +265,88 @@ describe("ImportedStatementsPanel", () => {
   beforeEach(() => {
     MockEventSource.instances = [];
     vi.stubGlobal("EventSource", MockEventSource);
+    window.localStorage.clear();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  describe("sort order", () => {
+    beforeEach(() => {
+      seedPeriodSort = false;
+    });
+    afterEach(() => {
+      seedPeriodSort = true;
+    });
+    const world = () => ({
+      statements: [
+        statement({ id: 1, original_name: "older-import.pdf", created_at: "2026-04-01T10:00:00Z", period_end: "2026-03-31" }),
+        statement({ id: 2, original_name: "newer-import.pdf", created_at: "2026-04-05T10:00:00Z", period_end: "2026-01-31" }),
+        statement({ id: 3, original_name: "no-dates.pdf", created_at: "2026-04-03T10:00:00Z", period_start: null, period_end: null, account_id: null, issuer_id: null }),
+      ],
+    });
+    const names = () => screen.getAllByTestId("imported-statement").map((row) => /(\S+\.pdf)/.exec(row.textContent ?? "")?.[1]);
+
+    it("shows the newest import first by default, then follows the chosen key and direction", async () => {
+      window.localStorage.clear();
+      await renderPanel(makeFetch(world()).fn);
+      await screen.findAllByTestId("imported-statement");
+      expect(names()).toEqual(["newer-import.pdf", "no-dates.pdf", "older-import.pdf"]);
+      const group = screen.getByRole("radiogroup", { name: "Sort statements by" });
+      expect(within(group).getByRole("radio", { name: "Import date" })).toBeChecked();
+
+      await userEvent.click(within(group).getByRole("radio", { name: "Statement date" }));
+      expect(names()).toEqual(["older-import.pdf", "newer-import.pdf", "no-dates.pdf"]);
+
+      await userEvent.click(screen.getByRole("button", { name: /Sort order: Newest first\. Switch to Oldest first/ }));
+      expect(names()).toEqual(["newer-import.pdf", "older-import.pdf", "no-dates.pdf"]); // missing date still last
+      expect(screen.getByRole("button", { name: /Sort order: Oldest first\. Switch to Newest first/ })).toBeInTheDocument();
+
+      await userEvent.click(within(group).getByRole("radio", { name: "Name (A–Z)" }));
+      expect(screen.getByRole("button", { name: /Sort order: A–Z/ })).toBeInTheDocument();
+      // The two "Chase credit" statements tie (newest import first); the unlabelled one sorts by file name.
+      await waitFor(() => expect(names()).toEqual(["newer-import.pdf", "older-import.pdf", "no-dates.pdf"]));
+    });
+
+    it("remembers the choice in localStorage and restores it on the next load", async () => {
+      window.localStorage.clear();
+      const first = await renderPanel(makeFetch(world()).fn);
+      await screen.findAllByTestId("imported-statement");
+      await userEvent.click(screen.getByRole("radio", { name: "Statement date" }));
+      expect(window.localStorage.getItem("pfa:import:statement-sort")).toBe("statement:desc");
+      first.unmount();
+      await renderPanel(makeFetch(world()).fn);
+      await screen.findAllByTestId("imported-statement");
+      expect(screen.getByRole("radio", { name: "Statement date" })).toBeChecked();
+      expect(names()).toEqual(["older-import.pdf", "newer-import.pdf", "no-dates.pdf"]);
+    });
+
+    it("ignores an unusable stored value and still works when storage throws", async () => {
+      window.localStorage.setItem("pfa:import:statement-sort", "bogus");
+      const first = await renderPanel(makeFetch(world()).fn);
+      await screen.findAllByTestId("imported-statement");
+      expect(screen.getByRole("radio", { name: "Import date" })).toBeChecked();
+      first.unmount();
+
+      window.localStorage.clear();
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      await renderPanel(makeFetch(world()).fn);
+      await screen.findAllByTestId("imported-statement");
+      await userEvent.click(screen.getByRole("radio", { name: "Statement date" }));
+      expect(names()).toEqual(["older-import.pdf", "newer-import.pdf", "no-dates.pdf"]);
+    });
+
+    it("hides the control when there is nothing to sort", async () => {
+      await renderPanel(makeFetch({ statements: [statement()] }).fn);
+      await screen.findAllByTestId("imported-statement");
+      expect(screen.queryByRole("radiogroup", { name: "Sort statements by" })).not.toBeInTheDocument();
+    });
   });
 
   it("lists statements with account, period and count, and flags totals that do not reconcile", async () => {

@@ -2420,7 +2420,7 @@
           "review"
         ],
         "summary": "Undo Review",
-        "description": "Reverse one accept (or one rule application) from its undo token. `restored` is how many\ntransactions went back; `skipped` lists the ones left alone because they changed afterwards,\nand `rule_skipped` says the accept's rule was left alone for the same reason.",
+        "description": "Reverse one accept (or one rule application) from its undo token. `restored` is how many\ntransactions went back; `skipped` lists the ones left alone because they changed afterwards,\n`rule_skipped` says the accept's rule was left alone for the same reason, `taxonomy_skipped` lists\nrows whose old subcategory was archived (not restored), `remapped` rows moved to a merge target.",
         "operationId": "undo_review_api_review_undo_post",
         "requestBody": {
           "content": {
@@ -2503,7 +2503,7 @@
           "classify"
         ],
         "summary": "Preview Classify",
-        "description": "The exact CSV the next run would send (A5), decoded back into rows. No network call.",
+        "description": "The exact CSV the next run would send (A5), decoded back into rows, each carrying the system\nprompt (taxonomy keys and labels) that goes with it. No network call.",
         "operationId": "preview_classify_api_classify_preview_get",
         "parameters": [
           {
@@ -3428,6 +3428,146 @@
         ],
         "summary": "Get Taxonomy",
         "operationId": "get_taxonomy_api_taxonomy_get",
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Archived"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Category"
+                  },
+                  "title": "Response Get Taxonomy Api Taxonomy Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/{key}/impact": {
+      "get": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Get Category Impact",
+        "operationId": "get_category_impact_api_taxonomy_categories__key__impact_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryImpact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Create Category",
+        "operationId": "create_category_api_taxonomy_categories_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Category"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/reorder": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Reorder Categories",
+        "operationId": "reorder_categories_api_taxonomy_categories_reorder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryReorder"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3438,7 +3578,353 @@
                     "$ref": "#/components/schemas/Category"
                   },
                   "type": "array",
-                  "title": "Response Get Taxonomy Api Taxonomy Get"
+                  "title": "Response Reorder Categories Api Taxonomy Categories Reorder Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/{key}": {
+      "patch": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Update Category",
+        "operationId": "update_category_api_taxonomy_categories__key__patch",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Category"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Archive Category",
+        "operationId": "archive_category_api_taxonomy_categories__key__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "reassign_category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reassign Category"
+            }
+          },
+          {
+            "name": "reassign_subcategory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reassign Subcategory"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Category"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/{key}/merge": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Merge Category",
+        "operationId": "merge_category_api_taxonomy_categories__key__merge_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryMergeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Category"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/{key}/subcategories": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Create Subcategory",
+        "operationId": "create_subcategory_api_taxonomy_categories__key__subcategories_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubcategoryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subcategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/subcategories/{subcategory_id}": {
+      "patch": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Update Subcategory",
+        "operationId": "update_subcategory_api_taxonomy_subcategories__subcategory_id__patch",
+        "parameters": [
+          {
+            "name": "subcategory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Subcategory Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubcategoryUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subcategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Archive Subcategory",
+        "operationId": "archive_subcategory_api_taxonomy_subcategories__subcategory_id__delete",
+        "parameters": [
+          {
+            "name": "subcategory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Subcategory Id"
+            }
+          },
+          {
+            "name": "reassign_to_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reassign To Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subcategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -4348,6 +4834,133 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/learned": {
+      "get": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "List Learned",
+        "description": "Merchants with a learned category, most recently corrected first. `include_pending` also\nlists merchants with too little or inconsistent evidence (`active=false`). Listed even while\nlearning is switched off in Settings (so it can still be reviewed and cleared).",
+        "operationId": "list_learned_api_learned_get",
+        "parameters": [
+          {
+            "name": "include_pending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Pending"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LearnedMerchant"
+                  },
+                  "title": "Response List Learned Api Learned Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/learned/{merchant_key}": {
+      "delete": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "Forget Learned Merchant",
+        "description": "Forget what was learned about a merchant. Transactions already filed from it keep their\ncategory (and `classified_by='learned'`); only future runs stop using it. `404` when nothing\nwas recorded for the merchant.",
+        "operationId": "forget_learned_merchant_api_learned__merchant_key__delete",
+        "parameters": [
+          {
+            "name": "merchant_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Merchant Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/learned/{merchant_key}/promote": {
+      "post": {
+        "tags": [
+          "learned"
+        ],
+        "summary": "Promote Learned Merchant",
+        "description": "Make the merchant's learned category a real rule (an exact user rule, priority 50: the\n\"always categorize this merchant this way\" rule) and forget the evidence. Existing\ntransactions change only through `POST /rules/{id}/apply`; `rule.existing_matches` says how\nmany would. `404` when nothing is learned for the merchant.",
+        "operationId": "promote_learned_merchant_api_learned__merchant_key__promote_post",
+        "parameters": [
+          {
+            "name": "merchant_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Merchant Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnedPromoteResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -8852,6 +9465,72 @@
             },
             "type": "array",
             "title": "Subcategories"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          },
+          "protected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protected"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "dynamic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic"
           }
         },
         "type": "object",
@@ -8862,6 +9541,120 @@
         ],
         "title": "Category"
       },
+      "CategoryCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "subcategory_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory Names"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CategoryCreate"
+      },
+      "CategoryImpact": {
+        "properties": {
+          "category_key": {
+            "type": "string",
+            "title": "Category Key"
+          },
+          "transactions": {
+            "type": "integer",
+            "title": "Transactions"
+          },
+          "merchant_map": {
+            "type": "integer",
+            "title": "Merchant Map"
+          },
+          "rules": {
+            "type": "integer",
+            "title": "Rules"
+          },
+          "learned": {
+            "type": "integer",
+            "title": "Learned"
+          },
+          "subcategories": {
+            "items": {
+              "$ref": "#/components/schemas/SubcategoryImpact"
+            },
+            "type": "array",
+            "title": "Subcategories"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category_key",
+          "transactions",
+          "merchant_map",
+          "rules",
+          "learned",
+          "subcategories"
+        ],
+        "title": "CategoryImpact"
+      },
+      "CategoryMergeRequest": {
+        "properties": {
+          "into_key": {
+            "type": "string",
+            "title": "Into Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "into_key"
+        ],
+        "title": "CategoryMergeRequest"
+      },
+      "CategoryReorder": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "CategoryReorder"
+      },
+      "CategoryUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "title": "CategoryUpdate"
+      },
       "ClassifyPreviewRow": {
         "properties": {
           "merchant_key": {
@@ -8871,6 +9664,11 @@
           "description_clean": {
             "type": "string",
             "title": "Description Clean"
+          },
+          "system_prompt": {
+            "type": "string",
+            "title": "System Prompt",
+            "default": ""
           }
         },
         "type": "object",
@@ -8935,6 +9733,30 @@
           "group_id"
         ],
         "title": "ClassifyRunResponse"
+      },
+      "ClassifySettings": {
+        "properties": {
+          "learn_from_corrections": {
+            "type": "boolean",
+            "title": "Learn From Corrections",
+            "default": true
+          },
+          "learn_min_support": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Learn Min Support",
+            "default": 2
+          },
+          "learn_token_fallback": {
+            "type": "boolean",
+            "title": "Learn Token Fallback",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ClassifySettings",
+        "description": "`[classify]`: learning categories from your own corrections (local only)."
       },
       "ConflictResponse": {
         "properties": {
@@ -10440,6 +11262,13 @@
             "type": "array",
             "title": "Match Terms"
           },
+          "learned_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Learned Terms"
+          },
           "default_spec_id": {
             "anyOf": [
               {
@@ -10620,6 +11449,20 @@
               }
             ],
             "title": "Match Terms"
+          },
+          "learned_terms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learned Terms"
           },
           "default_spec_id": {
             "anyOf": [
@@ -11081,6 +11924,83 @@
           "amount_minor"
         ],
         "title": "LayoutSpecDryRunRow"
+      },
+      "LearnedMerchant": {
+        "properties": {
+          "merchant_key": {
+            "type": "string",
+            "title": "Merchant Key"
+          },
+          "merchant_name": {
+            "type": "string",
+            "title": "Merchant Name"
+          },
+          "category_key": {
+            "type": "string",
+            "title": "Category Key"
+          },
+          "subcategory_key": {
+            "type": "string",
+            "title": "Subcategory Key"
+          },
+          "votes": {
+            "type": "integer",
+            "title": "Votes"
+          },
+          "transactions": {
+            "type": "integer",
+            "title": "Transactions"
+          },
+          "total_votes": {
+            "type": "integer",
+            "title": "Total Votes"
+          },
+          "share": {
+            "type": "number",
+            "title": "Share"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "last_seen": {
+            "type": "string",
+            "title": "Last Seen"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "merchant_key",
+          "merchant_name",
+          "category_key",
+          "subcategory_key",
+          "votes",
+          "transactions",
+          "total_votes",
+          "share",
+          "confidence",
+          "last_seen",
+          "active"
+        ],
+        "title": "LearnedMerchant",
+        "description": "A merchant whose category was learned from the user's corrections (`GET /learned`)."
+      },
+      "LearnedPromoteResponse": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule"
+        ],
+        "title": "LearnedPromoteResponse",
+        "description": "The exact rule a learned merchant became (`existing_matches` counts transactions that\n`POST /rules/{id}/apply` would change)."
       },
       "LlmParsePreview": {
         "properties": {
@@ -12246,6 +13166,20 @@
             "type": "boolean",
             "title": "Rule Skipped",
             "default": false
+          },
+          "taxonomy_skipped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Taxonomy Skipped"
+          },
+          "remapped": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Remapped"
           }
         },
         "type": "object",
@@ -12703,6 +13637,9 @@
           },
           "watch": {
             "$ref": "#/components/schemas/WatchSettings"
+          },
+          "classify": {
+            "$ref": "#/components/schemas/ClassifySettings"
           },
           "env_overrides": {
             "items": {
@@ -13620,6 +14557,50 @@
               }
             ],
             "title": "Merged Into"
+          },
+          "protected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protected"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
           }
         },
         "type": "object",
@@ -13630,6 +14611,90 @@
           "pending"
         ],
         "title": "Subcategory"
+      },
+      "SubcategoryCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SubcategoryCreate"
+      },
+      "SubcategoryImpact": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "transactions": {
+            "type": "integer",
+            "title": "Transactions"
+          },
+          "merchant_map": {
+            "type": "integer",
+            "title": "Merchant Map"
+          },
+          "rules": {
+            "type": "integer",
+            "title": "Rules"
+          },
+          "learned": {
+            "type": "integer",
+            "title": "Learned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "transactions",
+          "merchant_map",
+          "rules",
+          "learned"
+        ],
+        "title": "SubcategoryImpact"
+      },
+      "SubcategoryUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "category_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Key"
+          }
+        },
+        "type": "object",
+        "title": "SubcategoryUpdate"
       },
       "TaxCategoryAmount": {
         "properties": {
@@ -16549,6 +17614,7 @@
               "one_time_edit",
               "kind",
               "user_rule",
+              "learned",
               "builtin_rule",
               "issuer",
               "merchant_cache",
@@ -16982,7 +18048,8 @@
                   "llm",
                   "user",
                   "kind",
-                  "unplaced"
+                  "unplaced",
+                  "learned"
                 ]
               },
               {

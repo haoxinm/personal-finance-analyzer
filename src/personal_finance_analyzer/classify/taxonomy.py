@@ -1,19 +1,28 @@
-"""Taxonomy source of truth and sync (§3.3, D7/A3, P0-4).
+"""Taxonomy seed, live snapshot and sync (§3.3, D7/A3, P0-4).
 
-`taxonomy.yaml` is the **sole** source of truth for the two-level category/subcategory taxonomy.
-This module loads and validates it at import time, and exposes everything derived from it — the
-prompt, the LLM response schema's `CategoryKey` literal, the API enum, and the UI all build on
-these exports rather than re-reading the YAML themselves, so they cannot drift from one another.
+The **database** is the source of truth for the two-level category/subcategory taxonomy: users can
+add, rename, reorder, archive and merge entries (see `taxonomy_admin`). `taxonomy.yaml` only seeds
+the rows a fresh database starts with (and any new seed row a later release adds).
 
-`sync_taxonomy()` is the only writer of `categories`/`subcategories` rows: migrations create those
-tables empty (A3). It is idempotent and never deletes a row.
+- `load_seed_taxonomy()` parses and validates the YAML.
+- `load_snapshot(session)` reads the *live* active taxonomy as an immutable `TaxonomySnapshot`.
+  There is deliberately no process-wide cache: the API and the job worker are separate processes
+  and either may be editing the taxonomy.
+- `resolve_pair(session, category_key, subcategory_key)` maps a key pair to rows, following
+  merges, or returns None when the pair no longer exists.
+- `sync_taxonomy()` is insert-only: it adds missing seed rows and never overwrites a label or
+  sort order, never resurrects an archived/merged row and never raises over a missing key.
+
+There are no module-level category constants: every consumer reads a `TaxonomySnapshot` (or
+`resolve_pair`) so user edits take effect everywhere. `seed_snapshot()` is the one seed-based view,
+for offline tools with no database (the eval harness, the doctor connectivity probe).
 """
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from importlib import resources
-from typing import Literal
 
 import yaml
 from sqlalchemy import select
@@ -23,6 +32,16 @@ from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.db.models import Category, Subcategory
 
 _YAML_RESOURCE = "taxonomy.yaml"
+
+#: Load-bearing keys (the cascade, batching fallback, eval and filters refer to them by key).
+#: Their existence is protected; their labels stay editable.
+PROTECTED_CATEGORY_KEYS: frozenset[str] = frozenset({"others", "online_shopping"})
+PROTECTED_PAIRS: frozenset[tuple[str, str]] = frozenset(
+    {("others", "uncategorized"), ("others", "payments_transfers")}
+)
+
+ACTIVE = "active"
+PENDING = "pending_approval"
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,108 +145,254 @@ def _parse_and_validate(raw: dict[str, object]) -> tuple[int, tuple[CategoryDef,
     return version, tuple(categories)
 
 
-_raw = _load_raw()
-TAXONOMY_VERSION, CATEGORIES = _parse_and_validate(_raw)
-
-CATEGORY_KEYS: tuple[str, ...] = tuple(cat.key for cat in CATEGORIES)
-
-#: Built at import time from `taxonomy.yaml`, so the LLM response schema, the API enum, and the UI
-#: cannot drift from the taxonomy file. `mypy --strict` sees this as `str` (the runtime value is
-#: rechecked by `_parse_and_validate`'s validation, not by the type checker), because a `Literal`
-#: cannot be constructed dynamically in a way static tools can check element-by-element.
-CategoryKey = Literal[tuple(CATEGORY_KEYS)]  # type: ignore[valid-type]
-
-_CATEGORY_BY_KEY: dict[str, CategoryDef] = {cat.key: cat for cat in CATEGORIES}
+@dataclass(frozen=True, slots=True)
+class SeedTaxonomy:
+    version: int
+    categories: tuple[CategoryDef, ...]
 
 
-def subcategories_for(category_key: str) -> tuple[str, ...]:
-    """Return the subcategory keys declared for ``category_key``.
+def load_seed_taxonomy() -> SeedTaxonomy:
+    """Parse and validate `taxonomy.yaml` (the seed defaults, not the live taxonomy)."""
+    version, categories = _parse_and_validate(_load_raw())
+    return SeedTaxonomy(version=version, categories=categories)
 
-    Raises:
-        KeyError: if ``category_key`` is not a known category.
+
+_SEED = load_seed_taxonomy()
+
+
+# ------------------------------------------------------------------------------------------------
+# Live snapshot
+# ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotSubcategory:
+    key: str
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotCategory:
+    key: str
+    label: str
+    dynamic: bool
+    subcategories: tuple[SnapshotSubcategory, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TaxonomySnapshot:
+    """The active taxonomy at one moment: active categories (by sort order) with their active
+    subcategories. Immutable; build one per run with `load_snapshot`."""
+
+    categories: tuple[SnapshotCategory, ...]
+
+    def _category(self, category_key: str) -> SnapshotCategory | None:
+        for cat in self.categories:
+            if cat.key == category_key:
+                return cat
+        return None
+
+    @property
+    def category_keys(self) -> tuple[str, ...]:
+        return tuple(cat.key for cat in self.categories)
+
+    def has_category(self, category_key: str) -> bool:
+        return self._category(category_key) is not None
+
+    def subcategories_for(self, category_key: str) -> tuple[str, ...]:
+        """Active subcategory keys. Raises KeyError for an unknown/inactive category."""
+        cat = self._category(category_key)
+        if cat is None:
+            raise KeyError(category_key)
+        return tuple(sub.key for sub in cat.subcategories)
+
+    def is_dynamic(self, category_key: str) -> bool:
+        """Raises KeyError for an unknown/inactive category."""
+        cat = self._category(category_key)
+        if cat is None:
+            raise KeyError(category_key)
+        return cat.dynamic
+
+    def has_pair(self, category_key: str, subcategory_key: str) -> bool:
+        cat = self._category(category_key)
+        return cat is not None and any(sub.key == subcategory_key for sub in cat.subcategories)
+
+    def category_label(self, category_key: str) -> str:
+        cat = self._category(category_key)
+        if cat is None:
+            raise KeyError(category_key)
+        return cat.label
+
+    def subcategory_label(self, category_key: str, subcategory_key: str) -> str:
+        cat = self._category(category_key)
+        if cat is not None:
+            for sub in cat.subcategories:
+                if sub.key == subcategory_key:
+                    return sub.label
+        raise KeyError((category_key, subcategory_key))
+
+    def fingerprint(self) -> str:
+        """A short stable hash of keys, labels and dynamic flags (changes when the taxonomy a
+        prompt is built from changes)."""
+        h = hashlib.sha256()
+        for cat in self.categories:
+            h.update(f"c|{cat.key}|{cat.label}|{int(cat.dynamic)}\n".encode())
+            for sub in cat.subcategories:
+                h.update(f"s|{sub.key}|{sub.label}\n".encode())
+        return h.hexdigest()[:12]
+
+
+def load_snapshot(session: Session) -> TaxonomySnapshot:
+    """Read the live active taxonomy from the database (no caching)."""
+    subs_by_category: dict[int, list[SnapshotSubcategory]] = {}
+    for sub in session.execute(
+        select(Subcategory)
+        .where(Subcategory.status == ACTIVE)
+        .order_by(Subcategory.sort_order, Subcategory.id)
+    ).scalars():
+        subs_by_category.setdefault(sub.category_id, []).append(
+            SnapshotSubcategory(key=sub.key, label=sub.label)
+        )
+    categories = tuple(
+        SnapshotCategory(
+            key=cat.key,
+            label=cat.label,
+            dynamic=cat.dynamic_subcategories,
+            subcategories=tuple(subs_by_category.get(cat.id, ())),
+        )
+        for cat in session.execute(
+            select(Category)
+            .where(Category.status == ACTIVE)
+            .order_by(Category.sort_order, Category.id)
+        ).scalars()
+    )
+    return TaxonomySnapshot(categories=categories)
+
+
+_MAX_MERGE_HOPS = 16
+
+
+def resolve_pair(
+    session: Session, category_key: str, subcategory_key: str
+) -> tuple[Category, Subcategory] | None:
+    """Rows for ``(category_key, subcategory_key)``, following merges; None if it no longer exists.
+
+    A subcategory that is merged (or archived with a reassignment target) resolves to its
+    `merged_into` target, transitively. A subcategory missing from a *merged* category is looked
+    up by key in the category it was merged into. Archived-without-target and unknown pairs give
+    None, as does a target whose category is not active. `pending_approval` subcategories resolve
+    (the dynamic category creates them on purpose).
     """
-    return tuple(sub.key for sub in _CATEGORY_BY_KEY[category_key].subcategories)
+    category = session.execute(
+        select(Category).where(Category.key == category_key)
+    ).scalar_one_or_none()
+    if category is None:
+        return None
+    sub: Subcategory | None = None
+    current: Category | None = category
+    category_hops = 0
+    while current is not None:
+        sub = session.execute(
+            select(Subcategory).where(
+                Subcategory.category_id == current.id, Subcategory.key == subcategory_key
+            )
+        ).scalar_one_or_none()
+        if sub is not None or current.status != "merged" or current.merged_into is None:
+            break
+        category_hops += 1
+        if category_hops > _MAX_MERGE_HOPS:
+            return None
+        current = session.get(Category, current.merged_into)
+    hops = 0
+    while sub is not None and sub.status in ("merged", "archived") and sub.merged_into is not None:
+        hops += 1
+        if hops > _MAX_MERGE_HOPS:
+            return None
+        sub = session.get(Subcategory, sub.merged_into)
+    if sub is None or sub.status not in (ACTIVE, PENDING):
+        return None
+    final_category = session.get(Category, sub.category_id)
+    if final_category is None or final_category.status != ACTIVE:
+        return None
+    return final_category, sub
 
 
-def is_dynamic(category_key: str) -> bool:
-    """Return whether ``category_key`` accepts subcategories beyond those declared in the YAML
-    (only ``online_shopping`` in v1)."""
-    return _CATEGORY_BY_KEY[category_key].dynamic_subcategories
+# ------------------------------------------------------------------------------------------------
+# Insert-only sync
+# ------------------------------------------------------------------------------------------------
 
 
 def sync_taxonomy(session: Session) -> None:
-    """Idempotently upsert `categories` and `subcategories` from `taxonomy.yaml` (D7/A3).
+    """Insert seed categories/subcategories that are missing (D7/A3). Idempotent.
 
-    Never deletes a row. Raises `ConfigError` if a category or subcategory key that is
-    referenced by at least one transaction has been removed from the YAML.
+    Never overwrites an existing row's label, sort order, status or flags (users edit them), never
+    resurrects an archived or merged row, never inserts subcategories into a category that is not
+    active, never deletes and never raises over a key that left the YAML.
     """
-    existing_categories = {c.key: c for c in session.execute(select(Category)).scalars()}
-    existing_subs: dict[tuple[str, str], Subcategory] = {}
-    for sub in session.execute(select(Subcategory)).scalars():
-        cat = session.get(Category, sub.category_id)
-        if cat is not None:
-            existing_subs[(cat.key, sub.key)] = sub
+    categories = {c.key: c for c in session.execute(select(Category)).scalars()}
+    next_cat_order = max((c.sort_order for c in categories.values()), default=-1) + 1
+    fresh = not categories
 
-    yaml_category_keys = set(CATEGORY_KEYS)
-    removed_categories = set(existing_categories) - yaml_category_keys
-    for removed_key in removed_categories:
-        cat = existing_categories[removed_key]
-        if _category_is_referenced(session, cat.id):
-            raise ConfigError(
-                f"taxonomy.yaml no longer declares category {removed_key!r}, which is still "
-                "referenced by at least one transaction"
-            )
-
-    for cat_def in CATEGORIES:
-        category = existing_categories.get(cat_def.key)
+    for cat_def in _SEED.categories:
+        category = categories.get(cat_def.key)
         if category is None:
-            category = Category(key=cat_def.key, label=cat_def.label, sort_order=cat_def.sort_order)
+            category = Category(
+                key=cat_def.key,
+                label=cat_def.label,
+                sort_order=cat_def.sort_order if fresh else next_cat_order,
+                status=ACTIVE,
+                origin="seed",
+                protected=cat_def.key in PROTECTED_CATEGORY_KEYS,
+                dynamic_subcategories=cat_def.dynamic_subcategories,
+            )
+            if not fresh:
+                next_cat_order += 1
             session.add(category)
             session.flush()
-        else:
-            category.label = cat_def.label
-            category.sort_order = cat_def.sort_order
+            categories[cat_def.key] = category
+        if category.status != ACTIVE:
+            continue
 
-        yaml_sub_keys = {sub.key for sub in cat_def.subcategories}
-        for (existing_cat_key, existing_sub_key), sub_row in list(existing_subs.items()):
-            if existing_cat_key != cat_def.key or existing_sub_key in yaml_sub_keys:
-                continue
-            if _subcategory_is_referenced(session, sub_row.id):
-                raise ConfigError(
-                    f"taxonomy.yaml no longer declares subcategory "
-                    f"{cat_def.key}/{existing_sub_key!r}, which is still referenced by at least "
-                    "one transaction"
-                )
-
+        existing = {
+            s.key: s
+            for s in session.execute(
+                select(Subcategory).where(Subcategory.category_id == category.id)
+            ).scalars()
+        }
+        next_sub_order = max((s.sort_order for s in existing.values()), default=-1) + 1
         for sub_def in cat_def.subcategories:
-            existing_sub_row = existing_subs.get((cat_def.key, sub_def.key))
-            if existing_sub_row is None:
-                session.add(
-                    Subcategory(category_id=category.id, key=sub_def.key, label=sub_def.label)
+            if sub_def.key in existing:
+                continue
+            session.add(
+                Subcategory(
+                    category_id=category.id,
+                    key=sub_def.key,
+                    label=sub_def.label,
+                    origin="seed",
+                    protected=(cat_def.key, sub_def.key) in PROTECTED_PAIRS,
+                    sort_order=next_sub_order,
                 )
-            else:
-                existing_sub_row.label = sub_def.label
-
+            )
+            next_sub_order += 1
     session.flush()
 
 
-def _category_is_referenced(session: Session, category_id: int) -> bool:
-    from personal_finance_analyzer.db.models import Transaction
+def seed_snapshot() -> TaxonomySnapshot:
+    """The packaged `taxonomy.yaml` defaults as a snapshot, for tools that run without a database.
 
-    return (
-        session.execute(
-            select(Transaction.id).where(Transaction.category_id == category_id).limit(1)
-        ).first()
-        is not None
-    )
-
-
-def _subcategory_is_referenced(session: Session, subcategory_id: int) -> bool:
-    from personal_finance_analyzer.db.models import Transaction
-
-    return (
-        session.execute(
-            select(Transaction.id).where(Transaction.subcategory_id == subcategory_id).limit(1)
-        ).first()
-        is not None
+    Never use it for anything that reads or writes user data: the live taxonomy is
+    `load_snapshot(session)`.
+    """
+    return TaxonomySnapshot(
+        categories=tuple(
+            SnapshotCategory(
+                key=cat.key,
+                label=cat.label,
+                dynamic=cat.dynamic_subcategories,
+                subcategories=tuple(
+                    SnapshotSubcategory(sub.key, sub.label) for sub in cat.subcategories
+                ),
+            )
+            for cat in _SEED.categories
+        )
     )

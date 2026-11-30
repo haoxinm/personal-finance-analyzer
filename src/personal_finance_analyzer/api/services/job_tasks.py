@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy.orm import Session, sessionmaker
 
 from personal_finance_analyzer.api.services import gateway
-from personal_finance_analyzer.config import LLMConfig
+from personal_finance_analyzer.config import LLMConfig, load_settings
 from personal_finance_analyzer.core.errors import PfaError
 from personal_finance_analyzer.jobs.runner import JobProgress, JobRunner
 
@@ -107,6 +107,7 @@ def enqueue_reparse_then_classify(
                     discard_edits=discard_edits,
                     allow_empty=allow_empty,
                     flip_sign=flip_sign,
+                    learning=load_settings().classify,
                 )
             except PfaError:
                 # A failed re-import must not change the already-parsed statement: discard
@@ -161,6 +162,7 @@ def _classify_task(
             cfg=cfg,
             group_id=group_id,
             progress_cb=progress_cb,
+            learning=load_settings().classify,
         )
         return {
             "group_id": result.group_id,

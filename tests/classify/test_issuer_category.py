@@ -82,35 +82,84 @@ def test_builtin_rule_starbucks_resolves_dine_in() -> None:
     assert matching[0].subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_unambiguous_hit() -> None:
-    match = rules.resolve_issuer_category("layout_c_credit", "DINING")
+def test_resolve_issuer_category_unambiguous_hit(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "layout_c_credit", "DINING")
     assert match is not None
     assert match.category_key == "restaurant"
     assert match.subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_is_case_and_whitespace_insensitive() -> None:
-    match = rules.resolve_issuer_category("layout_c_credit", "  dining  ")
+def test_resolve_issuer_category_is_case_and_whitespace_insensitive(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "layout_c_credit", "  dining  ")
     assert match is not None
     assert match.subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_falls_back_to_wildcard_parser() -> None:
-    match = rules.resolve_issuer_category("some_future_parser", "GROCERIES")
+def test_resolve_issuer_category_falls_back_to_wildcard_parser(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "some_future_parser", "GROCERIES")
     assert match is not None
     assert match.category_key == "grocery"
 
 
-def test_resolve_issuer_category_ambiguous_label_is_absent() -> None:
+def test_resolve_issuer_category_ambiguous_label_is_absent(session: Session) -> None:
     # A16: "MERCHANDISE"/"SERVICES" are deliberately absent -- they fall through to the LLM.
-    assert rules.resolve_issuer_category("layout_c_credit", "MERCHANDISE") is None
-    assert rules.resolve_issuer_category("layout_c_credit", "SERVICES") is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "MERCHANDISE") is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "SERVICES") is None
 
 
-def test_resolve_issuer_category_unknown_label_returns_none() -> None:
-    assert rules.resolve_issuer_category("layout_c_credit", "SOME UNKNOWN LABEL") is None
+def test_resolve_issuer_category_unknown_label_returns_none(session: Session) -> None:
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "SOME UNKNOWN LABEL") is None
 
 
-def test_resolve_issuer_category_empty_label_returns_none() -> None:
-    assert rules.resolve_issuer_category("layout_c_credit", None) is None
-    assert rules.resolve_issuer_category("layout_c_credit", "") is None
+def test_resolve_issuer_category_empty_label_returns_none(session: Session) -> None:
+    assert rules.resolve_issuer_category(session, "layout_c_credit", None) is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "") is None
+
+
+def test_sync_builtin_rules_does_not_undo_a_merge_and_skips_unresolvable_targets(
+    session: Session,
+) -> None:
+    from personal_finance_analyzer.classify import taxonomy_admin
+    from personal_finance_analyzer.db.models import Category, Subcategory
+
+    rules.sync_builtin_rules(session)
+    session.commit()
+    victim = rules.BUILTIN_RULES[0]
+    row = (
+        session.execute(
+            select(Rule).where(Rule.source == "builtin", Rule.pattern == victim.pattern)
+        )
+        .scalars()
+        .first()
+    )
+    assert row is not None
+    source = session.get(Subcategory, row.subcategory_id)
+    assert source is not None
+    target = session.execute(
+        select(Subcategory)
+        .join(Category, Category.id == Subcategory.category_id)
+        .where(Category.key == "others", Subcategory.key == "medical")
+    ).scalar_one()
+    taxonomy_admin.archive_subcategory(session, source.id, reassign_to_id=target.id)
+    session.commit()
+
+    rules.sync_builtin_rules(session)  # must not point the row back at the archived sub
+    session.commit()
+    session.refresh(row)
+    assert row.subcategory_id == target.id
+
+    # A rule whose target was archived without a pair to follow is skipped on insert.
+    session.delete(row)
+    session.commit()
+    source.merged_into = None
+    session.commit()
+    rules.sync_builtin_rules(session)
+    session.commit()
+    recreated = (
+        session.execute(
+            select(Rule).where(Rule.source == "builtin", Rule.pattern == victim.pattern)
+        )
+        .scalars()
+        .all()
+    )
+    assert all(r.subcategory_id != source.id for r in recreated)

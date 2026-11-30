@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import replace
 from uuid import uuid4
@@ -16,6 +17,8 @@ from personal_finance_analyzer.classify.llm.batching import ClassifyResult as Ll
 from personal_finance_analyzer.classify.llm.batching import ClassifyRunResult
 from personal_finance_analyzer.classify.llm.egress import BatchResult
 from personal_finance_analyzer.classify.llm.schema import Item
+from personal_finance_analyzer.classify.taxonomy import load_snapshot
+from personal_finance_analyzer.classify.taxonomy_admin import TaxonomyNotFound
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.db.models import (
@@ -163,6 +166,7 @@ def _fake_classify_all_factory(
     def _fake(
         descriptions: list[str],
         cfg: LLMConfig,
+        snapshot: object,
         *,
         group_id: str | None = None,
         progress_cb: object = None,
@@ -746,7 +750,7 @@ def test_model_returning_nothing_for_an_item_is_unplaced_and_not_cached(
     )
     session.commit()
 
-    def _partial(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _partial(descriptions: list[str], cfg: LLMConfig, snapshot: object) -> BatchResult:
         items = [_item(i) for i, d in enumerate(descriptions, 1) if d == "ANSWERED MERCHANT"]
         missing = tuple(i for i, d in enumerate(descriptions, 1) if d != "ANSWERED MERCHANT")
         return replace(_ok_batch_result(descriptions, items), missing_ids=missing)
@@ -904,7 +908,7 @@ def test_merge_subcategory_missing_id_raises(session: Session, engine: Engine) -
     session.add(sub)
     session.commit()
 
-    with pytest.raises(ConfigError):
+    with pytest.raises(TaxonomyNotFound):
         cascade.merge_subcategory(session, sub.id, into_id=999_999)
 
 
@@ -1124,7 +1128,7 @@ def test_an_edit_made_while_the_llm_runs_is_not_overwritten(
     _calls, inner = _fake_classify_all_factory({"BRAND NEW MERCHANT": _item(1)})
 
     def _edit_then_answer(
-        descriptions: list[str], cfg: LLMConfig, **kwargs: object
+        descriptions: list[str], cfg: LLMConfig, snapshot: object, **kwargs: object
     ) -> ClassifyRunResult:
         # The user edits one of the rows while the model is still working.
         with make_session_factory(engine)() as other_session:
@@ -1137,7 +1141,7 @@ def test_an_edit_made_while_the_llm_runs_is_not_overwritten(
                 create_rule=False,
             )
             other_session.commit()
-        return inner(descriptions, cfg, **kwargs)  # type: ignore[operator, no-any-return]
+        return inner(descriptions, cfg, snapshot, **kwargs)  # type: ignore[operator, no-any-return]
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(cascade, "classify_all", _edit_then_answer)
@@ -1338,3 +1342,74 @@ def test_approving_a_pending_subcategory_leaves_a_patched_transaction_alone(
         after.classified_by,
         after.confidence,
     ) == snapshot
+
+
+# --------------------------------------------------------------------------------------------
+# Dynamic store resolution (status-aware) and label hygiene.
+# --------------------------------------------------------------------------------------------
+
+
+def _shop_item(label: str) -> Item:
+    return Item(
+        id=1,
+        category="online_shopping",
+        subcategory="x",
+        merchant_canonical=label,
+        confidence=0.9,
+        is_online_store=True,
+    )
+
+
+def _dyn_outcome(session: Session, label: str) -> cascade._Outcome:
+    snapshot = load_snapshot(session)
+    return cascade._outcome_from_item(session, _shop_item(label), snapshot, batch_flagged=False)
+
+
+def test_dynamic_store_archived_without_target_is_unplaced(session: Session) -> None:
+    shop = session.execute(select(Category).where(Category.key == "online_shopping")).scalar_one()
+    session.add(
+        Subcategory(
+            category_id=shop.id,
+            key="old_shop",
+            label="Old Shop",
+            is_dynamic=True,
+            status="archived",
+        )
+    )
+    session.flush()
+    out = _dyn_outcome(session, "Old Shop")
+    assert (out.category_key, out.subcategory_key) == ("others", "uncategorized")
+    assert out.needs_review_override is True and out.classified_by == "unplaced"
+
+
+def test_dynamic_store_merged_follows_target_even_across_categories(session: Session) -> None:
+    from personal_finance_analyzer.classify import taxonomy_admin as admin
+
+    shop = session.execute(select(Category).where(Category.key == "online_shopping")).scalar_one()
+    a = Subcategory(
+        category_id=shop.id, key="shop_a", label="Shop A", is_dynamic=True, status="active"
+    )
+    b = Subcategory(
+        category_id=shop.id, key="shop_b", label="Shop B", is_dynamic=True, status="active"
+    )
+    session.add_all([a, b])
+    session.flush()
+    admin.merge_subcategory(session, a.id, into_id=b.id)
+    out = _dyn_outcome(session, "Shop A")
+    assert (out.category_key, out.subcategory_key) == ("online_shopping", "shop_b")
+    # a moved store: the old key follows it into its new category
+    admin.update_subcategory(session, b.id, category_key="travel")
+    out = _dyn_outcome(session, "Shop A")
+    assert (out.category_key, out.subcategory_key) == ("travel", "shop_b")
+
+
+def test_dynamic_store_label_is_capped_and_stripped(session: Session) -> None:
+    nasty = "Evil\u202eStore\x00\n" + "x" * 200 + "\u200b"
+    out = _dyn_outcome(session, nasty)
+    assert out.merchant_canonical is not None and len(out.merchant_canonical) <= 60
+    assert not any(unicodedata.category(c)[0] == "C" for c in out.merchant_canonical)
+    sub = session.execute(
+        select(Subcategory).where(Subcategory.key == out.subcategory_key)
+    ).scalar_one()
+    assert len(sub.label) <= 60 and len(sub.key) <= 60
+    assert "\u202e" not in sub.label and "\x00" not in sub.label

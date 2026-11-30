@@ -13,26 +13,32 @@ Layers, highest precedence first (one-time edits are above all of them):
 1. `kind` — a payment or transfer: the cascade files it under `others/payments_transfers` and
    stops, so this is its *only* layer.
 2. `user_rule` — your rules (and, ranked just below them, a legacy `merchant_map` pin).
-3. `builtin_rule` — the shipped rules.
-4. `issuer` — the category the issuer printed on the statement line.
-5. `merchant_cache` / `llm` — the learned cache (`merchant_map`, written by earlier issuer hits
+3. `learned` — what your own earlier corrections of this merchant add up to
+   (`classify.learning`): the same subcategory on enough separate days, consistently.
+4. `builtin_rule` — the shipped rules.
+5. `issuer` — the category the issuer printed on the statement line.
+6. `merchant_cache` / `llm` — the learned cache (`merchant_map`, written by earlier issuer hits
    and LLM runs). One row per merchant, so exactly one of the two: `llm` when the saved answer
    came from the LLM ("LLM (saved)"), `merchant_cache` when it was learned from an issuer label.
+7. `learned` (guess) — with `[classify] learn_token_fallback` on, a merchant never corrected
+   before may be guessed from the words it shares with corrected ones. Always labelled as a guess
+   and never treated as the user's own decision.
 
 Guarantees:
 
 - **No LLM or network call, ever.** The `llm` candidate is a *stored* answer (an LLM-sourced
   `merchant_map` row); this module never imports the LLM client and performs read-only queries.
 - **No drift.** Matching uses the cascade's own `first_matching_rule`, `issuer_match`,
-  `USER_PIN_SOURCES` and `CACHE_SOURCES`; a test asserts the first candidate equals what the
-  cascade assigns.
+  `USER_PIN_SOURCES`, `CACHE_SOURCES`, `learning.LearnedIndex` and `cascade.learned_target`; a test
+  asserts the first candidate equals what the cascade assigns.
 - **`is_automatic`** marks the first layer's candidate: what the cascade assigns, and so what
   `cascade.revert_to_automatic` gives an edited row back. For an edited row it is the "Automatic:
   ..." chip next to the one-time edit; the row is handed back through that action, never by
   clicking a chip (a chip click is always a new one-time edit).
 - **`conflict`** is true when the layers (not counting a one-time edit) name at least two distinct
   category/subcategory pairs for a row that has not been edited by hand. An edit settles the
-  disagreement, so an edited row is never flagged.
+  disagreement, so an edited row is never flagged; a winning user rule or learned category (your
+  own decisions) settles it too.
 - `is_current` marks the highest-precedence layer whose answer equals what the row is currently
   filed under (or the one-time edit). If the stored category is stale (a rule was added since),
   no layer is current and the winner is simply the first chip.
@@ -53,7 +59,9 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.classify import cascade
+from personal_finance_analyzer.classify.learning import LearnedIndex, LearnedMatch
 from personal_finance_analyzer.classify.rules import rule_matches
+from personal_finance_analyzer.config import ClassifyConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.core.types import USER_CLASSIFIED
 from personal_finance_analyzer.db.models import (
@@ -68,6 +76,7 @@ from personal_finance_analyzer.db.models import (
 SOURCE_ONE_TIME_EDIT: Final = "one_time_edit"
 SOURCE_KIND: Final = "kind"
 SOURCE_USER_RULE: Final = "user_rule"
+SOURCE_LEARNED: Final = "learned"
 SOURCE_BUILTIN_RULE: Final = "builtin_rule"
 SOURCE_ISSUER: Final = "issuer"
 SOURCE_MERCHANT_CACHE: Final = "merchant_cache"
@@ -77,6 +86,9 @@ SOURCE_LLM: Final = "llm"
 _CHUNK = 500
 
 _NON_SPEND_KINDS: Final = frozenset({"payment", "transfer"})
+
+LEARNED_LABEL: Final = "learned from your corrections"
+LEARNED_GUESS_LABEL: Final = "guessed from similar merchants you corrected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,8 +185,9 @@ class CandidateResolver:
     Create one per request/call (it snapshots the rules and the taxonomy); not thread-safe.
     """
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, learning: ClassifyConfig | None = None) -> None:
         self._session = session
+        self._learned = LearnedIndex.build(session, learning=learning)
         self._category_keys: dict[int, str] = {
             row.id: row.key for row in session.execute(select(Category)).scalars()
         }
@@ -316,6 +329,8 @@ class CandidateResolver:
                 )
             )
 
+        found.append(self._learned_candidate(self._learned.lookup(f.merchant_key), LEARNED_LABEL))
+
         if user_key not in self._builtin_memo:
             self._builtin_memo[user_key] = cascade.first_matching_rule(
                 self._builtin_rules,
@@ -326,7 +341,9 @@ class CandidateResolver:
         found.append(self._rule_candidate(SOURCE_BUILTIN_RULE, self._builtin_memo[user_key]))
 
         if f.issuer_category:
-            match = cascade.issuer_match(self._parser_id(f.statement_id), f.issuer_category)
+            match = cascade.issuer_match(
+                self._session, self._parser_id(f.statement_id), f.issuer_category
+            )
             if match is not None:
                 found.append(
                     Candidate(
@@ -351,7 +368,30 @@ class CandidateResolver:
                 )
             )
 
+        found.append(
+            self._learned_candidate(
+                self._learned.predict_tokens(f.merchant_key), LEARNED_GUESS_LABEL
+            )
+        )
+
         return [c for c in found if c is not None]
+
+    def _learned_candidate(self, match: LearnedMatch | None, label: str) -> Candidate | None:
+        if match is None:
+            return None
+        target = cascade.learned_target(self._session, match)
+        if target is None:
+            return None
+        category, subcategory = target
+        return Candidate(
+            source=SOURCE_LEARNED,
+            category_key=category.key,
+            subcategory_key=subcategory.key,
+            kind=None,
+            label=label,
+            rule_id=None,
+            is_current=False,
+        )
 
     # ---- public ----------------------------------------------------------------------------
 
@@ -383,7 +423,10 @@ class CandidateResolver:
         # A user rule (or user-pinned merchant) that wins already is the user's decision: the
         # lower layers disagreeing with it is not something left to settle, so no conflict flag
         # (the chips remain available).
-        settled = bool(marked) and marked[0].source == SOURCE_USER_RULE
+        settled = bool(marked) and (
+            marked[0].source == SOURCE_USER_RULE
+            or (marked[0].source == SOURCE_LEARNED and marked[0].label == LEARNED_LABEL)
+        )
         return CandidateSet(candidates=tuple(marked), conflict=len(distinct) >= 2 and not settled)
 
     def conflict(self, f: TxnFacts) -> bool:
@@ -394,20 +437,30 @@ class CandidateResolver:
 
 
 def candidates_for_transactions(
-    session: Session, transactions: Sequence[Transaction]
+    session: Session,
+    transactions: Sequence[Transaction],
+    *,
+    learning: ClassifyConfig | None = None,
 ) -> dict[int, CandidateSet]:
     """`CandidateSet` per transaction id, batch-computed (read-only; no LLM or network call)."""
-    resolver = CandidateResolver(session)
+    resolver = CandidateResolver(session, learning=learning)
     facts = [facts_of(t) for t in transactions]
     resolver.prefetch(facts)
     return {f.id: resolver.resolve(f) for f in facts}
 
 
-def candidates_for_transaction(session: Session, transaction: Transaction) -> CandidateSet:
-    return candidates_for_transactions(session, [transaction])[transaction.id]
+def candidates_for_transaction(
+    session: Session, transaction: Transaction, *, learning: ClassifyConfig | None = None
+) -> CandidateSet:
+    return candidates_for_transactions(session, [transaction], learning=learning)[transaction.id]
 
 
-def conflict_flags(session: Session, conditions: Sequence[ColumnElement[bool]]) -> dict[int, bool]:
+def conflict_flags(
+    session: Session,
+    conditions: Sequence[ColumnElement[bool]],
+    *,
+    learning: ClassifyConfig | None = None,
+) -> dict[int, bool]:
     """`{transaction id: has a conflict}` for every transaction matching `conditions`.
 
     This is the engine behind `?conflict=true|false`: it reads only the nine columns candidate
@@ -415,7 +468,7 @@ def conflict_flags(session: Session, conditions: Sequence[ColumnElement[bool]]) 
     over the matching rows plus one rule scan per *distinct merchant* (see the module docstring);
     on a database with tens of thousands of transactions that is well under a second.
     """
-    resolver = CandidateResolver(session)
+    resolver = CandidateResolver(session, learning=learning)
     facts = [
         TxnFacts(*row) for row in session.execute(select(*_FACT_COLUMNS).where(*conditions)).all()
     ]

@@ -54,6 +54,7 @@ describe("RulesScreen", () => {
     const rules = screen.getByRole("tab", { name: "Rules" });
     const extractors = screen.getByRole("tab", { name: "Extractors" });
     const taxonomy = screen.getByRole("tab", { name: "Taxonomy" });
+    const learned = screen.getByRole("tab", { name: "Learned" });
     expect(rules).toHaveAttribute("tabindex", "0");
     expect(extractors).toHaveAttribute("tabindex", "-1");
     expect(screen.getByRole("tabpanel", { name: "Rules" })).toHaveAttribute("id", rules.getAttribute("aria-controls"));
@@ -67,9 +68,11 @@ describe("RulesScreen", () => {
     expect(screen.getByRole("tabpanel", { name: "Extractors" })).toBeVisible();
 
     await user.keyboard("{End}");
-    expect(taxonomy).toHaveFocus();
+    expect(learned).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(rules).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(learned).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(taxonomy).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Home}");

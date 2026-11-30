@@ -83,7 +83,7 @@ payments/credits heading is a credit. Money is still parsed only by `layout.pars
 | `layout_f_credit` | `Sale Date`/`Post Date` header stacked over lines, a payment that prints only a post date, per-holder and promo sub-headings, fee/interest totals, a rewards sidebar on the same rows, no printed period (year from the `<year> totals year-to-date` heading) |
 | `layout_g_credit` | Per-holder section headings (`<name> #1234: Transactions`), the column header repeated under every section (a section may have no rows), month-name dates, fee/interest totals, period as `Mon D, YYYY – Mon D, YYYY` |
 | `layout_h_credit` | An activity page without its summary block: one `Date of Transaction` column, upper-case sub-sections, no totals, period derived from a `Statement Date` footer plus `N Days in Billing Period`. Layout B has the same table but needs a printed period block and keeps those statements |
-| `layout_i_credit` | One header with a `Category` column, no sections, `MM/DD/YY` dates, `$ 200.00` amounts, a reference number wrapped onto a second line; period as `Activity Period: Mon D – Mon D, YYYY` |
+| `layout_i_credit` | One header with a `Category` column, no sections, `MM/DD/YY` dates, `$ 200.00` amounts (a negative as `$ -12.12`), a header whose first date label wraps over two lines (`Trans.` / `Date`), a reference number wrapped onto a second line; period as `Activity Period: Mon D – Mon D, YYYY` |
 
 Each one is covered by synthetic fixtures (`tests/fixtures/gen/layout_[e-i].py`), goldens with
 per-kind sign assertions, section-total reconciliation where the layout prints totals, and rows in

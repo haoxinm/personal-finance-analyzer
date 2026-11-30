@@ -441,7 +441,7 @@ def _apply_period(statement: Statement, body: schemas.StatementPatch) -> None:
 
 @router.patch("/statements/{statement_id}", response_model=schemas.StatementPatchResult)
 def patch_statement(
-    statement_id: int, body: schemas.StatementPatch, session: SessionDep
+    statement_id: int, body: schemas.StatementPatch, session: SessionDep, settings: SettingsDep
 ) -> schemas.StatementPatchResult:
     """Move a statement to another person, bank or account, and/or correct its period.
 
@@ -504,7 +504,11 @@ def patch_statement(
         # set an account_id its own dedupe recompute never ran against.
         if not no_move:
             rows_moved, duplicates_deleted = gateway.reassign(
-                session, statement_id, user_id=user_id, account_id=body.account_id
+                session,
+                statement_id,
+                user_id=user_id,
+                account_id=body.account_id,
+                learning=settings.classify,
             )
     elif body.issuer_id is not None:
         if session.get(Issuer, body.issuer_id) is None:
@@ -529,9 +533,16 @@ def patch_statement(
                 session, statement_id, user_id=target_user, issuer_id=body.issuer_id
             )
             rows_moved, duplicates_deleted = gateway.reassign(
-                session, statement_id, user_id=target_user, account_id=target.id
+                session,
+                statement_id,
+                user_id=target_user,
+                account_id=target.id,
+                learning=settings.classify,
             )
             statement.issuer_id = body.issuer_id
+            # A manual correction is remembered: the issuer learns this statement's identifiers
+            # (a no-op when detection already picks it; a period-only edit never re-extracts).
+            gateway.learn_issuer_correction(session, statement_id, body.issuer_id)
     elif body.user_id is not None:
         if session.get(User, body.user_id) is None:
             raise HTTPException(status_code=404, detail="user not found")
@@ -543,7 +554,11 @@ def patch_statement(
         else:
             target = gateway.resolve_account_for_move(session, statement_id, user_id=body.user_id)
             rows_moved, duplicates_deleted = gateway.reassign(
-                session, statement_id, user_id=body.user_id, account_id=target.id
+                session,
+                statement_id,
+                user_id=body.user_id,
+                account_id=target.id,
+                learning=settings.classify,
             )
     if changes_period:
         _apply_period(statement, body)

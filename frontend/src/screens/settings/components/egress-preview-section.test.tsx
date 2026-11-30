@@ -69,6 +69,21 @@ describe("EgressPreviewSection", () => {
     expect(screen.getByText("0 redaction hits")).toBeInTheDocument();
   });
 
+  it("shows the system prompt (taxonomy names) in a collapsed section", () => {
+    useUsersQuery.mockReturnValue({ data: [] });
+    useClassifyPreview.mockReturnValue({
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      data: [{ merchant_key: "x", description_clean: "DELTA", system_prompt: "TAXONOMY\n- pets (Pets): vet (Vet)" }],
+      refetch: vi.fn(),
+    });
+    render(<EgressPreviewSection settings={baseSettings} />);
+    const section = screen.getByTestId("egress-preview-system-prompt-section");
+    expect(section).not.toHaveAttribute("open");
+    expect(screen.getByTestId("egress-preview-system-prompt").textContent).toContain("- pets (Pets): vet (Vet)");
+  });
+
   it("flags a normalization bug loudly instead of silently, when a redaction signal survives", () => {
     useUsersQuery.mockReturnValue({ data: [] });
     useClassifyPreview.mockReturnValue({

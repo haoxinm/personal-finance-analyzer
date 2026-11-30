@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.api.services import gateway
 from personal_finance_analyzer.classify.candidates import conflict_flags
+from personal_finance_analyzer.config import ClassifyConfig
 from personal_finance_analyzer.core import documents as docs
 from personal_finance_analyzer.core.types import USER_CLASSIFIED, Kind
 from personal_finance_analyzer.db.models import (
@@ -37,6 +38,7 @@ from personal_finance_analyzer.db.models import (
     User,
     utcnow_iso,
 )
+from personal_finance_analyzer.ingest.issuer_match import clean_terms
 
 # --- Users -----------------------------------------------------------------------------------------
 
@@ -258,7 +260,12 @@ def statement_pdf_missing(statement: Statement, *, search: bool = True) -> bool:
 
 
 def list_statements(session: Session, *, user_id: int | None) -> Sequence[Statement]:
-    stmt: Select[Statement] = select(Statement).order_by(Statement.id.desc())
+    """A person's (or everyone's) statements, newest import first; `id` breaks ties so the order
+    never depends on how the database happens to scan. The Import screen re-sorts the whole list
+    as the person chooses, so the API takes no sort parameters."""
+    stmt: Select[Statement] = select(Statement).order_by(
+        Statement.ingested_at.desc(), Statement.id.desc()
+    )
     if user_id is not None:
         # A person's statements: those imported into one of their accounts, plus those uploaded
         # for them that have no account yet (awaiting an extractor, failed, unreadable).
@@ -448,6 +455,8 @@ class TransactionFilters:
     #: keeps the rest. Evaluated in Python over the rows every other filter matched
     #: (`_matching_ids`), so it is the one filter that is not part of `_transaction_conditions`.
     conflict: bool | None = None
+    #: The `[classify]` settings the `conflict` filter's suggestions are computed with.
+    learning: ClassifyConfig | None = None
     #: Rows the user excluded from totals: `hide` (the default, "my real transactions"), `only`
     #: them, or `include` everything.
     excluded: str = "hide"
@@ -553,7 +562,7 @@ def _matching_ids(
     )
     if filters.conflict is None:
         return ids
-    flags = conflict_flags(session, conditions)
+    flags = conflict_flags(session, conditions, learning=filters.learning)
     return [i for i in ids if flags.get(i, False) is filters.conflict]
 
 
@@ -639,7 +648,12 @@ def subcategory_key_of(session: Session, transaction: Transaction) -> str | None
 
 
 def update_transaction_fields(
-    session: Session, transaction: Transaction, *, kind: str | None, notes: str | None
+    session: Session,
+    transaction: Transaction,
+    *,
+    kind: str | None,
+    notes: str | None,
+    learning: ClassifyConfig | None = None,
 ) -> Transaction:
     """Update fields that are plain CRUD (not routed through `apply_user_correction`).
 
@@ -654,7 +668,7 @@ def update_transaction_fields(
     `notes` never lock a row.
     """
     if kind is not None and kind != transaction.kind:
-        gateway.apply_kind_edit(session, transaction, cast(Kind, kind))
+        gateway.apply_kind_edit(session, transaction, cast(Kind, kind), learning=learning)
     if notes is not None:
         transaction.notes = notes
     transaction.updated_at = utcnow_iso()
@@ -862,6 +876,7 @@ def update_issuer(
     default_spec_id: int | None,
     default_parser_id: str | None = None,
     clear_default: bool = False,
+    learned_terms: list[str] | None = None,
 ) -> Issuer:
     """`clear_default` removes the remembered extractor (both columns) before any new default is
     applied."""
@@ -874,6 +889,8 @@ def update_issuer(
         issuer.name = name
     if match_terms is not None:
         issuer.match_terms = json.dumps(match_terms)
+    if learned_terms is not None:
+        issuer.learned_terms = json.dumps(clean_terms(learned_terms))
     if clear_default:
         issuer.default_spec_id = None
         issuer.default_parser_id = None
@@ -1021,28 +1038,46 @@ def delete_rule(session: Session, rule: Rule) -> None:
 
 
 def category_by_key(session: Session, key: str) -> Category | None:
-    return session.execute(select(Category).where(Category.key == key)).scalar_one_or_none()
+    """The *active* category with ``key`` (archived/merged categories are not valid targets)."""
+    return session.execute(
+        select(Category).where(Category.key == key, Category.status == "active")
+    ).scalar_one_or_none()
 
 
 def subcategory_by_key(session: Session, category_id: int, key: str) -> Subcategory | None:
+    """The live (active or pending-approval) subcategory; archived/merged ones are rejected."""
     return session.execute(
-        select(Subcategory).where(Subcategory.category_id == category_id, Subcategory.key == key)
+        select(Subcategory).where(
+            Subcategory.category_id == category_id,
+            Subcategory.key == key,
+            Subcategory.status.in_(("active", "pending_approval")),
+        )
     ).scalar_one_or_none()
 
 
 # --- Taxonomy ----------------------------------------------------------------------------------------
 
 
-def list_categories_with_subcategories(session: Session) -> Sequence[Category]:
-    return session.execute(select(Category).order_by(Category.sort_order)).scalars().all()
+def list_categories_with_subcategories(
+    session: Session, *, include_archived: bool = False
+) -> Sequence[Category]:
+    stmt = select(Category).order_by(Category.sort_order, Category.id)
+    if not include_archived:
+        stmt = stmt.where(Category.status == "active")
+    return session.execute(stmt).scalars().all()
 
 
-def subcategories_for_category(session: Session, category_id: int) -> Sequence[Subcategory]:
-    return (
-        session.execute(select(Subcategory).where(Subcategory.category_id == category_id))
-        .scalars()
-        .all()
+def subcategories_for_category(
+    session: Session, category_id: int, *, include_archived: bool = False
+) -> Sequence[Subcategory]:
+    stmt = (
+        select(Subcategory)
+        .where(Subcategory.category_id == category_id)
+        .order_by(Subcategory.sort_order, Subcategory.id)
     )
+    if not include_archived:
+        stmt = stmt.where(Subcategory.status.in_(("active", "pending_approval")))
+    return session.execute(stmt).scalars().all()
 
 
 def get_subcategory(session: Session, subcategory_id: int) -> Subcategory | None:
