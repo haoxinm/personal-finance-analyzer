@@ -22,8 +22,9 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from personal_finance_analyzer.classify.llm.prompt import PROMPT_VERSION, SYSTEM_PROMPT
-from personal_finance_analyzer.classify.llm.schema import ClassificationBatch, Item
+from personal_finance_analyzer.classify.llm.prompt import build_system_prompt, prompt_version
+from personal_finance_analyzer.classify.llm.schema import Item, batch_json_schema
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import EgressViolation, LLMError
 from personal_finance_analyzer.llm import client
@@ -122,7 +123,9 @@ def preview_payload(descriptions: list[str]) -> str:
     return payload
 
 
-def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+def classify_batch(
+    descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+) -> BatchResult:
     """Classify `descriptions` in a single LLM request.
 
     Sends only `description` values, as a two-column CSV (`id,description`), through
@@ -134,6 +137,9 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
         descriptions: one `description_clean` per row, in the order the returned `Item.id`
             values (1-based) refer to.
         cfg: the LLM endpoint configuration (`config.toml` `[llm]` section).
+        snapshot: the live taxonomy for this run (`taxonomy.load_snapshot`). It generates the
+            system prompt and the schema's category enum, and every returned item is validated
+            against it. Only taxonomy keys and labels reach the provider from it.
 
     Returns:
         A `BatchResult` with every row that validated (schema + taxonomy) and the ids of every
@@ -155,15 +161,15 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
 
     resp = client.complete(
         cfg,
-        system=SYSTEM_PROMPT,
+        system=build_system_prompt(snapshot),
         user=csv_payload,
-        json_schema=ClassificationBatch.model_json_schema(),  # A8: dict, never the class
+        json_schema=batch_json_schema(snapshot),  # A8: dict, never the class
         schema_name="classification",
     )
 
     raw_items = _parse_raw_items(resp.text)
     expected_ids = set(range(1, len(descriptions) + 1))
-    items, missing_ids = _validate_items(raw_items, expected_ids)
+    items, missing_ids = _validate_items(raw_items, expected_ids, snapshot)
 
     schema_mode: SchemaMode = (
         "json_schema" if resp.schema_mode == "json_schema" else "text_fallback"
@@ -173,7 +179,7 @@ def classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
         missing_ids=tuple(missing_ids),
         provider=cfg.api_format,
         model=cfg.model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=prompt_version(snapshot),
         schema_mode=schema_mode,
         row_count=len(descriptions),
         tokens_in=resp.tokens_in,
@@ -201,7 +207,7 @@ def _parse_raw_items(content: str) -> list[object]:
 
 
 def _validate_items(
-    raw_items: list[object], expected_ids: set[int]
+    raw_items: list[object], expected_ids: set[int], snapshot: TaxonomySnapshot
 ) -> tuple[list[Item], list[int]]:
     """Validate each raw item independently against the schema and taxonomy, so **one bad row
     never fails a run**: an invalid item is simply excluded, not the whole response.
@@ -217,7 +223,7 @@ def _validate_items(
             continue
         raw_id = raw.get("id")
         try:
-            item = Item.model_validate(raw)
+            item = Item.model_validate(raw, context={"taxonomy": snapshot})
         except ValidationError:
             if isinstance(raw_id, int):
                 id_counts[raw_id] += 1

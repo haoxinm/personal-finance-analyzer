@@ -7,21 +7,23 @@ from sqlalchemy.orm import Session
 from personal_finance_analyzer.classify import taxonomy
 from personal_finance_analyzer.db.models import Category, Subcategory
 
+_SEED_KEYS = tuple(cat.key for cat in taxonomy.load_seed_taxonomy().categories)
+
 
 def test_yaml_loads_and_validates() -> None:
-    assert taxonomy.TAXONOMY_VERSION == 1
-    assert "others" in taxonomy.CATEGORY_KEYS
-    assert "uncategorized" in taxonomy.subcategories_for("others")
-    for key in taxonomy.CATEGORY_KEYS:
-        assert len(taxonomy.subcategories_for(key)) >= 1  # I4
+    seed = taxonomy.load_seed_taxonomy()
+    assert seed.version == 1
+    snap = taxonomy.seed_snapshot()
+    assert "others" in snap.category_keys
+    assert "uncategorized" in snap.subcategories_for("others")
+    for key in snap.category_keys:
+        assert len(snap.subcategories_for(key)) >= 1  # I4
 
 
 def test_only_online_shopping_is_dynamic() -> None:
-    for key in taxonomy.CATEGORY_KEYS:
-        if key == "online_shopping":
-            assert taxonomy.is_dynamic(key)
-        else:
-            assert not taxonomy.is_dynamic(key)
+    snap = taxonomy.seed_snapshot()
+    for key in snap.category_keys:
+        assert snap.is_dynamic(key) == (key == "online_shopping")
 
 
 def test_sync_taxonomy_is_idempotent(session: Session) -> None:
@@ -30,7 +32,7 @@ def test_sync_taxonomy_is_idempotent(session: Session) -> None:
     taxonomy.sync_taxonomy(session)
     session.commit()
     after = sorted(session.execute(select(Category.key)).scalars())
-    assert before == after == sorted(taxonomy.CATEGORY_KEYS)
+    assert before == after == sorted(_SEED_KEYS)
 
     sub_count_before = session.execute(select(Subcategory.id)).all()
     taxonomy.sync_taxonomy(session)
@@ -42,8 +44,11 @@ def test_sync_taxonomy_is_idempotent(session: Session) -> None:
 def test_sync_taxonomy_never_raises_when_a_seed_key_left_the_yaml(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = tuple(c for c in taxonomy.CATEGORIES if c.key != "grocery")
-    monkeypatch.setattr(taxonomy, "CATEGORIES", fake)
+    seed = taxonomy.load_seed_taxonomy()
+    fake = taxonomy.SeedTaxonomy(
+        version=seed.version, categories=tuple(c for c in seed.categories if c.key != "grocery")
+    )
+    monkeypatch.setattr(taxonomy, "_SEED", fake)
     taxonomy.sync_taxonomy(session)  # a referenced or not, missing seed key is not an error
     assert session.execute(select(Category).where(Category.key == "grocery")).scalar_one()
 
@@ -128,8 +133,9 @@ def test_seed_flags_are_set_on_fresh_sync(session: Session) -> None:
 
 def test_snapshot_lists_active_rows_in_order_and_fingerprints_changes(session: Session) -> None:
     snap = taxonomy.load_snapshot(session)
-    assert snap.category_keys == taxonomy.CATEGORY_KEYS
-    assert snap.subcategories_for("others") == taxonomy.subcategories_for("others")
+    seed = taxonomy.seed_snapshot()
+    assert snap.category_keys == seed.category_keys
+    assert snap.subcategories_for("others") == seed.subcategories_for("others")
     assert snap.is_dynamic("online_shopping") and not snap.is_dynamic("others")
     assert snap.has_pair("others", "uncategorized") and not snap.has_pair("others", "nope")
     with pytest.raises(KeyError):

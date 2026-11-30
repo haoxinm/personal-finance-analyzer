@@ -9,7 +9,7 @@ path the real cascade uses, so this harness never re-implements egress or its sa
 
 This module touches no database: it is an offline batch tool, not part of the transaction
 pipeline. Run it manually against a real provider before changing `classify.llm.prompt.
-PROMPT_VERSION` (§5 P4-C); it is deliberately **not** part of CI in network mode — CI only
+PROMPT_TEMPLATE_VERSION` (§5 P4-C); it is deliberately **not** part of CI in network mode — CI only
 exercises it with the LLM mocked (`mode="rules"`, or `mode="llm"` with `personal_finance_analyzer.llm.client.complete`
 monkeypatched).
 """
@@ -25,7 +25,7 @@ from typing import Literal
 
 from personal_finance_analyzer.classify.llm.batching import classify_all
 from personal_finance_analyzer.classify.rules import rule_matches_text
-from personal_finance_analyzer.classify.taxonomy import CATEGORY_KEYS
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot, seed_snapshot
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.ingest.normalize import normalize
@@ -148,14 +148,17 @@ class _Prediction:
     classified_by: str
 
 
-def load_eval_csv(csv_path: Path) -> tuple[EvalRow, ...]:
+def load_eval_csv(csv_path: Path, snapshot: TaxonomySnapshot | None = None) -> tuple[EvalRow, ...]:
     """Load and validate `csv_path` (columns: `description,category,subcategory`).
+
+    `snapshot` is the taxonomy the labels are checked against (default: the packaged seed, since
+    the harness is an offline tool that touches no database).
 
     Raises:
         ConfigError: the file is missing a required column, is empty, or a row's
             `category`/`subcategory` is not a real taxonomy pair.
     """
-    from personal_finance_analyzer.classify.taxonomy import subcategories_for
+    snapshot = snapshot if snapshot is not None else seed_snapshot()
 
     with csv_path.open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -173,9 +176,9 @@ def load_eval_csv(csv_path: Path) -> tuple[EvalRow, ...]:
             subcategory = (raw["subcategory"] or "").strip()
             if not description:
                 raise ConfigError(f"{csv_path}:{line_no}: empty description")
-            if category not in CATEGORY_KEYS:
+            if not snapshot.has_category(category):
                 raise ConfigError(f"{csv_path}:{line_no}: unknown category {category!r}")
-            if subcategory not in subcategories_for(category):
+            if not snapshot.has_pair(category, subcategory):
                 raise ConfigError(
                     f"{csv_path}:{line_no}: unknown subcategory {subcategory!r} for "
                     f"category {category!r}"
@@ -201,7 +204,13 @@ def _match_builtin_rules(merchant_key: str) -> tuple[str, str] | None:
     return None
 
 
-def run_eval(cfg: LLMConfig, *, csv_path: Path, mode: EvalMode) -> EvalReport:
+def run_eval(
+    cfg: LLMConfig,
+    *,
+    csv_path: Path,
+    mode: EvalMode,
+    snapshot: TaxonomySnapshot | None = None,
+) -> EvalReport:
     """Run the eval harness over `csv_path` and return an `EvalReport`.
 
     Every row is normalized (`ingest.normalize.normalize`, no PII terms) and matched against
@@ -216,6 +225,8 @@ def run_eval(cfg: LLMConfig, *, csv_path: Path, mode: EvalMode) -> EvalReport:
         cfg: the LLM provider configuration. Only read when `mode="llm"`.
         csv_path: a CSV with columns `description,category,subcategory` (ground truth).
         mode: `"rules"` (deterministic only) or `"llm"` (rules, then LLM for the rest).
+        snapshot: the taxonomy to label against and to build the prompt from; defaults to the
+            packaged seed (`taxonomy.seed_snapshot`), since this tool runs without a database.
 
     Returns:
         An `EvalReport` with overall and per-category accuracy, a category-level confusion
@@ -230,7 +241,8 @@ def run_eval(cfg: LLMConfig, *, csv_path: Path, mode: EvalMode) -> EvalReport:
             "use mode='rules' to evaluate the deterministic cascade only"
         )
 
-    rows = load_eval_csv(csv_path)
+    snapshot = snapshot if snapshot is not None else seed_snapshot()
+    rows = load_eval_csv(csv_path, snapshot)
     predictions: list[_Prediction | None] = [None] * len(rows)
     unresolved: list[int] = []
 
@@ -250,7 +262,7 @@ def run_eval(cfg: LLMConfig, *, csv_path: Path, mode: EvalMode) -> EvalReport:
         descriptions = [
             normalize(rows[idx].description, ()).description_clean for idx in unresolved
         ]
-        run_result = classify_all(descriptions, cfg)
+        run_result = classify_all(descriptions, cfg, snapshot)
         llm_requests = len(run_result.runs)
         cost_usd = sum(r.cost_usd for r in run_result.runs)
         for pos, idx in enumerate(unresolved):

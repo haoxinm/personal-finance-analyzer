@@ -11,9 +11,12 @@ import httpx
 import pytest
 
 from personal_finance_analyzer.classify.llm import egress
+from personal_finance_analyzer.classify.taxonomy import seed_snapshot
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import EgressViolation, LLMError
 from tests.llm_fakes import FakeLLM, install, remote_cfg
+
+SEED = seed_snapshot()
 
 _LLM_ROOT = (
     Path(__file__).resolve().parent.parent.parent
@@ -122,22 +125,22 @@ def test_preview_payload_raises_on_violation() -> None:
 
 def test_classify_batch_raises_when_no_provider_configured(fake: FakeLLM) -> None:
     with pytest.raises(LLMError, match="no provider configured"):
-        egress.classify_batch(["TRADER JOES"], LLMConfig())
+        egress.classify_batch(["TRADER JOES"], LLMConfig(), SEED)
     assert fake.requests == []
 
 
 def test_classify_batch_raises_when_disabled_or_blank(fake: FakeLLM) -> None:
     with pytest.raises(LLMError, match="no provider configured"):
-        egress.classify_batch(["TRADER JOES"], _cfg(enabled=False))
+        egress.classify_batch(["TRADER JOES"], _cfg(enabled=False), SEED)
     with pytest.raises(LLMError, match="no provider configured"):
-        egress.classify_batch(["TRADER JOES"], _cfg(base_url=""))
+        egress.classify_batch(["TRADER JOES"], _cfg(base_url=""), SEED)
     assert fake.requests == []
 
 
 def test_classify_batch_sends_response_format_json_schema(fake: FakeLLM) -> None:
     fake.queue(_items_payload(_item()))
 
-    result = egress.classify_batch(["TRADER JOES #123"], _cfg())
+    result = egress.classify_batch(["TRADER JOES #123"], _cfg(), SEED)
 
     assert result.schema_mode == "json_schema"
     assert fake.requests[0]["response_format"]["type"] == "json_schema"
@@ -159,7 +162,7 @@ def test_classify_batch_schema_rejected_retries_without_schema(fake: FakeLLM) ->
     fake.queue((400, {"error": {"message": "response_format unsupported"}}))
     fake.queue(_items_payload(_item()))
 
-    result = egress.classify_batch(["TRADER JOES"], _cfg())
+    result = egress.classify_batch(["TRADER JOES"], _cfg(), SEED)
 
     assert len(fake.requests) == 2
     assert "response_format" in fake.requests[0]
@@ -171,7 +174,7 @@ def test_classify_batch_schema_rejected_retries_without_schema(fake: FakeLLM) ->
 def test_classify_batch_structured_output_off_sends_no_response_format(fake: FakeLLM) -> None:
     fake.queue(_items_payload())
 
-    result = egress.classify_batch([], _cfg(structured_output=False))
+    result = egress.classify_batch([], _cfg(structured_output=False), SEED)
 
     assert len(fake.requests) == 1
     assert "response_format" not in fake.requests[0]
@@ -182,7 +185,7 @@ def test_classify_batch_structured_output_off_sends_no_response_format(fake: Fak
 @pytest.mark.parametrize("api_format", ["openai_chat", "openai_responses", "anthropic_messages"])
 def test_classify_batch_works_for_every_api_format(fake: FakeLLM, api_format: str) -> None:
     fake.queue(_items_payload(_item()))
-    result = egress.classify_batch(["TRADER JOES"], _cfg(api_format=api_format))
+    result = egress.classify_batch(["TRADER JOES"], _cfg(api_format=api_format), SEED)
     assert result.status == "ok"
     assert result.provider == api_format
 
@@ -190,7 +193,7 @@ def test_classify_batch_works_for_every_api_format(fake: FakeLLM, api_format: st
 def test_classify_batch_rejects_out_of_taxonomy_category(fake: FakeLLM) -> None:
     fake.queue(_items_payload(_item(category="not_a_real_category", subcategory="whatever")))
 
-    result = egress.classify_batch(["MYSTERY MERCHANT"], _cfg())
+    result = egress.classify_batch(["MYSTERY MERCHANT"], _cfg(), SEED)
 
     assert result.items == ()
     assert result.missing_ids == (1,)
@@ -201,7 +204,7 @@ def test_classify_batch_rejects_subcategory_not_in_category(fake: FakeLLM) -> No
     # "flights" is a valid subcategory, but of a different category.
     fake.queue(_items_payload(_item(subcategory="flights")))
 
-    result = egress.classify_batch(["MYSTERY MERCHANT"], _cfg())
+    result = egress.classify_batch(["MYSTERY MERCHANT"], _cfg(), SEED)
     assert result.missing_ids == (1,)
 
 
@@ -217,7 +220,7 @@ def test_classify_batch_accepts_dynamic_online_shopping_slug(fake: FakeLLM) -> N
         )
     )
 
-    result = egress.classify_batch(["YAMIBUY"], _cfg())
+    result = egress.classify_batch(["YAMIBUY"], _cfg(), SEED)
     assert result.status == "ok"
     assert result.items[0].subcategory == "yami"
 
@@ -225,7 +228,7 @@ def test_classify_batch_accepts_dynamic_online_shopping_slug(fake: FakeLLM) -> N
 def test_classify_batch_duplicate_id_treated_as_missing(fake: FakeLLM) -> None:
     fake.queue(_items_payload(_item(), _item(category="fuel", subcategory="gasoline")))
 
-    result = egress.classify_batch(["SOMETHING"], _cfg())
+    result = egress.classify_batch(["SOMETHING"], _cfg(), SEED)
     assert result.items == ()
     assert result.missing_ids == (1,)
 
@@ -239,25 +242,25 @@ def test_classify_batch_request_failure_raises_llm_error(
     fake.queue(_raise)  # type: ignore[arg-type]
 
     with pytest.raises(LLMError):
-        egress.classify_batch(["X"], _cfg())
+        egress.classify_batch(["X"], _cfg(), SEED)
 
 
 def test_classify_batch_http_error_raises_llm_error(fake: FakeLLM) -> None:
     fake.queue((401, {"error": {"message": "bad key"}}))
     with pytest.raises(LLMError, match="401"):
-        egress.classify_batch(["X"], _cfg())
+        egress.classify_batch(["X"], _cfg(), SEED)
 
 
 def test_classify_batch_malformed_json_raises_llm_error(fake: FakeLLM) -> None:
     fake.queue("not json at all")
     with pytest.raises(LLMError):
-        egress.classify_batch(["X"], _cfg())
+        egress.classify_batch(["X"], _cfg(), SEED)
 
 
 def test_classify_batch_strips_markdown_code_fence(fake: FakeLLM) -> None:
     fake.queue("```json\n" + _items_payload(_item()) + "\n```")
 
-    result = egress.classify_batch(["X"], _cfg())
+    result = egress.classify_batch(["X"], _cfg(), SEED)
     assert result.status == "ok"
     assert result.items[0].id == 1
 
@@ -265,8 +268,8 @@ def test_classify_batch_strips_markdown_code_fence(fake: FakeLLM) -> None:
 def test_request_sha256_is_deterministic_for_same_descriptions(fake: FakeLLM) -> None:
     fake.default = _items_payload()
 
-    r1 = egress.classify_batch(["A", "B"], _cfg())
-    r2 = egress.classify_batch(["A", "B"], _cfg())
+    r1 = egress.classify_batch(["A", "B"], _cfg(), SEED)
+    r2 = egress.classify_batch(["A", "B"], _cfg(), SEED)
     assert r1.request_sha256 == r2.request_sha256
 
     payload = egress.build_csv([(1, "A"), (2, "B")])
@@ -275,7 +278,7 @@ def test_request_sha256_is_deterministic_for_same_descriptions(fake: FakeLLM) ->
 
 def test_egress_violation_blocks_before_any_request(fake: FakeLLM) -> None:
     with pytest.raises(EgressViolation):
-        egress.classify_batch(["CARD 4111111111111111"], _cfg())
+        egress.classify_batch(["CARD 4111111111111111"], _cfg(), SEED)
     assert fake.requests == []
 
 

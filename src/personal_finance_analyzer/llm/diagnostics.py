@@ -7,8 +7,12 @@ Goes through `classify_batch` (the egress boundary) — never the transport dire
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from personal_finance_analyzer.config import LLMConfig
+
+if TYPE_CHECKING:
+    from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,14 +37,19 @@ def explain_not_configured(cfg: LLMConfig) -> str:
     )
 
 
-def check_connection(cfg: LLMConfig) -> ConnectionResult:
-    """One real round trip with a harmless one-row batch. Never raises."""
+def check_connection(cfg: LLMConfig, snapshot: TaxonomySnapshot | None = None) -> ConnectionResult:
+    """One real round trip with a harmless one-row batch. Never raises. `snapshot` is the taxonomy
+    the probe's prompt is built from (default: the packaged seed, for callers without a
+    database)."""
     if cfg.mode == "none":
         return ConnectionResult(False, explain_not_configured(cfg))
     try:
         from personal_finance_analyzer.classify.llm.egress import classify_batch
+        from personal_finance_analyzer.classify.taxonomy import seed_snapshot
 
-        result = classify_batch(["Test Merchant"], cfg)
+        result = classify_batch(
+            ["Test Merchant"], cfg, snapshot if snapshot is not None else seed_snapshot()
+        )
     except Exception as exc:
         return ConnectionResult(False, str(exc))
     return ConnectionResult(

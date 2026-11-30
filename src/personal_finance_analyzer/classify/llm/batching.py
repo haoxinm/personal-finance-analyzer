@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from personal_finance_analyzer.classify.llm.egress import BatchResult, classify_batch
 from personal_finance_analyzer.classify.llm.schema import Item
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import LLMError
 
@@ -58,7 +59,10 @@ class ClassifyRunResult:
 
 def _fallback_item(row_id: int) -> Item:
     """The `others/uncategorized`, `needs_review` placeholder for a row the LLM never
-    successfully classified (initial call failed, or the row was still missing after retry)."""
+    successfully classified (initial call failed, or the row was still missing after retry).
+
+    `others/uncategorized` is a protected pair (`taxonomy.PROTECTED_PAIRS`): the taxonomy admin
+    refuses to archive or merge it, so it is valid in every snapshot and needs no lookup."""
     return Item(
         id=row_id,
         category="others",
@@ -77,6 +81,7 @@ def _chunk(seq: list[str], size: int) -> list[list[str]]:
 def classify_all(
     descriptions: list[str],
     cfg: LLMConfig,
+    snapshot: TaxonomySnapshot,
     *,
     group_id: str | None = None,
     progress_cb: ProgressCallback | None = None,
@@ -86,6 +91,7 @@ def classify_all(
     Args:
         descriptions: one `description_clean` per row (already normalized and safe to egress).
         cfg: the LLM provider configuration; `cfg.batch_size` sets the batch size.
+        snapshot: the live taxonomy for this run, shared by every batch and retry.
         group_id: shared across every batch of one user action (A2); a `uuid4` is generated when
             omitted.
         progress_cb: called as `progress_cb(done, total, cost_usd)` after every batch (and its
@@ -109,7 +115,7 @@ def classify_all(
         offset += len(chunk)
 
         try:
-            result = classify_batch(chunk, cfg)
+            result = classify_batch(chunk, cfg, snapshot)
         except LLMError:
             _fallback_all(chunk_indices, resolved, needs_review)
         else:
@@ -122,6 +128,7 @@ def classify_all(
                     chunk_indices=chunk_indices,
                     missing_ids=result.missing_ids,
                     cfg=cfg,
+                    snapshot=snapshot,
                     resolved=resolved,
                     needs_review=needs_review,
                     runs=runs,
@@ -158,6 +165,7 @@ def _retry_missing(
     chunk_indices: list[int],
     missing_ids: tuple[int, ...],
     cfg: LLMConfig,
+    snapshot: TaxonomySnapshot,
     resolved: dict[int, Item],
     needs_review: set[int],
     runs: list[BatchResult],
@@ -174,7 +182,7 @@ def _retry_missing(
         retry_chunk_indices = [chunk_indices[local_id - 1] for local_id in retry_local_ids]
 
         try:
-            retry_result = classify_batch(retry_descriptions, cfg)
+            retry_result = classify_batch(retry_descriptions, cfg, snapshot)
         except LLMError:
             _fallback_all(retry_chunk_indices, resolved, needs_review)
             continue

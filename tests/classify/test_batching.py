@@ -9,7 +9,10 @@ import pytest
 from personal_finance_analyzer.classify.llm import batching
 from personal_finance_analyzer.classify.llm.egress import BatchResult
 from personal_finance_analyzer.classify.llm.schema import Item
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot, seed_snapshot
 from personal_finance_analyzer.config import LLMConfig
+
+SEED = seed_snapshot()
 
 
 def _cfg(batch_size: int = 50) -> LLMConfig:
@@ -52,14 +55,16 @@ def test_classify_all_batches_120_descriptions_into_exactly_3_calls(
 ) -> None:
     calls: list[list[str]] = []
 
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         calls.append(list(descriptions))
         return _ok_result(descriptions)
 
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
 
     descriptions = [f"MERCHANT {i}" for i in range(120)]
-    run = batching.classify_all(descriptions, _cfg(batch_size=50))
+    run = batching.classify_all(descriptions, _cfg(batch_size=50), SEED)
 
     assert len(calls) == 3
     assert [len(c) for c in calls] == [50, 50, 20]
@@ -73,7 +78,9 @@ def test_classify_all_retries_missing_ids_once_in_smaller_batch(
 ) -> None:
     calls: list[list[str]] = []
 
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         calls.append(list(descriptions))
         if len(calls) == 1:
             # First (initial) call: 50 rows, 2 missing (ids 10 and 40).
@@ -84,7 +91,7 @@ def test_classify_all_retries_missing_ids_once_in_smaller_batch(
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
 
     descriptions = [f"MERCHANT {i}" for i in range(50)]
-    run = batching.classify_all(descriptions, _cfg(batch_size=50))
+    run = batching.classify_all(descriptions, _cfg(batch_size=50), SEED)
 
     assert len(calls) == 2  # exactly one retry
     assert len(calls[1]) == 2  # retry batch size <= 10, here exactly the 2 missing rows
@@ -98,7 +105,9 @@ def test_classify_all_marks_still_missing_rows_needs_review_after_retry(
 ) -> None:
     calls: list[list[str]] = []
 
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         calls.append(list(descriptions))
         if len(calls) == 1:
             return _ok_result(descriptions, missing_ids=(1, 2))
@@ -108,7 +117,7 @@ def test_classify_all_marks_still_missing_rows_needs_review_after_retry(
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
 
     descriptions = ["A", "B", "C"]
-    run = batching.classify_all(descriptions, _cfg(batch_size=50))
+    run = batching.classify_all(descriptions, _cfg(batch_size=50), SEED)
 
     assert len(calls) == 2
     assert run.results[0].needs_review is False  # first missing id was recovered on retry
@@ -125,7 +134,9 @@ def test_classify_all_splits_more_than_10_missing_ids_into_retry_sub_batches(
 ) -> None:
     calls: list[list[str]] = []
 
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         calls.append(list(descriptions))
         if len(calls) == 1:
             missing = tuple(range(1, 16))  # 15 missing ids out of 20
@@ -135,7 +146,7 @@ def test_classify_all_splits_more_than_10_missing_ids_into_retry_sub_batches(
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
 
     descriptions = [f"M{i}" for i in range(20)]
-    batching.classify_all(descriptions, _cfg(batch_size=50))
+    batching.classify_all(descriptions, _cfg(batch_size=50), SEED)
 
     assert len(calls) == 3  # initial + 2 retry sub-batches (10 + 5, capped at RETRY_BATCH_SIZE)
     assert len(calls[1]) == 10
@@ -149,13 +160,13 @@ def test_classify_all_no_provider_configured_falls_back_every_row(
     # exercise the same behavior at the batching layer with an LLMError-raising stub.
     from personal_finance_analyzer.core.errors import LLMError
 
-    def _raise(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _raise(descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot) -> BatchResult:
         raise LLMError("no provider configured")
 
     monkeypatch.setattr(batching, "classify_batch", _raise)
 
     descriptions = ["A", "B"]
-    run = batching.classify_all(descriptions, _cfg())
+    run = batching.classify_all(descriptions, _cfg(), SEED)
 
     assert all(r.needs_review for r in run.results)
     assert all(r.item.category == "others" for r in run.results)
@@ -167,19 +178,21 @@ def test_classify_all_provider_failure_never_raises_and_falls_back(
 ) -> None:
     from personal_finance_analyzer.core.errors import LLMError
 
-    def _raise(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _raise(descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot) -> BatchResult:
         raise LLMError("network timeout")
 
     monkeypatch.setattr(batching, "classify_batch", _raise)
 
-    run = batching.classify_all(["A"], _cfg())  # must not raise
+    run = batching.classify_all(["A"], _cfg(), SEED)  # must not raise
     assert run.results[0].needs_review is True
 
 
 def test_classify_all_progress_callback_reports_done_total_cost(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         return _ok_result(descriptions)
 
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
@@ -190,22 +203,24 @@ def test_classify_all_progress_callback_reports_done_total_cost(
         progress_calls.append((done, total, cost))
 
     descriptions = [f"M{i}" for i in range(75)]
-    batching.classify_all(descriptions, _cfg(batch_size=50), progress_cb=_progress_cb)
+    batching.classify_all(descriptions, _cfg(batch_size=50), SEED, progress_cb=_progress_cb)
 
     assert progress_calls == [(50, 75, 0.01), (75, 75, 0.02)]
 
 
 def test_classify_all_shares_one_group_id_across_batches(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _fake_classify_batch(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         return _ok_result(descriptions)
 
     monkeypatch.setattr(batching, "classify_batch", _fake_classify_batch)
 
-    run1 = batching.classify_all(["A"], _cfg())
-    run2 = batching.classify_all(["A"], _cfg())
+    run1 = batching.classify_all(["A"], _cfg(), SEED)
+    run2 = batching.classify_all(["A"], _cfg(), SEED)
     assert run1.group_id != run2.group_id  # a fresh uuid4 per call when not supplied
 
-    run3 = batching.classify_all(["A", "B"], _cfg(batch_size=1), group_id="fixed-group")
+    run3 = batching.classify_all(["A", "B"], _cfg(batch_size=1), SEED, group_id="fixed-group")
     assert run3.group_id == "fixed-group"
     assert len(run3.runs) == 2  # two batches, one shared group_id
 
@@ -216,6 +231,6 @@ def test_classify_all_empty_input_returns_empty_result(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(batching, "classify_batch", _fail)
 
-    run = batching.classify_all([], _cfg())
+    run = batching.classify_all([], _cfg(), SEED)
     assert run.results == ()
     assert run.runs == ()

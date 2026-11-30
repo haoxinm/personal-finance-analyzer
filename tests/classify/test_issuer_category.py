@@ -82,38 +82,38 @@ def test_builtin_rule_starbucks_resolves_dine_in() -> None:
     assert matching[0].subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_unambiguous_hit() -> None:
-    match = rules.resolve_issuer_category("layout_c_credit", "DINING")
+def test_resolve_issuer_category_unambiguous_hit(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "layout_c_credit", "DINING")
     assert match is not None
     assert match.category_key == "restaurant"
     assert match.subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_is_case_and_whitespace_insensitive() -> None:
-    match = rules.resolve_issuer_category("layout_c_credit", "  dining  ")
+def test_resolve_issuer_category_is_case_and_whitespace_insensitive(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "layout_c_credit", "  dining  ")
     assert match is not None
     assert match.subcategory_key == "dine_in"
 
 
-def test_resolve_issuer_category_falls_back_to_wildcard_parser() -> None:
-    match = rules.resolve_issuer_category("some_future_parser", "GROCERIES")
+def test_resolve_issuer_category_falls_back_to_wildcard_parser(session: Session) -> None:
+    match = rules.resolve_issuer_category(session, "some_future_parser", "GROCERIES")
     assert match is not None
     assert match.category_key == "grocery"
 
 
-def test_resolve_issuer_category_ambiguous_label_is_absent() -> None:
+def test_resolve_issuer_category_ambiguous_label_is_absent(session: Session) -> None:
     # A16: "MERCHANDISE"/"SERVICES" are deliberately absent -- they fall through to the LLM.
-    assert rules.resolve_issuer_category("layout_c_credit", "MERCHANDISE") is None
-    assert rules.resolve_issuer_category("layout_c_credit", "SERVICES") is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "MERCHANDISE") is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "SERVICES") is None
 
 
-def test_resolve_issuer_category_unknown_label_returns_none() -> None:
-    assert rules.resolve_issuer_category("layout_c_credit", "SOME UNKNOWN LABEL") is None
+def test_resolve_issuer_category_unknown_label_returns_none(session: Session) -> None:
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "SOME UNKNOWN LABEL") is None
 
 
-def test_resolve_issuer_category_empty_label_returns_none() -> None:
-    assert rules.resolve_issuer_category("layout_c_credit", None) is None
-    assert rules.resolve_issuer_category("layout_c_credit", "") is None
+def test_resolve_issuer_category_empty_label_returns_none(session: Session) -> None:
+    assert rules.resolve_issuer_category(session, "layout_c_credit", None) is None
+    assert rules.resolve_issuer_category(session, "layout_c_credit", "") is None
 
 
 def test_sync_builtin_rules_does_not_undo_a_merge_and_skips_unresolvable_targets(

@@ -96,7 +96,11 @@ from personal_finance_analyzer.classify.rules import (
     rule_matches,
     sync_builtin_rules,
 )
-from personal_finance_analyzer.classify.taxonomy import is_dynamic, resolve_pair
+from personal_finance_analyzer.classify.taxonomy import (
+    TaxonomySnapshot,
+    load_snapshot,
+    resolve_pair,
+)
 from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.core.types import (
@@ -282,6 +286,9 @@ def _run_llm_phase(
 
     session = session_factory()
     try:
+        # One snapshot per run: the prompt, the schema enum, the validation of every answer and
+        # the dynamic-subcategory check all read the same view of the user's taxonomy.
+        snapshot = load_snapshot(session)
         representative = {
             key: _select_representative(
                 [
@@ -303,6 +310,7 @@ def _run_llm_phase(
         run_result = classify_all(
             [representative[key] for key in merchant_keys],
             cfg,
+            snapshot,
             group_id=group_id,
             progress_cb=_llm_progress,
         )
@@ -320,7 +328,9 @@ def _run_llm_phase(
             outcome = (
                 _unplaced_outcome()
                 if result.unplaced
-                else _outcome_from_item(session, result.item, batch_flagged=result.needs_review)
+                else _outcome_from_item(
+                    session, result.item, snapshot, batch_flagged=result.needs_review
+                )
             )
             if not result.unplaced:
                 # A placeholder is not an answer: caching it would replay "uncategorized" as a
@@ -1359,11 +1369,14 @@ def first_matching_rule(
     return None
 
 
-def issuer_match(parser_id: str | None, issuer_category: str | None) -> IssuerCategoryMatch | None:
-    """Cascade step 5's lookup: the category an issuer's own label implies, or `None`."""
+def issuer_match(
+    session: Session, parser_id: str | None, issuer_category: str | None
+) -> IssuerCategoryMatch | None:
+    """Cascade step 5's lookup: the category an issuer's own label implies, or `None`. The target
+    is resolved against the live taxonomy (merges followed; a pair the user removed is `None`)."""
     if not issuer_category:
         return None
-    return resolve_issuer_category(parser_id, issuer_category)
+    return resolve_issuer_category(session, parser_id, issuer_category)
 
 
 def _classify_deterministic(
@@ -1425,7 +1438,7 @@ def _classify_deterministic(
         return _outcome_from_rule(session, builtin_rule, classified_by="builtin_rule")
 
     parser_id = txn.statement.parser_id if txn.statement is not None else None
-    match = issuer_match(parser_id, txn.issuer_category)
+    match = issuer_match(session, parser_id, txn.issuer_category)
     if match is not None:
         outcome = _Outcome(
             category_key=match.category_key,
@@ -1701,10 +1714,12 @@ def _unplaced_outcome() -> _Outcome:
     )
 
 
-def _outcome_from_item(session: Session, item: Item, *, batch_flagged: bool) -> _Outcome:
+def _outcome_from_item(
+    session: Session, item: Item, snapshot: TaxonomySnapshot, *, batch_flagged: bool
+) -> _Outcome:
     """Turn one LLM `Item` into an `_Outcome`, resolving a dynamic `online_shopping`
     subcategory (create-or-merge-follow) as needed."""
-    if is_dynamic(item.category):
+    if snapshot.is_dynamic(item.category):
         subcategory = _resolve_dynamic_subcategory(
             session, item.category, item.merchant_canonical or item.subcategory
         )

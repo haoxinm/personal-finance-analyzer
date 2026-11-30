@@ -341,7 +341,9 @@ class CandidateResolver:
         found.append(self._rule_candidate(SOURCE_BUILTIN_RULE, self._builtin_memo[user_key]))
 
         if f.issuer_category:
-            match = cascade.issuer_match(self._parser_id(f.statement_id), f.issuer_category)
+            match = cascade.issuer_match(
+                self._session, self._parser_id(f.statement_id), f.issuer_category
+            )
             if match is not None:
                 found.append(
                     Candidate(
