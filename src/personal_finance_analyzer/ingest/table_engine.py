@@ -384,7 +384,7 @@ _END_MARKER_RE = re.compile(
 _TOTAL_LINE_RE = re.compile(r"^total\b.*\bfor this period\b", re.I)
 #: A line printed under a row that is a pointer to another part of the statement, not part of the
 #: transaction (``SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW`` under a payment).
-_POINTER_LINE_RE = re.compile(r"^see (?:the )?details\b", re.I)
+_POINTER_LINE_RE = re.compile(r"^see details of your next\b", re.I)
 
 SECTION_CREDIT = "credit"
 SECTION_PURCHASE = "purchase"
@@ -513,6 +513,34 @@ def _money_value(text: str) -> tuple[int, bool] | None:
     return parsed.magnitude_minor, parsed.printed_negative
 
 
+_SIDEBAR_GAP_FACTOR = 3.0
+
+
+def _drop_category_sidebar(
+    rows: Sequence[Row], header: TableHeader, top: float
+) -> tuple[Word, ...]:
+    """Words of ``rows`` minus a sidebar beside a category-last table. Below the header, a word
+    starting past the last header label is kept only while it continues the row's text: a gap from
+    the previous kept word wider than ~3 glyph heights starts a separate block, dropped with all
+    that follows on the row."""
+    kept: list[Word] = []
+    for row in rows:
+        if row.top < top:
+            kept.extend(row.words)
+            continue
+        prev: Word | None = None
+        for w in sorted(row.words, key=lambda w: w.x0):
+            if (
+                prev is not None
+                and w.x0 > header.x_max + 12.0
+                and w.x0 - prev.x1 > _SIDEBAR_GAP_FACTOR * max(w.bottom - w.top, 1.0)
+            ):
+                break
+            kept.append(w)
+            prev = w
+    return tuple(kept)
+
+
 def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = None) -> TableScan:
     """Scan every page for header-anchored tables and read their rows. Never raises on content;
     a document with no recognisable header simply yields an empty scan. `date_formats` are the
@@ -525,11 +553,15 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
         headers = find_headers(rows, page_number=page.page_number)
         if headers:
             # A trailing category column holds left-aligned text that may run past its label
-            # (``Payments and Credits``); only a sidebar after an amount-like column is cut.
-            last = headers[0].columns[-1]
-            cut = headers[0].x_max + (200.0 if last.role == "category" else 12.0)
-            top = rows[headers[0].first_row].top - 1.0
-            words = tuple(w for w in words if w.top < top or w.x0 <= cut)
+            # (``Payments and Credits``), so it is bounded by gaps rather than a fixed width; any
+            # other table is cut just past its last header label to drop a sidebar.
+            header = headers[0]
+            top = rows[header.first_row].top - 1.0
+            if header.columns[-1].role == "category":
+                words = _drop_category_sidebar(rows, header, top)
+            else:
+                cut = header.x_max + 12.0
+                words = tuple(w for w in words if w.top < top or w.x0 <= cut)
             rows = _cluster(words)
             headers = find_headers(rows, page_number=page.page_number)
         scan.headers.extend(headers)

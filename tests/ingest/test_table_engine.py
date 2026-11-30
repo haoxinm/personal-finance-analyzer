@@ -216,3 +216,81 @@ def test_post_date_column_before_trans_date_column(tmp_path: Path) -> None:
         (date(2026, 3, 6), date(2026, 3, 5)),
         (date(2026, 3, 26), date(2026, 3, 25)),
     ]
+
+
+# --- Category-last tables, sidebars, header stacking ---------------------------------------------
+
+
+def _row_words(top: float, h: float, cells: list[tuple[str, float]]) -> list[Word]:
+    return [Word(text=t, x0=x, x1=x + 5.0 * len(t), top=top, bottom=top + h) for t, x in cells]
+
+
+def _category_last_doc(rows: list[tuple[str, str, str, str]], sidebar: list[str] | None) -> object:
+    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
+
+    words = _row_words(
+        100, 9, [("Date", 40), ("Description", 100), ("Amount", 330), ("Category", 420)]
+    )
+    for i, (d, desc, amount, cat) in enumerate(rows):
+        top = 115.0 + i * 12
+        cells = [
+            (d, 40.0),
+            (desc, 100.0),
+            (amount, 330.0),
+            *[(c, x) for c, x in _split(cat, 420.0)],
+        ]
+        words += _row_words(top, 9, cells)
+        if sidebar:
+            words += _row_words(top, 9, [(sidebar[i], 560.0)])
+    page = PageText(1, "x", tuple(words), 50)
+    return ExtractedDoc("x", 1, (page,), True)
+
+
+def _split(text: str, x: float) -> list[tuple[str, float]]:
+    out = []
+    for part in text.split():
+        out.append((part, x))
+        x += 5.0 * len(part) + 4.0
+    return out
+
+
+def test_category_last_table_drops_a_separate_sidebar() -> None:
+    rows = [
+        ("01/05", "COFFEE SHOP", "4.50", "Dining"),
+        ("01/06", "GROCERY MART", "20.00", "Groceries"),
+    ]
+    scan = scan_document(_category_last_doc(rows, ["Call 800", "Hours 24x7"]))  # type: ignore[arg-type]
+    assert [(r.description, r.category) for r in scan.rows] == [
+        ("COFFEE SHOP", "Dining"),
+        ("GROCERY MART", "Groceries"),
+    ]
+
+
+def test_category_last_table_keeps_long_category_text_past_its_label() -> None:
+    rows = [("01/05", "ACME PAYMENT", "-50.00", "Payments and Credits Received Today")]
+    scan = scan_document(_category_last_doc(rows, None))  # type: ignore[arg-type]
+    assert [r.category for r in scan.rows] == ["Payments and Credits Received Today"]
+
+
+def test_a_larger_font_header_is_not_stacked_with_the_data_row_below() -> None:
+    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
+
+    words = _row_words(100, 12, [("Date", 40), ("Description", 100), ("Amount", 330)]) + _row_words(
+        114, 12, [("01/05", 40), ("COFFEE SHOP", 100), ("4.50", 330)]
+    )
+    page = PageText(1, "x", tuple(words), 50)
+    scan = scan_document(ExtractedDoc("x", 1, (page,), True))
+    assert scan.headers
+    assert scan.headers[0].stack_height == 1
+    assert [r.description for r in scan.rows] == ["COFFEE SHOP"]
+
+
+def test_a_wrapped_description_starting_see_details_is_kept() -> None:
+    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
+
+    words = _row_words(100, 9, [("Date", 40), ("Description", 100), ("Amount", 330)])
+    words += _row_words(115, 9, [("01/05", 40), ("ACME", 100), ("4.50", 330)])
+    words += _row_words(124, 9, [("see", 100), ("details", 120), ("online", 150)])
+    page = PageText(1, "x", tuple(words), 50)
+    scan = scan_document(ExtractedDoc("x", 1, (page,), True))
+    assert [r.description for r in scan.rows] == ["ACME see details online"]
