@@ -37,6 +37,7 @@ def _issuer_schema(issuer: IssuerModel) -> schemas.Issuer:
         name=issuer.name,
         slug=issuer.slug,
         match_terms=json.loads(issuer.match_terms),
+        learned_terms=json.loads(issuer.learned_terms),
         default_spec_id=issuer.default_spec_id,
         default_parser_id=issuer.default_parser_id,
     )
@@ -91,6 +92,7 @@ def update_issuer(
             issuer,
             name=body.name,
             match_terms=body.match_terms,
+            learned_terms=body.learned_terms,
             default_spec_id=body.default_spec_id,
             default_parser_id=body.default_parser_id,
             clear_default=clear_default,

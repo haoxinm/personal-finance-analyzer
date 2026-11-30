@@ -67,6 +67,11 @@ class Issuer(Base):
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     slug: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     match_terms: Mapped[str] = mapped_column(Text, nullable=False, default="[]")  # JSON list
+    #: JSON list of distinctive identifiers (web domain, phone) learned from statements the user
+    #: assigned to this issuer by hand; matched like `match_terms` but outweighing them. LOCAL ONLY.
+    learned_terms: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
     default_spec_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("layout_specs.id", use_alter=True, name="fk_issuers_default_spec_id"),

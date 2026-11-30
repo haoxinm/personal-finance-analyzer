@@ -10440,6 +10440,13 @@
             "type": "array",
             "title": "Match Terms"
           },
+          "learned_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Learned Terms"
+          },
           "default_spec_id": {
             "anyOf": [
               {
@@ -10620,6 +10627,20 @@
               }
             ],
             "title": "Match Terms"
+          },
+          "learned_terms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learned Terms"
           },
           "default_spec_id": {
             "anyOf": [

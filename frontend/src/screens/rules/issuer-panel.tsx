@@ -236,6 +236,16 @@ function IssuerRow({ issuer }: { issuer: Issuer }) {
               {term}
             </Badge>
           ))}
+          {(issuer.learned_terms ?? []).map((term) => (
+            <Badge
+              key={`learned:${term}`}
+              variant="outline"
+              className="font-mono text-xs"
+              title="Learned from a statement you assigned to this issuer by hand"
+            >
+              {term}
+            </Badge>
+          ))}
         </div>
         <span className="text-xs text-muted-foreground">
           {countLoading

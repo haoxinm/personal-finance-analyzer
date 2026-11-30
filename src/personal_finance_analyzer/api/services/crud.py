@@ -867,6 +867,7 @@ def update_issuer(
     default_spec_id: int | None,
     default_parser_id: str | None = None,
     clear_default: bool = False,
+    learned_terms: list[str] | None = None,
 ) -> Issuer:
     """`clear_default` removes the remembered extractor (both columns) before any new default is
     applied."""
@@ -879,6 +880,8 @@ def update_issuer(
         issuer.name = name
     if match_terms is not None:
         issuer.match_terms = json.dumps(match_terms)
+    if learned_terms is not None:
+        issuer.learned_terms = json.dumps(learned_terms)
     if clear_default:
         issuer.default_spec_id = None
         issuer.default_parser_id = None
