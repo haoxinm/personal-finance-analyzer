@@ -86,3 +86,23 @@ def test_rename_issuer_to_existing_name_returns_409(client: TestClient) -> None:
     assert resp.status_code == 409
     assert resp.json()["detail"]["existing_issuer_id"] == a["id"]
     assert client.patch(f"/api/issuers/{b['id']}", json={"name": "Beta"}).status_code == 200
+
+
+def test_learned_terms_are_cleaned_and_a_bad_stored_value_does_not_break_the_list(
+    client: TestClient, session: object
+) -> None:
+    from personal_finance_analyzer.db.models import Issuer
+
+    issuer = client.post("/api/issuers", json={"name": "Clean Bank", "match_terms": []}).json()
+    messy = [" Bank.com ", "bank.com", "", "  ", *[f"t{i}" for i in range(20)]]
+    updated = client.patch(f"/api/issuers/{issuer['id']}", json={"learned_terms": messy}).json()
+    assert updated["learned_terms"][0] == "Bank.com"
+    assert len(updated["learned_terms"]) == 12
+    assert "" not in updated["learned_terms"]
+
+    row = session.get(Issuer, issuer["id"])  # type: ignore[attr-defined]
+    row.learned_terms = "not json"
+    session.commit()  # type: ignore[attr-defined]
+    listing = client.get("/api/issuers")
+    assert listing.status_code == 200
+    assert next(i for i in listing.json() if i["id"] == issuer["id"])["learned_terms"] == []

@@ -209,3 +209,58 @@ def test_learning_skips_identifiers_another_issuer_claims_and_is_idempotent(
     assert all("examplebank" not in t for t in first)
     assert issuer_match.learn_from_text(session, boa, text) == []
     assert other.learned_terms == "[]"
+
+
+# --- what is never learned ---------------------------------------------------------------------
+
+
+def test_derive_skips_other_parties_domains_and_email_addresses() -> None:
+    text = (
+        "Questions? www.mastercard.com or paypal.com, amazon.com, write to jane@gmail.com "
+        "or help@mail.somebank.com. Visit www.realbank.com"
+    )
+    assert issuer_match.derive_learned_terms(text) == ["realbank"]
+
+
+def test_phones_are_normalised_without_the_country_code() -> None:
+    terms = issuer_match.derive_learned_terms("Call 1-800-555-0100 or (800) 555-0100")
+    assert terms == ["800-555-0100"]
+
+
+def test_a_learned_phone_matches_with_and_without_country_code(
+    session: Session, tmp_path: Path
+) -> None:
+    issuer = _make_issuer(session, "Phone Bank", ["phone bank"])
+    issuer.learned_terms = '["800-555-0100"]'
+    for printed in ("1-800-555-0100", "800-555-0100"):
+        path = tmp_path / f"{printed}.pdf"
+        _build_statement_pdf(path, [f"Customer service {printed}", "Statement Period: 01/01/2026"])
+        doc = _extract(path)
+        assert issuer_match.match_issuer(session, doc, locate_table_bands(doc)) == issuer.id
+
+
+def test_nothing_is_learned_without_a_table_band() -> None:
+    page = PageText(1, "visit www.realbank.com", (), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+    assert issuer_match.learnable_page_one_text(doc, ()) == ""
+    assert issuer_match.non_table_page_one_text(doc, ())  # matching still falls back
+
+
+def test_a_short_term_does_not_match_across_a_word_split() -> None:
+    def hit(term: str, text: str) -> int:
+        spaced, compact = issuer_match._normalize(text)
+        t_spaced, t_compact = issuer_match._normalize(term)
+        return issuer_match._term_matches(
+            t_spaced, t_compact, spaced, compact, issuer_match._boundaries(spaced)
+        )
+
+    assert hit("chase", "PUR CH ASE") == 0
+    assert hit("chase", "PUR CHASE") == 5
+    assert hit("jp morgan chase", "JPMorgan Chase") > 0
+    assert hit("bankofamerica", "Bank of America") > 0
+
+
+def test_clean_terms_strips_dedupes_and_caps() -> None:
+    cleaned = issuer_match.clean_terms([" a ", "A", "", "  ", "b", *[f"t{i}" for i in range(20)]])
+    assert cleaned[:2] == ["a", "b"]
+    assert len(cleaned) == issuer_match.MAX_LEARNED_TERMS

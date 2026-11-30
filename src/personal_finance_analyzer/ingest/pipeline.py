@@ -84,7 +84,7 @@ from personal_finance_analyzer.ingest.dedupe import (
     compute_occurrence_indices,
 )
 from personal_finance_analyzer.ingest.extract import extract, sha256_file
-from personal_finance_analyzer.ingest.layout import locate_table_bands
+from personal_finance_analyzer.ingest.layout import TableBand, locate_table_bands
 from personal_finance_analyzer.ingest.layout_spec import build_parser_for_row, resolve_spec
 from personal_finance_analyzer.ingest.normalize import normalize
 from personal_finance_analyzer.ingest.pages import dump_pages, load_pages, validate_pages
@@ -751,7 +751,8 @@ def confirm_import(
     full_doc = extract(path)
     doc = _apply_page_selection(statement, full_doc, pages)
     remember_as_auto = parser_id == AUTO_EXTRACTOR_ID
-    detected_issuer_id = _detect_issuer_quietly(session, full_doc)
+    bands = _bands_quietly(full_doc)
+    detected_issuer_id = _detect_issuer_quietly(session, full_doc, bands)
     if remember_as_auto:
         parser_id, layout_spec_id = resolve_auto(session, doc, issuer_id)
     parser = _resolve_parser(
@@ -782,19 +783,35 @@ def confirm_import(
         remember_as_auto=remember_as_auto,
     )
     if detected_issuer_id != issuer_id:
-        _learn_issuer_correction(session, issuer_id, full_doc)
+        _learn_issuer_correction(session, issuer_id, full_doc, bands)
     _finish_pdf(session, statement, path, settings, in_place=keep_in_place)
     return result
 
 
-def _detect_issuer_quietly(session: Session, doc: ExtractedDoc) -> int | None:
+def _bands_quietly(doc: ExtractedDoc) -> tuple[TableBand, ...] | None:
     try:
-        return issuer_match.match_issuer(session, doc, locate_table_bands(doc))
+        return locate_table_bands(doc)
+    except Exception:  # advisory only; a layout failure must not fail an import
+        return None
+
+
+def _detect_issuer_quietly(
+    session: Session, doc: ExtractedDoc, bands: Sequence[TableBand] | None
+) -> int | None:
+    if bands is None:
+        return None
+    try:
+        return issuer_match.match_issuer(session, doc, bands)
     except Exception:  # detection is advisory here; never fail an import over it
         return None
 
 
-def _learn_issuer_correction(session: Session, issuer_id: int, doc: ExtractedDoc) -> None:
+def _learn_issuer_correction(
+    session: Session,
+    issuer_id: int,
+    doc: ExtractedDoc,
+    bands: Sequence[TableBand] | None = None,
+) -> None:
     """The user's issuer differs from what detection would have chosen: teach that issuer this
     statement's distinctive identifiers so the next one of its bank is recognized (and keep the
     choice from being outvoted by a generic term of another issuer). Best effort, never raises."""
@@ -802,7 +819,9 @@ def _learn_issuer_correction(session: Session, issuer_id: int, doc: ExtractedDoc
         issuer = session.get(Issuer, issuer_id)
         if issuer is None or issuer.slug == "unknown":
             return
-        text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+        if bands is None:
+            bands = locate_table_bands(doc)
+        text = issuer_match.learnable_page_one_text(doc, bands)
         if issuer_match.learn_from_text(session, issuer, text):
             session.commit()
     except Exception:
@@ -813,8 +832,8 @@ def learn_issuer_correction_for_statement(
     session: Session, statement_id: int, issuer_id: int
 ) -> bool:
     """`PATCH /statements` "change bank": teach ``issuer_id`` the identifiers of the statement's
-    kept PDF. Returns whether any term was learned; a statement without a PDF learns nothing.
-    Does not commit."""
+    kept PDF, but only when detection would not already have chosen that issuer. Returns whether
+    any term was learned; a statement without a PDF learns nothing. Does not commit."""
     statement = session.get(Statement, statement_id)
     issuer = session.get(Issuer, issuer_id)
     if statement is None or issuer is None or issuer.slug == "unknown":
@@ -824,7 +843,10 @@ def learn_issuer_correction_for_statement(
         return False
     try:
         doc = extract(path)
-        text = issuer_match.non_table_page_one_text(doc, locate_table_bands(doc))
+        bands = locate_table_bands(doc)
+        if _detect_issuer_quietly(session, doc, bands) == issuer_id:
+            return False
+        text = issuer_match.learnable_page_one_text(doc, bands)
         return bool(issuer_match.learn_from_text(session, issuer, text))
     except Exception:
         logger.warning("could not learn issuer terms for issuer %s", issuer_id, exc_info=True)
