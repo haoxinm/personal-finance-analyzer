@@ -89,6 +89,7 @@ def test_patch_category_calls_apply_user_correction(
         subcategory_key: str,
         kind: str | None,
         create_rule: bool,
+        learning: object = None,
     ) -> None:
         calls.append(
             {

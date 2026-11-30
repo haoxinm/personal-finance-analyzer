@@ -528,6 +528,7 @@ def classify(
             cfg=settings.llm,
             group_id=str(uuid.uuid4()),
             progress_cb=progress_cb,
+            learning=settings.classify,
         )
 
     typer.echo(

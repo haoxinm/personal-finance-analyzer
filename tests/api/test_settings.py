@@ -357,3 +357,59 @@ def test_disabling_the_llm_clears_the_tax_fallback_opt_in(client: TestClient) ->
         "tax_llm_fallback"
     ]
     assert client.put("/api/settings", json=body).json()["ingest"]["tax_llm_fallback"] is False
+
+
+def test_classify_settings_default_round_trip_and_survive_a_save(client: TestClient) -> None:
+    from personal_finance_analyzer.config import load_file_settings
+
+    body = client.get("/api/settings").json()
+    assert body["classify"] == {
+        "learn_from_corrections": True,
+        "learn_min_support": 2,
+        "learn_token_fallback": False,
+    }
+    body["classify"] = {
+        "learn_from_corrections": False,
+        "learn_min_support": 4,
+        "learn_token_fallback": True,
+    }
+    response = client.put("/api/settings", json=body)
+    assert response.status_code == 200
+    assert response.json()["classify"] == body["classify"]
+    saved = load_file_settings().classify
+    assert (saved.learn_from_corrections, saved.learn_min_support, saved.learn_token_fallback) == (
+        False,
+        4,
+        True,
+    )
+    assert "[classify]" in config_module.config_path().read_text()
+
+
+def test_an_older_client_without_classify_keeps_the_saved_values(client: TestClient) -> None:
+    from personal_finance_analyzer.config import load_file_settings
+
+    body = client.get("/api/settings").json()
+    body["classify"]["learn_min_support"] = 5
+    assert client.put("/api/settings", json=body).status_code == 200
+    del body["classify"]
+    assert client.put("/api/settings", json=body).status_code == 200
+    assert load_file_settings().classify.learn_min_support == 5
+
+
+def test_classify_min_support_must_be_positive(client: TestClient) -> None:
+    body = client.get("/api/settings").json()
+    body["classify"]["learn_min_support"] = 0
+    assert client.put("/api/settings", json=body).status_code == 422
+
+
+def test_classify_env_override_is_listed_and_not_written(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from personal_finance_analyzer.config import load_file_settings
+
+    monkeypatch.setenv("PFA_CLASSIFY__LEARN_FROM_CORRECTIONS", "false")
+    body = client.get("/api/settings").json()
+    assert body["classify"]["learn_from_corrections"] is False
+    assert "classify.learn_from_corrections" in body["env_overrides"]
+    assert client.put("/api/settings", json=body).status_code == 200
+    assert load_file_settings().classify.learn_from_corrections is True

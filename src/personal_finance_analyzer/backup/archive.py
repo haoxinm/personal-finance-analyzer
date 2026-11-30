@@ -811,6 +811,7 @@ _USER_DATA_TABLES = (
     "forecast_presets",
     "tax_profiles",
     "template_names",
+    "category_corrections",
 )
 
 #: Per-user columns that hold the user's own choices (a saved dashboard layout) rather than a seed.

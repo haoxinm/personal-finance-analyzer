@@ -253,6 +253,7 @@ def _classify(ctx: Context, transaction_ids: tuple[int, ...]) -> list[str]:
             cfg=settings.llm,
             group_id=str(uuid.uuid4()),
             progress_cb=lambda _done, _total, _cost: None,
+            learning=settings.classify,
         )
     except Exception as exc:
         logger.warning("classifying a folder import failed: %s", type(exc).__name__)
