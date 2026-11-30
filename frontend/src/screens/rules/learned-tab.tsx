@@ -44,6 +44,8 @@ function LearningSettings() {
   const data = settings.data;
   const classify = data?.classify ?? DEFAULT_CLASSIFY;
   const [minSupport, setMinSupport] = React.useState(String(classify.learn_min_support));
+  // Last value sent: Enter then blur would otherwise PUT the same number twice.
+  const lastCommitted = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     setMinSupport(String(classify.learn_min_support));
@@ -57,12 +59,14 @@ function LearningSettings() {
     update.mutate(
       { ...data, classify: { ...classify, ...patch } },
       {
-        onError: (err) =>
+        onError: (err) => {
+          lastCommitted.current = null;
           toast({
             title: "Could not save settings",
             description: err instanceof Error ? err.message : String(err),
             variant: "destructive",
-          }),
+          });
+        },
       },
     );
   }
@@ -73,7 +77,9 @@ function LearningSettings() {
       setMinSupport(String(classify.learn_min_support));
       return;
     }
-    if (n !== classify.learn_min_support) save({ learn_min_support: n });
+    if (update.isPending || n === lastCommitted.current || n === classify.learn_min_support) return;
+    lastCommitted.current = n;
+    save({ learn_min_support: n });
   }
 
   const disabled = update.isPending;

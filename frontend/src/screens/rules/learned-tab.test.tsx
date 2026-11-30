@@ -176,4 +176,25 @@ describe("LearnedTab", () => {
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[1]).toMatchObject({ classify: { learn_min_support: 3 } });
   });
+
+  it("sends the min-support PUT once when Enter is followed by blur", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    setMockHandlers({
+      "GET /taxonomy": () => TAXONOMY,
+      "GET /settings": () => SETTINGS,
+      "GET /learned": () => [],
+      "PUT /settings": async (req) => {
+        const body = (await req.json()) as Record<string, unknown>;
+        bodies.push(body);
+        return body;
+      },
+    });
+    render_();
+    const input = await screen.findByLabelText("Minimum days of corrections");
+    await userEvent.clear(input);
+    await userEvent.type(input, "4{Enter}");
+    await userEvent.tab();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(bodies).toHaveLength(1);
+  });
 });

@@ -16,22 +16,9 @@ import {
   type Category,
   type Subcategory,
 } from "./taxonomy-hooks";
+import { protectedReason } from "./taxonomy-utils";
 
 const SELECT_CLASS = "h-8 rounded-md border border-input bg-transparent px-2 text-xs shadow-sm";
-
-/** Why a protected row cannot be archived, merged or moved. */
-export function protectedReason(categoryKey: string, subKey?: string): string {
-  if (categoryKey === "others" && subKey === "payments_transfers") {
-    return "Locked: used by the app to file payments and transfers. You can still rename it.";
-  }
-  if (categoryKey === "others" && subKey === "uncategorized") {
-    return "Locked: used by the app to file transactions that have no category yet. You can still rename it.";
-  }
-  if (categoryKey === "online_shopping") {
-    return "Locked: managed by the app; its subcategories appear as stores are seen and are approved or merged here. You can still rename it.";
-  }
-  return "Locked: used by the app to file uncategorized and payments/transfers rows. You can still rename it.";
-}
 
 function LockIcon({ reason }: { reason: string }) {
   return (
@@ -41,6 +28,15 @@ function LockIcon({ reason }: { reason: string }) {
         <path d="M8 11V8a4 4 0 0 1 8 0v3" />
       </svg>
     </span>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
   );
 }
 
@@ -58,6 +54,21 @@ function InlineName({
   const [draft, setDraft] = React.useState(name);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const renameRef = React.useRef<HTMLButtonElement>(null);
+  const refocusRename = React.useRef(false);
+
+  // The Rename button is unmounted while editing; hand focus back to it when it returns.
+  React.useEffect(() => {
+    if (!editing && refocusRename.current) {
+      refocusRename.current = false;
+      renameRef.current?.focus();
+    }
+  }, [editing]);
+
+  function stop() {
+    refocusRename.current = true;
+    setEditing(false);
+  }
 
   function start() {
     setDraft(name);
@@ -72,14 +83,14 @@ function InlineName({
       return;
     }
     if (trimmed === name) {
-      setEditing(false);
+      stop();
       return;
     }
     setSaving(true);
     onSave(trimmed, {
       onSuccess: () => {
         setSaving(false);
-        setEditing(false);
+        stop();
       },
       onError: (e) => {
         setSaving(false);
@@ -90,12 +101,21 @@ function InlineName({
 
   if (!editing) {
     return (
-      <>
+      <span className="group inline-flex items-center gap-1">
         <span className={className}>{name}</span>
-        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" aria-label={`Rename ${name}`} onClick={start}>
-          Rename
+        <Button
+          ref={renameRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Rename"
+          className="h-6 w-6 p-0 opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+          aria-label={`Rename ${name}`}
+          onClick={start}
+        >
+          <PencilIcon />
         </Button>
-      </>
+      </span>
     );
   }
   return (
@@ -113,7 +133,7 @@ function InlineName({
             save();
           } else if (e.key === "Escape") {
             e.stopPropagation();
-            setEditing(false);
+            stop();
           }
         }}
       />
@@ -126,15 +146,27 @@ function InlineName({
   );
 }
 
+/** `merged_into` is a subcategory id (or key); show its name, or something readable if it is not loaded. */
+function mergedIntoLabel(mergedInto: string, categories: Category[]): string {
+  for (const cat of categories) {
+    for (const sub of cat.subcategories) {
+      if (String(sub.id) === mergedInto || sub.key === mergedInto) return sub.name;
+    }
+  }
+  return /^\d+$/.test(mergedInto) ? "another subcategory" : mergedInto;
+}
+
 function SubcategoryRow({
   category,
   subcategory,
   mergeTargets,
   moveTargets,
+  allCategories,
   onArchive,
 }: {
   category: Category;
   subcategory: Subcategory;
+  allCategories: Category[];
   mergeTargets: Array<{ id: number; key: string; name: string }>;
   moveTargets: Category[];
   onArchive: (sub: Subcategory) => void;
@@ -210,7 +242,7 @@ function SubcategoryRow({
         {archived ? <Badge variant="outline">Archived</Badge> : null}
         {subcategory.pending ? <Badge variant="secondary">pending approval</Badge> : null}
         {subcategory.merged_into ? (
-          <Badge variant="outline">merged into {subcategory.merged_into}</Badge>
+          <Badge variant="outline">merged into {mergedIntoLabel(subcategory.merged_into, allCategories)}</Badge>
         ) : null}
         {editable && !pendingOnly ? (
           <span className="ml-auto flex items-center gap-2" title={isProtected ? reason : undefined}>
@@ -442,6 +474,7 @@ export function CategoryCard({
               subcategory={sub}
               mergeTargets={mergeTargets}
               moveTargets={moveTargets}
+              allCategories={allCategories}
               onArchive={(s) => onArchiveSub(category, s)}
             />
           ))

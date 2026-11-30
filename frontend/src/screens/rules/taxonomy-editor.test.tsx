@@ -257,4 +257,79 @@ describe("TaxonomyTab editor", () => {
     await userEvent.click(screen.getByLabelText("Show archived"));
     await waitFor(() => expect(calls.some((c) => c.search.includes("include_archived=true"))).toBe(true));
   });
+  it("builds each reorder from the latest order, not stale data, on rapid clicks", async () => {
+    let order = TAXONOMY.map((c) => c.key);
+    const reorderBodies: string[][] = [];
+    setUp({
+      "GET /taxonomy": () => order.map((k) => TAXONOMY.find((c) => c.key === k)),
+      "POST /taxonomy/categories/reorder": async (req) => {
+        const { keys } = (await req.json()) as { keys: string[] };
+        reorderBodies.push(keys);
+        await new Promise((r) => setTimeout(r, 300));
+        order = keys;
+        return [];
+      },
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Move Travel up" }));
+    // A second click while the first is in flight is ignored (buttons are disabled).
+    await userEvent.click(screen.getByRole("button", { name: "Move Others up" }));
+    expect(reorderBodies).toEqual([["travel", "food", "others"]]);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move Others up" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Move Others up" }));
+    await waitFor(() => expect(reorderBodies).toHaveLength(2));
+    expect(reorderBodies[1]).toEqual(["travel", "others", "food"]);
+  });
+
+  it("returns focus to the Rename button after Enter and Escape", async () => {
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByRole("button", { name: "Rename Food" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename Food" }));
+    await userEvent.type(screen.getByLabelText("New name for Food"), "{Escape}");
+    expect(screen.getByRole("button", { name: "Rename Food" })).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename Food" }));
+    const input = screen.getByLabelText("New name for Food");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Eating{Enter}");
+    await waitFor(() => expect(screen.queryByLabelText("New name for Food")).not.toBeInTheDocument());
+    expect(document.activeElement).toHaveAttribute("aria-label", expect.stringMatching(/^Rename /));
+  });
+
+  it("moves focus to Add category after a dialog action succeeds", async () => {
+    setUp();
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByText("Dining");
+
+    await userEvent.click(screen.getByRole("button", { name: "Archive Dining" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(/not used by any transaction/);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Archive subcategory" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Add category" })).toHaveFocus();
+  });
+
+  it("names the target of a merged subcategory instead of showing its id", async () => {
+    setUp({
+      "GET /taxonomy": () => [
+        {
+          ...TAXONOMY[0],
+          subcategories: [
+            { id: 1, key: "groceries", name: "Groceries", pending: false },
+            { id: 2, key: "club", name: "Club", pending: true, merged_into: "1" },
+            { id: 5, key: "x", name: "X", pending: true, merged_into: "99" },
+          ],
+        },
+      ],
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+
+    expect(await screen.findByText("merged into Groceries")).toBeInTheDocument();
+    expect(screen.getByText("merged into another subcategory")).toBeInTheDocument();
+  });
 });

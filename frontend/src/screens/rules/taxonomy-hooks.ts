@@ -19,10 +19,10 @@ const DEPENDENT_KEYS = [
   ["learned"],
 ] as const;
 
-function invalidateTaxonomyDependents(queryClient: QueryClient): void {
-  for (const queryKey of DEPENDENT_KEYS) {
-    void queryClient.invalidateQueries({ queryKey });
-  }
+function invalidateTaxonomyDependents(queryClient: QueryClient): Promise<void> {
+  return Promise.all(DEPENDENT_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey }))).then(
+    () => undefined,
+  );
 }
 
 /** The taxonomy for the editor; `includeArchived` is part of the key, under the `["taxonomy"]` prefix. */
@@ -64,7 +64,9 @@ export function useCreateCategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -79,7 +81,9 @@ export function useUpdateCategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -93,8 +97,23 @@ export function useReorderCategories() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: (_data, keys) => {
+      // Show the new order immediately so a quick second move builds on it, not on stale data.
+      queryClient.setQueriesData<Category[]>({ queryKey: ["taxonomy"] }, (old) =>
+        Array.isArray(old) ? applyOrder(old, keys) : old,
+      );
+      // Returned so `isPending` lasts until the refetch lands.
+      return invalidateTaxonomyDependents(queryClient);
+    },
   });
+}
+
+/** Re-slot the categories named in `keys` into that order, leaving every other category in place. */
+function applyOrder(categories: Category[], keys: string[]): Category[] {
+  const byKey = new Map(categories.map((c) => [c.key, c]));
+  const ordered = keys.map((k) => byKey.get(k)).filter((c): c is Category => c !== undefined);
+  const queue = [...ordered];
+  return categories.map((c) => (keys.includes(c.key) ? (queue.shift() ?? c) : c));
 }
 
 export function useArchiveCategory() {
@@ -118,7 +137,9 @@ export function useArchiveCategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -133,7 +154,9 @@ export function useMergeCategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -148,7 +171,9 @@ export function useCreateSubcategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -172,7 +197,9 @@ export function useUpdateSubcategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
@@ -186,7 +213,9 @@ export function useArchiveSubcategory() {
       throwIfError(error);
       return data;
     },
-    onSuccess: () => invalidateTaxonomyDependents(queryClient),
+    onSuccess: () => {
+      void invalidateTaxonomyDependents(queryClient);
+    },
   });
 }
 
