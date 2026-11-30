@@ -532,8 +532,9 @@ def patch_statement(
                 session, statement_id, user_id=target_user, account_id=target.id
             )
             statement.issuer_id = body.issuer_id
-        # A manual correction is remembered: the issuer learns this statement's identifiers.
-        gateway.learn_issuer_correction(session, statement_id, body.issuer_id)
+            # A manual correction is remembered: the issuer learns this statement's identifiers
+            # (a no-op when detection already picks it; a period-only edit never re-extracts).
+            gateway.learn_issuer_correction(session, statement_id, body.issuer_id)
     elif body.user_id is not None:
         if session.get(User, body.user_id) is None:
             raise HTTPException(status_code=404, detail="user not found")

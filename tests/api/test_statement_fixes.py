@@ -354,3 +354,30 @@ def test_flip_sign_is_applied_by_the_pipeline_before_the_total_is_stored(
     statement = statement_of(session, statement_id)
     assert statement.parsed_total_minor == 8743 and statement.flip_sign is True
     assert result.reconciliation_delta_minor == 0
+
+
+def test_period_only_edit_with_unchanged_issuer_does_not_learn(
+    client: TestClient, session: Session, tmp_path: Path, monkeypatch: object
+) -> None:
+    from personal_finance_analyzer.api.services import gateway
+
+    statement_id, _, issuer, _ = import_card(session, tmp_path, "learn")
+    calls: list[int] = []
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        gateway, "learn_issuer_correction", lambda *a, **k: calls.append(1) or False
+    )
+    response = client.patch(
+        f"/api/statements/{statement_id}",
+        json={"issuer_id": issuer.id, "period_start": "2026-01-02", "period_end": "2026-01-30"},
+    )
+    assert response.status_code == 200, response.text
+    assert calls == []
+
+    other = Issuer(name="Other Bank", slug="other-bank")
+    session.add(other)
+    session.commit()
+    assert (
+        client.patch(f"/api/statements/{statement_id}", json={"issuer_id": other.id}).status_code
+        == 200
+    )
+    assert calls == [1]

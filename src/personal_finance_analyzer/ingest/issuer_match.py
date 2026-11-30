@@ -57,6 +57,24 @@ _DOMAIN_RE = re.compile(
 _PHONE_RE = re.compile(r"(?<![\d])(?:1[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?![\d])")
 
 
+#: A single-word term shorter than this only matches within one printed word.
+_MIN_SPLIT_SPAN = 8
+
+#: Domains that belong to other parties (payment networks and processors, mail providers, big
+#: merchants and platforms) and so never identify the issuer of a statement that mentions them.
+GENERIC_DOMAINS = frozenset(
+    {
+        "mastercard", "visa", "americanexpress", "amex", "paypal", "venmo", "zellepay",
+        "zelle", "cashapp", "stripe", "squareup", "applepay", "googlepay", "gmail", "googlemail",
+        "yahoo", "outlook", "hotmail", "live", "msn", "aol", "icloud", "protonmail", "proton",
+        "comcast", "verizon", "amazon", "apple", "google", "microsoft", "facebook", "netflix",
+        "walmart", "target", "ebay", "paypalobjects", "adobe", "linkedin", "twitter", "instagram",
+        "youtube", "irs", "usps", "fico", "experian", "equifax", "transunion", "annualcreditreport",
+        "consumerfinance", "fdic", "example",
+    }
+)  # fmt: skip
+
+
 def _normalize(text: str) -> tuple[str, str]:
     """Return ``(spaced, compact)``: casefolded, punctuation-stripped, whitespace-collapsed, and
     that same result again with every space removed."""
@@ -112,9 +130,15 @@ def _term_matches(
         starts, ends = bounds
         at = compact_text.find(term_compact)
         while at != -1:
-            if at in starts and at + len(term_compact) in ends:
-                best = len(term_compact)
-                break
+            end = at + len(term_compact)
+            if at in starts and end in ends:
+                spans = sum(1 for st in starts if at <= st < end)
+                # A short single-word term (``chase``) must not be assembled from fragments of
+                # a split word (``CH ASE``); a long one (a domain, ``bankofamerica``) may span
+                # the words of the printed name.
+                if spans == 1 or " " in term_spaced or len(term_compact) >= _MIN_SPLIT_SPAN:
+                    best = len(term_compact)
+                    break
             at = compact_text.find(term_compact, at + 1)
     return best
 
@@ -163,6 +187,18 @@ def issuer_learned_terms(issuer: Issuer) -> list[str]:
     return _json_list(issuer.learned_terms)
 
 
+def clean_terms(terms: Sequence[str], *, limit: int = MAX_LEARNED_TERMS) -> list[str]:
+    """Strip, drop empties, dedupe case-insensitively (first spelling wins) and cap at ``limit``."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for term in terms:
+        cleaned = term.strip()
+        if cleaned and cleaned.casefold() not in seen:
+            seen.add(cleaned.casefold())
+            out.append(cleaned)
+    return out[:limit]
+
+
 def _issuer_score(
     issuer: Issuer,
     spaced_text: str,
@@ -187,17 +223,47 @@ def _issuer_score(
     return best, count
 
 
+def learnable_page_one_text(doc: ExtractedDoc, table_bands: Sequence[TableBand]) -> str:
+    """Page 1's non-table text for learning, or ``""`` when no table band was located anywhere in
+    the document: the statement's table was not recognised, so page 1 may be full of transaction
+    text, and the identifiers of other parties in it (payment networks, processors) must never be
+    taught to an issuer. (A table on a later page leaves page 1 a summary page: safe to learn.)"""
+    if not table_bands:
+        return ""
+    return non_table_page_one_text(doc, table_bands)
+
+
+def _canonical_phone(raw: str) -> str | None:
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        return None
+    return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
+
+
+def _is_email_part(text: str, start: int) -> bool:
+    """Does the whitespace-delimited token containing offset ``start`` contain an ``@`` before it?"""
+    token_start = max(text.rfind(" ", 0, start), text.rfind("\n", 0, start)) + 1
+    return "@" in text[token_start:start]
+
+
 def derive_learned_terms(text: str) -> list[str]:
     """Distinctive identifiers in a statement's page-1 non-table ``text``: web domains
-    (``www.bankofamerica.com`` -> ``bankofamerica``) and phone numbers. These identify the
-    issuer far better than generic words, and survive a user typing a short nickname as the
-    issuer's only term."""
+    (``www.bankofamerica.com`` -> ``bankofamerica``) and phone numbers (``800-555-0100``, the
+    country code dropped). Generic domains (`GENERIC_DOMAINS`) and the domain of an email address
+    are skipped: they belong to other parties. These identify the issuer far better than generic
+    words, and survive a user typing a short nickname as the issuer's only term."""
     lowered = text.casefold()
     found: list[str] = []
     for match in _DOMAIN_RE.finditer(lowered):
+        if match.group(1) in GENERIC_DOMAINS or _is_email_part(lowered, match.start()):
+            continue
         found.append(match.group(1))
     for match in _PHONE_RE.finditer(lowered):
-        found.append(match.group(0))
+        phone = _canonical_phone(match.group(0))
+        if phone is not None:
+            found.append(phone)
     unique: dict[str, str] = {}
     for term in found:
         unique.setdefault(_normalize(term)[1], term)

@@ -38,6 +38,7 @@ from personal_finance_analyzer.db.models import (
     User,
     utcnow_iso,
 )
+from personal_finance_analyzer.ingest.issuer_match import clean_terms
 
 # --- Users -----------------------------------------------------------------------------------------
 
@@ -889,7 +890,7 @@ def update_issuer(
     if match_terms is not None:
         issuer.match_terms = json.dumps(match_terms)
     if learned_terms is not None:
-        issuer.learned_terms = json.dumps(learned_terms)
+        issuer.learned_terms = json.dumps(clean_terms(learned_terms))
     if clear_default:
         issuer.default_spec_id = None
         issuer.default_parser_id = None

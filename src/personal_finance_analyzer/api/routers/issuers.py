@@ -12,6 +12,7 @@ from personal_finance_analyzer.api import schemas
 from personal_finance_analyzer.api.deps import SessionDep
 from personal_finance_analyzer.api.services import crud, gateway, issuer_preview
 from personal_finance_analyzer.db.models import Issuer as IssuerModel
+from personal_finance_analyzer.ingest.issuer_match import issuer_learned_terms
 
 router = APIRouter(tags=["issuers"])
 
@@ -37,7 +38,7 @@ def _issuer_schema(issuer: IssuerModel) -> schemas.Issuer:
         name=issuer.name,
         slug=issuer.slug,
         match_terms=json.loads(issuer.match_terms),
-        learned_terms=json.loads(issuer.learned_terms),
+        learned_terms=issuer_learned_terms(issuer),
         default_spec_id=issuer.default_spec_id,
         default_parser_id=issuer.default_parser_id,
     )
