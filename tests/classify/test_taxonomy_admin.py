@@ -283,7 +283,6 @@ def test_remap_helper_is_noop_for_same_sub_and_counts_rows(session: Session) -> 
 
 def test_cascade_merge_subcategory_uses_the_remap_helper(session: Session) -> None:
     from personal_finance_analyzer.classify import cascade
-    from personal_finance_analyzer.core.errors import ConfigError
 
     txn, sub_id, _ = _seed_usage(session, "fuel", "gasoline")
     target = _sub(session, "fuel", "ev_charging")
@@ -291,11 +290,11 @@ def test_cascade_merge_subcategory_uses_the_remap_helper(session: Session) -> No
     session.refresh(txn)
     assert txn.subcategory_id == target.id
     assert _sub(session, "fuel", "gasoline").status == "merged"
-    with pytest.raises(ConfigError):  # protected sources cannot be merged away
+    with pytest.raises(admin.TaxonomyProtected):  # protected sources cannot be merged away
         cascade.merge_subcategory(
             session, _sub(session, "others", "uncategorized").id, into_id=target.id
         )
-    with pytest.raises(ConfigError):  # merged target
+    with pytest.raises(admin.TaxonomyInvalid):  # merged target
         cascade.merge_subcategory(session, target.id, into_id=sub_id)
 
 
@@ -397,3 +396,136 @@ def test_learned_correction_follows_a_subcategory_move(session: Session) -> None
     admin.update_subcategory(session, sub_id, category_key="maintenance")
     session.refresh(event)
     assert event.category_id == _cat(session, "maintenance").id
+
+
+def _pending_dynamic(session: Session, key: str, status: str = "pending_approval") -> Subcategory:
+    shop = _cat(session, "online_shopping")
+    sub = Subcategory(category_id=shop.id, key=key, label=key, is_dynamic=True, status=status)
+    session.add(sub)
+    session.flush()
+    return sub
+
+
+def test_approve_requires_pending_status(session: Session) -> None:
+    from personal_finance_analyzer.classify import cascade
+
+    _txn, sub_id, _ = _seed_usage(session, "utilities", "trash")
+    admin.update_subcategory(session, sub_id, category_key="maintenance")
+    tomb = _sub(session, "utilities", "trash")
+    assert tomb.status == "merged"
+    with pytest.raises(admin.TaxonomyConflict):
+        cascade.approve_subcategory(session, tomb.id)
+    assert tomb.status == "merged"
+    archived = admin.create_subcategory(session, "travel", "Spare")
+    admin.archive_subcategory(session, archived.id)
+    with pytest.raises(admin.TaxonomyConflict):
+        cascade.approve_subcategory(session, archived.id)
+    assert archived.status == "archived"
+    with pytest.raises(admin.TaxonomyNotFound):
+        cascade.approve_subcategory(session, 999_999)
+    pending = _pending_dynamic(session, "shop_a")
+    cascade.approve_subcategory(session, pending.id)
+    assert pending.status == "active"
+
+
+def test_legacy_merge_enforces_admin_guards(session: Session) -> None:
+    from personal_finance_analyzer.classify import cascade
+
+    solo = admin.create_category(session, "Solo3")
+    only = _sub(session, solo.key, "general")
+    target = _sub(session, "fuel", "gasoline")
+    with pytest.raises(admin.TaxonomyConflict):  # last live subcategory of its category
+        cascade.merge_subcategory(session, only.id, into_id=target.id)
+    assert only.status == "active"
+    # tombstone as source
+    _txn, sub_id, _ = _seed_usage(session, "utilities", "trash")
+    admin.update_subcategory(session, sub_id, category_key="maintenance")
+    tomb = _sub(session, "utilities", "trash")
+    with pytest.raises(admin.TaxonomyConflict):
+        cascade.merge_subcategory(session, tomb.id, into_id=target.id)
+    # target whose category is archived
+    gone = admin.create_category(session, "Gone2", ["A", "B"])
+    gone_sub = _sub(session, gone.key, "a")
+    gone_b = _sub(session, gone.key, "b")
+    admin.archive_category(
+        session, gone.key, reassign_category="fuel", reassign_subcategory="gasoline"
+    )
+    spare = admin.create_subcategory(session, "fuel", "Spare Fuel")
+    with pytest.raises(admin.TaxonomyInvalid):
+        cascade.merge_subcategory(session, spare.id, into_id=gone_sub.id)
+    assert gone_b.status != "active"
+
+
+def test_resolve_pair_follows_chained_category_merges(session: Session) -> None:
+    a = admin.create_category(session, "Chain A", ["Xx"])
+    b = admin.create_category(session, "Chain B", ["Yy"])
+    c = admin.create_category(session, "Chain C", ["Zz"])
+    admin.merge_category(session, a.key, b.key)
+    admin.merge_category(session, b.key, c.key)
+    resolved = taxonomy.resolve_pair(session, a.key, "xx")
+    assert resolved is not None and resolved[0].key == c.key and resolved[1].key == "xx"
+    resolved = taxonomy.resolve_pair(session, b.key, "yy")
+    assert resolved is not None and resolved[0].key == c.key
+    assert taxonomy.resolve_pair(session, a.key, "nope") is None
+
+
+def test_resolve_pair_category_cycle_is_capped(session: Session) -> None:
+    a = admin.create_category(session, "Loop A", ["Xx"])
+    b = admin.create_category(session, "Loop B", ["Yy"])
+    a.status, a.merged_into = "merged", b.id
+    b.status, b.merged_into = "merged", a.id
+    session.flush()
+    assert taxonomy.resolve_pair(session, a.key, "zz") is None
+
+
+def test_a_moved_subcategory_can_move_back(session: Session) -> None:
+    txn, sub_id, rule_id = _seed_usage(session, "utilities", "trash")
+    admin.update_subcategory(session, sub_id, category_key="maintenance")
+    admin.update_subcategory(session, sub_id, category_key="utilities")
+    back = session.get(Subcategory, sub_id)
+    assert back is not None and back.category_id == _cat(session, "utilities").id
+    session.refresh(txn)
+    assert txn.category_id == _cat(session, "utilities").id
+    rule = session.get(Rule, rule_id)
+    assert rule is not None and rule.category_id == _cat(session, "utilities").id
+    resolved = taxonomy.resolve_pair(session, "utilities", "trash")
+    assert resolved is not None and resolved[1].id == sub_id and resolved[0].key == "utilities"
+    # the old home (maintenance) now holds the tombstone; the pair still resolves
+    resolved = taxonomy.resolve_pair(session, "maintenance", "trash")
+    assert resolved is not None and resolved[1].id == sub_id
+    assert taxonomy.load_snapshot(session).has_pair("utilities", "trash")
+    # and it can bounce again
+    admin.update_subcategory(session, sub_id, category_key="maintenance")
+    resolved = taxonomy.resolve_pair(session, "utilities", "trash")
+    assert resolved is not None and resolved[0].key == "maintenance"
+
+
+def test_learned_target_follows_archived_with_target_and_dead_ends(session: Session) -> None:
+    from personal_finance_analyzer.classify import cascade
+    from personal_finance_analyzer.classify.learning import LearnedMatch
+
+    def match(sub: Subcategory) -> LearnedMatch:
+        return LearnedMatch(
+            merchant_key="m",
+            category_id=sub.category_id,
+            subcategory_id=sub.id,
+            votes=2,
+            transactions=2,
+            total_votes=2,
+            share=1.0,
+            confidence=0.9,
+            last_seen="2026-01-01T00:00:00+00:00",
+            user_id=1,
+            active=True,
+        )
+
+    target = _sub(session, "fuel", "ev_charging")
+    gas = _sub(session, "fuel", "gasoline")
+    admin.archive_subcategory(session, gas.id, reassign_to_id=target.id)
+    assert gas.status == "archived"
+    resolved = cascade.learned_target(session, match(gas))
+    assert resolved is not None and resolved[1].id == target.id
+    # archived without a target: no learned target
+    spare = admin.create_subcategory(session, "travel", "Spare Learned")
+    admin.archive_subcategory(session, spare.id)
+    assert cascade.learned_target(session, match(spare)) is None

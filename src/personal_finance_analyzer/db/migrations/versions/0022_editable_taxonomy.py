@@ -14,14 +14,21 @@ Existing rows are backfilled: `others`, `others/uncategorized`, `others/payments
 `sort_order` follows `id`. Plain guarded `ADD COLUMN`s (a fresh database already has the columns:
 `0001_initial` builds the schema from the current models); downgrade uses native `DROP COLUMN`
 like `0014`, except `categories.merged_into` (a foreign key SQLite cannot drop), which stays.
+
+Downgrade is lossy: dropping `categories.status` forgets which categories were archived. The
+surviving `merged_into` column lets a re-upgrade re-derive `status='merged'` for merged
+categories, but archived-without-target categories come back `active`; re-archive them by hand.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+
+_log = logging.getLogger("alembic.runtime.migration")
 
 # revision identifiers, used by Alembic.
 revision: str = "0022_editable_taxonomy"
@@ -51,6 +58,9 @@ def upgrade() -> None:
         if not _has(table, column):
             op.execute(sa.text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
+    # `merged_into` survives a downgrade while `status` does not: re-derive merged categories so
+    # a down->up cycle never resurrects them as active.
+    op.execute(sa.text("UPDATE categories SET status = 'merged' WHERE merged_into IS NOT NULL"))
     op.execute(
         sa.text("UPDATE categories SET protected = 1 WHERE key IN ('others', 'online_shopping')")
     )
@@ -69,6 +79,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _log.warning(
+        "0022 downgrade drops categories.status: archived categories lose that state "
+        "(merged ones are re-derived from merged_into on re-upgrade)"
+    )
     for table, column, _ddl in reversed(_COLUMNS):
         if column == "merged_into":
             # SQLite refuses to DROP a column that carries a FOREIGN KEY, and a table rebuild

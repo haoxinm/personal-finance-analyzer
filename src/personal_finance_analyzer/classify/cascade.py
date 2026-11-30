@@ -76,9 +76,10 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from sqlalchemy import select, update
@@ -1326,54 +1327,30 @@ def approve_subcategory(session: Session, subcategory_id: int) -> None:
     """Flip a `pending_approval` dynamic subcategory to `active` (§2b P2-B). Does not commit.
 
     Raises:
-        ConfigError: no such subcategory.
+        TaxonomyNotFound: no such subcategory.
+        TaxonomyConflict: it is not pending approval (never revives archived/merged rows).
     """
-    subcategory = session.get(Subcategory, subcategory_id)
-    if subcategory is None:
-        raise ConfigError(f"no subcategory with id {subcategory_id}")
-    subcategory.status = "active"
-    session.flush()
+    from personal_finance_analyzer.classify import taxonomy_admin
+
+    taxonomy_admin.approve_subcategory(session, subcategory_id)
 
 
 def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) -> None:
     """Merge `subcategory_id` into `into_id`, atomically (A14). Does not commit.
 
-    Rewrites every `transactions` row, `merchant_map` row, `rules` row and learned correction
-    (`category_corrections`) that references
-    `subcategory_id` to reference `into_id` (and `into_id`'s category) instead, then marks
-    `subcategory_id` as `merged`, recording `merged_into`. Future cache and rule hits resolve
-    straight to `into_id`. A transaction the user edited by hand is *remapped* like any other —
-    it keeps its `classified_by='user'`, `confidence` and `needs_review`, and just follows the
-    category it pointed at into its new home; a merge never resets an edit.
+    Rewrites every `transactions`, `merchant_map`, `rules` and learned-correction row that
+    references `subcategory_id` to reference `into_id` (and its category), then marks
+    `subcategory_id` as `merged`, recording `merged_into`. A transaction the user edited by hand
+    is remapped like any other and keeps its `classified_by`, `confidence` and `needs_review`.
+    All invariants live in `taxonomy_admin.merge_subcategory` (protected, tombstone, last live
+    subcategory, inactive target or target category).
 
     Raises:
-        ConfigError: either id does not exist, `into_id` is not active, or `subcategory_id` is
-        protected.
+        TaxonomyNotFound, TaxonomyInvalid, TaxonomyConflict: see `taxonomy_admin`.
     """
-    source = session.get(Subcategory, subcategory_id)
-    target = session.get(Subcategory, into_id)
-    if source is None:
-        raise ConfigError(f"no subcategory with id {subcategory_id}")
-    if target is None:
-        raise ConfigError(f"no subcategory with id {into_id}")
-    if target.status not in ("active", "pending_approval"):
-        raise ConfigError(
-            f"subcategory {into_id} is {target.status}; merge into an active subcategory instead"
-        )
-    if source.protected:
-        raise ConfigError(f"subcategory {subcategory_id} is protected and cannot be merged")
-    if source.id == target.id:
-        raise ConfigError("cannot merge a subcategory into itself")
+    from personal_finance_analyzer.classify import taxonomy_admin
 
-    # The single remap helper owns the rewrite of every table that references a subcategory
-    # (including learned corrections).
-    from personal_finance_analyzer.classify.taxonomy_admin import remap_subcategory
-
-    remap_subcategory(session, source.id, target.id)
-
-    source.status = "merged"
-    source.merged_into = target.id
-    session.flush()
+    taxonomy_admin.merge_subcategory(session, subcategory_id, into_id=into_id)
 
 
 # --------------------------------------------------------------------------------------------
@@ -1535,11 +1512,12 @@ def learned_target(session: Session, match: LearnedMatch) -> tuple[Category, Sub
     learned mapping never applies. Shared with `classify.candidates`."""
     category = session.get(Category, match.category_id)
     subcategory = session.get(Subcategory, match.subcategory_id)
-    if subcategory is not None and subcategory.status == "merged" and subcategory.merged_into:
-        subcategory = session.get(Subcategory, subcategory.merged_into)
-        category = session.get(Category, subcategory.category_id) if subcategory else None
     if category is None or subcategory is None:
         return None
+    resolved = resolve_pair(session, category.key, subcategory.key)
+    if resolved is None:
+        return None
+    category, subcategory = resolved
     if (category.key, subcategory.key) in (
         (_UNCATEGORIZED_CATEGORY, _UNCATEGORIZED_SUBCATEGORY),
         (_PAYMENTS_TRANSFERS_CATEGORY, _PAYMENTS_TRANSFERS_SUBCATEGORY),
@@ -1772,24 +1750,45 @@ def _outcome_from_item(
 ) -> _Outcome:
     """Turn one LLM `Item` into an `_Outcome`, resolving a dynamic `online_shopping`
     subcategory (create-or-merge-follow) as needed."""
+    merchant_canonical = item.merchant_canonical or None
     if snapshot.is_dynamic(item.category):
-        subcategory = _resolve_dynamic_subcategory(
-            session, item.category, item.merchant_canonical or item.subcategory
-        )
+        raw_label = item.merchant_canonical or item.subcategory
+        merchant_canonical = _clean_store_label(item.merchant_canonical) or None
+        pair = _resolve_dynamic_subcategory(session, item.category, raw_label)
+        if pair is None:
+            # The store's key exists but was archived without a target: say so explicitly.
+            return replace(_unplaced_outcome(), merchant_canonical=merchant_canonical)
+        category, subcategory = pair
+        category_key = category.key
         subcategory_key = subcategory.key
         pending = subcategory.status == "pending_approval"
     else:
+        category_key = item.category
         subcategory_key = item.subcategory
         pending = False
 
     return _Outcome(
-        category_key=item.category,
+        category_key=category_key,
         subcategory_key=subcategory_key,
         confidence=item.confidence,
         classified_by="llm",
-        merchant_canonical=item.merchant_canonical or None,
+        merchant_canonical=merchant_canonical,
         needs_review_override=batch_flagged or pending,
     )
+
+
+_MAX_STORE_LABEL = 60
+
+
+def _clean_store_label(name: str) -> str:
+    """A dynamic store label from model output: control/format characters stripped, whitespace
+    collapsed, capped at 60 characters (it is later echoed into prompts and the UI)."""
+    kept = "".join(
+        " " if ch.isspace() else ch
+        for ch in name
+        if ch.isspace() or unicodedata.category(ch)[0] != "C"
+    )
+    return " ".join(kept.split())[:_MAX_STORE_LABEL].strip()
 
 
 def _slugify_store_name(name: str) -> str:
@@ -1799,34 +1798,40 @@ def _slugify_store_name(name: str) -> str:
 
 def _resolve_dynamic_subcategory(
     session: Session, category_key: str, merchant_canonical: str
-) -> Subcategory:
+) -> tuple[Category, Subcategory] | None:
     """`online_shopping`'s dynamic subcategory create-or-merge-follow (§2b P2-B):
 
     - exists and `active` -> use it;
-    - exists and `merged` -> follow `merged_into`;
+    - exists and `merged` (or archived with a target) -> follow `merged_into` via `resolve_pair`;
+    - archived without a target -> `None` (the caller leaves the row unplaced for review);
     - new -> insert `pending_approval` (the caller flags the transaction for review).
     """
     category = session.execute(select(Category).where(Category.key == category_key)).scalar_one()
-    slug = _slugify_store_name(merchant_canonical)
-    subcategory = session.execute(
+    label = _clean_store_label(merchant_canonical)
+    slug = _slugify_store_name(label)
+    existing = session.execute(
         select(Subcategory).where(Subcategory.category_id == category.id, Subcategory.key == slug)
     ).scalar_one_or_none()
-    if subcategory is None:
+    if existing is None:
         subcategory = Subcategory(
             category_id=category.id,
             key=slug,
-            label=merchant_canonical.strip() or slug.replace("_", " ").title(),
+            label=label or slug.replace("_", " ").title(),
             is_dynamic=True,
             status="pending_approval",
         )
         session.add(subcategory)
         session.flush()
-        return subcategory
-    if subcategory.status == "merged" and subcategory.merged_into is not None:
-        target = session.get(Subcategory, subcategory.merged_into)
-        if target is not None:
-            return target
-    return subcategory
+        return category, subcategory
+    pair = resolve_pair(session, category_key, slug)
+    if pair is None:
+        logger.warning(
+            "dynamic subcategory %s/%s is %s with no live target; leaving the row unplaced",
+            category_key,
+            slug,
+            existing.status,
+        )
+    return pair
 
 
 def _persist_llm_run(session: Session, result: BatchResult, *, group_id: str) -> int:

@@ -575,9 +575,14 @@ def update_subcategory(
                 )
             ).scalar_one_or_none()
             if clash is not None:
-                raise TaxonomyConflict(
-                    f"{category_key!r} already has a subcategory with key {sub.key!r}"
-                )
+                if clash.status == "merged" and clash.merged_into == sub.id:
+                    # Moving back to where it came from: the tombstone left by the earlier move
+                    # holds the key. Fold it into the moving row and drop it.
+                    _absorb_tombstone(session, clash, sub)
+                else:
+                    raise TaxonomyConflict(
+                        f"{category_key!r} already has a subcategory with key {sub.key!r}"
+                    )
             _check_sub_label_free(session, target.id, sub.label, except_id=sub.id)
             old = (sub.category_id, sub.label, sub.origin, sub.sort_order)
             max_order = session.execute(
@@ -596,6 +601,72 @@ def update_subcategory(
                     sort_order=old[3],
                 )
             )
+    session.flush()
+    return sub
+
+
+def _absorb_tombstone(session: Session, tombstone: Subcategory, sub: Subcategory) -> None:
+    """Delete a `merged` ``tombstone`` that points at ``sub``, repointing anything that still
+    references it (data rows, and other tombstones) at ``sub``. Does not commit."""
+    remap_subcategory(session, tombstone.id, sub.id)
+    session.execute(
+        update(Subcategory)
+        .where(Subcategory.merged_into == tombstone.id)
+        .values(merged_into=sub.id)
+        .execution_options(synchronize_session=False)
+    )
+    session.flush()
+    session.expire_all()
+    session.delete(session.get(Subcategory, tombstone.id))
+    session.flush()
+
+
+def merge_subcategory(session: Session, subcategory_id: int, *, into_id: int) -> Subcategory:
+    """Merge ``subcategory_id`` into ``into_id``: remap its data and leave a `merged` tombstone.
+
+    Raises:
+        TaxonomyNotFound: either id does not exist.
+        TaxonomyProtected: the source is protected.
+        TaxonomyConflict: the source is not live (archived/merged), or is its category's last
+            live subcategory.
+        TaxonomyInvalid: merging into itself, or the target is not live or its category is not
+            active.
+    """
+    source = _subcategory(session, subcategory_id)
+    target = _subcategory(session, into_id)
+    if source.id == target.id:
+        raise TaxonomyInvalid("cannot merge a subcategory into itself")
+    if source.status not in _LIVE:
+        raise TaxonomyConflict(f"subcategory {source.key!r} is already {source.status}")
+    if source.protected:
+        raise TaxonomyProtected(f"subcategory {source.key!r} is protected")
+    if target.status not in _LIVE:
+        raise TaxonomyInvalid(
+            f"subcategory {target.id} is {target.status}; merge into an active subcategory"
+        )
+    target_category = session.get(Category, target.category_id)
+    if target_category is None or target_category.status != ACTIVE:
+        raise TaxonomyInvalid("merge target's category is not active")
+    if len(_live_subs(session, source.category_id)) <= 1:
+        raise TaxonomyConflict("cannot merge away the last subcategory of a category")
+    remap_subcategory(session, source.id, target.id)
+    source.status = "merged"
+    source.merged_into = target.id
+    session.flush()
+    return source
+
+
+def approve_subcategory(session: Session, subcategory_id: int) -> Subcategory:
+    """Flip a `pending_approval` subcategory to `active`.
+
+    Raises:
+        TaxonomyNotFound: no such subcategory.
+        TaxonomyConflict: it is not pending approval (archived/merged rows are never revived).
+    """
+    sub = _subcategory(session, subcategory_id)
+    if sub.status != PENDING:
+        raise TaxonomyConflict(f"subcategory {sub.key!r} is {sub.status}, not pending approval")
+    sub.status = ACTIVE
     session.flush()
     return sub
 
