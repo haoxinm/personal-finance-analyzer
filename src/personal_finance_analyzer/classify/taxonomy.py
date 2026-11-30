@@ -13,8 +13,9 @@ the rows a fresh database starts with (and any new seed row a later release adds
 - `sync_taxonomy()` is insert-only: it adds missing seed rows and never overwrites a label or
   sort order, never resurrects an archived/merged row and never raises over a missing key.
 
-The module-level `CATEGORIES`, `CATEGORY_KEYS`, `CategoryKey`, `subcategories_for` and
-`is_dynamic` remain as **seed-based** exports for consumers that have not moved to a snapshot.
+There are no module-level category constants: every consumer reads a `TaxonomySnapshot` (or
+`resolve_pair`) so user edits take effect everywhere. `seed_snapshot()` is the one seed-based view,
+for offline tools with no database (the eval harness, the doctor connectivity probe).
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from importlib import resources
-from typing import Literal
 
 import yaml
 from sqlalchemy import select
@@ -158,24 +158,6 @@ def load_seed_taxonomy() -> SeedTaxonomy:
 
 
 _SEED = load_seed_taxonomy()
-TAXONOMY_VERSION, CATEGORIES = _SEED.version, _SEED.categories
-
-CATEGORY_KEYS: tuple[str, ...] = tuple(cat.key for cat in CATEGORIES)
-
-#: Seed-based (see module docstring). `mypy --strict` sees this as `str`.
-CategoryKey = Literal[tuple(CATEGORY_KEYS)]  # type: ignore[valid-type]
-
-_CATEGORY_BY_KEY: dict[str, CategoryDef] = {cat.key: cat for cat in CATEGORIES}
-
-
-def subcategories_for(category_key: str) -> tuple[str, ...]:
-    """Seed subcategory keys of ``category_key``. Raises KeyError for an unknown seed category."""
-    return tuple(sub.key for sub in _CATEGORY_BY_KEY[category_key].subcategories)
-
-
-def is_dynamic(category_key: str) -> bool:
-    """Whether the seed marks ``category_key`` as taking dynamic subcategories."""
-    return _CATEGORY_BY_KEY[category_key].dynamic_subcategories
 
 
 # ------------------------------------------------------------------------------------------------
@@ -350,7 +332,7 @@ def sync_taxonomy(session: Session) -> None:
     next_cat_order = max((c.sort_order for c in categories.values()), default=-1) + 1
     fresh = not categories
 
-    for cat_def in CATEGORIES:
+    for cat_def in _SEED.categories:
         category = categories.get(cat_def.key)
         if category is None:
             category = Category(
@@ -392,3 +374,24 @@ def sync_taxonomy(session: Session) -> None:
             )
             next_sub_order += 1
     session.flush()
+
+
+def seed_snapshot() -> TaxonomySnapshot:
+    """The packaged `taxonomy.yaml` defaults as a snapshot, for tools that run without a database.
+
+    Never use it for anything that reads or writes user data: the live taxonomy is
+    `load_snapshot(session)`.
+    """
+    return TaxonomySnapshot(
+        categories=tuple(
+            SnapshotCategory(
+                key=cat.key,
+                label=cat.label,
+                dynamic=cat.dynamic_subcategories,
+                subcategories=tuple(
+                    SnapshotSubcategory(sub.key, sub.label) for sub in cat.subcategories
+                ),
+            )
+            for cat in _SEED.categories
+        )
+    )

@@ -17,12 +17,16 @@ import pytest
 from personal_finance_analyzer.classify.llm import batching
 from personal_finance_analyzer.classify.llm.egress import BatchResult
 from personal_finance_analyzer.classify.llm.schema import Item
+from personal_finance_analyzer.classify.taxonomy import TaxonomySnapshot, seed_snapshot
 from personal_finance_analyzer.config import LLMConfig
 
 pytestmark = pytest.mark.benchmark
 
 _KEY_COUNT = 300
 _REQUEST_BUDGET = 6
+
+
+SEED = seed_snapshot()
 
 
 def _item(row_id: int) -> Item:
@@ -41,7 +45,9 @@ def test_classify_300_distinct_keys_uses_at_most_6_requests(
     descriptions = [f"MERCHANT DISTINCT {i:04d}" for i in range(_KEY_COUNT)]
     calls: list[int] = []
 
-    def _fake_classify_batch(batch_descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _fake_classify_batch(
+        batch_descriptions: list[str], cfg: LLMConfig, snapshot: TaxonomySnapshot
+    ) -> BatchResult:
         calls.append(len(batch_descriptions))
         items = tuple(_item(i) for i in range(1, len(batch_descriptions) + 1))
         return BatchResult(
@@ -65,7 +71,7 @@ def test_classify_300_distinct_keys_uses_at_most_6_requests(
     cfg = LLMConfig(mode="remote", provider="anthropic", model="anthropic/claude-x")
 
     start = time.perf_counter()
-    result = batching.classify_all(descriptions, cfg)
+    result = batching.classify_all(descriptions, cfg, SEED)
     elapsed = time.perf_counter() - start
 
     print(

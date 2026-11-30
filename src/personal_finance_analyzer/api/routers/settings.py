@@ -15,7 +15,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from personal_finance_analyzer.api import schemas
-from personal_finance_analyzer.api.deps import SettingsDep
+from personal_finance_analyzer.api.deps import SessionDep, SettingsDep
+from personal_finance_analyzer.classify.taxonomy import load_snapshot
 from personal_finance_analyzer.config import (
     ClassifyConfig,
     IngestConfig,
@@ -353,12 +354,13 @@ def pii_test(body: schemas.PiiTestRequest, settings: SettingsDep) -> schemas.Pii
 @router.post("/settings/test-llm", response_model=schemas.TestLlmResponse)
 def test_llm_settings(
     settings: SettingsDep,
+    session: SessionDep,
     body: Annotated[schemas.TestLlmRequest | None, Body()] = None,
 ) -> schemas.TestLlmResponse:
     """One-row round trip via the same `classify_batch` egress path every real classification
     uses. Tests the unsaved draft in `body.llm` when given, else the saved settings."""
     cfg = _llm_config(body.llm) if body is not None and body.llm is not None else settings.llm
-    result = check_connection(cfg)
+    result = check_connection(cfg, load_snapshot(session))
     return schemas.TestLlmResponse(
         ok=result.ok,
         detail=result.detail,

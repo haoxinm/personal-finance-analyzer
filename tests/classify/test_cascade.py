@@ -163,6 +163,7 @@ def _fake_classify_all_factory(
     def _fake(
         descriptions: list[str],
         cfg: LLMConfig,
+        snapshot: object,
         *,
         group_id: str | None = None,
         progress_cb: object = None,
@@ -746,7 +747,7 @@ def test_model_returning_nothing_for_an_item_is_unplaced_and_not_cached(
     )
     session.commit()
 
-    def _partial(descriptions: list[str], cfg: LLMConfig) -> BatchResult:
+    def _partial(descriptions: list[str], cfg: LLMConfig, snapshot: object) -> BatchResult:
         items = [_item(i) for i, d in enumerate(descriptions, 1) if d == "ANSWERED MERCHANT"]
         missing = tuple(i for i, d in enumerate(descriptions, 1) if d != "ANSWERED MERCHANT")
         return replace(_ok_batch_result(descriptions, items), missing_ids=missing)
@@ -1124,7 +1125,7 @@ def test_an_edit_made_while_the_llm_runs_is_not_overwritten(
     _calls, inner = _fake_classify_all_factory({"BRAND NEW MERCHANT": _item(1)})
 
     def _edit_then_answer(
-        descriptions: list[str], cfg: LLMConfig, **kwargs: object
+        descriptions: list[str], cfg: LLMConfig, snapshot: object, **kwargs: object
     ) -> ClassifyRunResult:
         # The user edits one of the rows while the model is still working.
         with make_session_factory(engine)() as other_session:
@@ -1137,7 +1138,7 @@ def test_an_edit_made_while_the_llm_runs_is_not_overwritten(
                 create_rule=False,
             )
             other_session.commit()
-        return inner(descriptions, cfg, **kwargs)  # type: ignore[operator, no-any-return]
+        return inner(descriptions, cfg, snapshot, **kwargs)  # type: ignore[operator, no-any-return]
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(cascade, "classify_all", _edit_then_answer)
