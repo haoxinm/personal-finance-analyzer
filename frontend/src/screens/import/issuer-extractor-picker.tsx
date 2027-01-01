@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { useCreateIssuer, useImportSettings, useIssuers, useLayoutSpecs } from "./api";
-import { extractorChoiceForIssuer } from "./use-import-queue";
+import { CONFIDENT_SCORE_THRESHOLD, extractorChoiceForIssuer } from "./use-import-queue";
 import type { ExtractorChoice, ImportItem } from "./types";
 
 export interface IssuerExtractorPickerProps {
@@ -45,22 +45,35 @@ export function IssuerExtractorPicker({
   const existingId = existingIssuerIdFromError(createIssuer.error);
   const existingIssuer =
     (existingId !== null ? issuers.find((i) => i.id === existingId) : undefined) ?? nameMatch;
-  const selectIssuer = (issuerId: number) =>
-    onIssuerChange(
-      issuerId,
-      extractorChoiceForIssuer(
-        issuerId,
-        issuers,
-        fallbackParserId,
-        // While the settings or layouts are still loading, nothing is ruled out.
-        settingsQuery.data && specsQuery.data
-          ? {
-              llmConfigured: settingsQuery.data.llm.mode !== "none",
-              approvedSpecIds: new Set(specsQuery.data.filter((s) => s.approved).map((s) => s.id)),
-            }
-          : undefined,
-      ),
+  const selectIssuer = (issuerId: number) => {
+    const target = issuers.find((issuer) => issuer.id === issuerId);
+    const remembered = target?.default_parser_id;
+    const current = item.extractorChoice;
+    const explicitChoice = item.choiceTouched && current && (
+      (current.kind === "parser" && current.parserId === "auto") ||
+      (current.kind === "spec" && specs.some((spec) =>
+        spec.id === current.layoutSpecId && spec.issuer_id === issuerId && spec.approved))
     );
+    const conflictingTemplate = target?.default_spec_id == null && remembered &&
+      remembered !== "auto" && remembered !== "llm" && remembered !== detectedParserId;
+    const strongGuess = item.proposal && !item.proposal.remembered &&
+      item.proposal.confidence >= CONFIDENT_SCORE_THRESHOLD && detectedParserId && conflictingTemplate;
+    const choice = explicitChoice ? current : strongGuess
+      ? { kind: "parser" as const, parserId: detectedParserId }
+      : extractorChoiceForIssuer(
+          issuerId,
+          issuers,
+          fallbackParserId,
+          // While settings or layouts load, nothing is ruled out.
+          settingsQuery.data && specsQuery.data
+            ? {
+                llmConfigured: settingsQuery.data.llm.mode !== "none",
+                approvedSpecIds: new Set(specsQuery.data.filter((spec) => spec.approved).map((spec) => spec.id)),
+              }
+            : undefined,
+        );
+    onIssuerChange(issuerId, choice);
+  };
   const closeCreateForm = () => {
     setIsCreatingIssuer(false);
     setNewIssuerName("");
@@ -101,7 +114,7 @@ export function IssuerExtractorPicker({
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
-      <label className="flex flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
+      <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
         Issuer
         {isCreatingIssuer ? (
           <>
@@ -187,10 +200,10 @@ export function IssuerExtractorPicker({
         )}
       </label>
 
-      <label className="flex flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
+      <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
         Extractor
         <select
-          className="h-8 rounded-md border border-input bg-transparent px-2 text-sm text-foreground"
+          className="h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm text-foreground"
           value={extractorValue}
           // The server requires an issuer to run an extraction, so choose one first.
           disabled={item.issuerId === null}
@@ -210,7 +223,7 @@ export function IssuerExtractorPicker({
           <optgroup label="Built-in templates">
             {templates.map((t) => (
               <option key={t.id} value={`parser:${t.id}`} title={t.id}>
-                {templateLabel(t)}
+                {t.id} · {templateLabel(t)}
                 {t.id === builtInParserId && proposal ? ` (detected, ${Math.round(proposal.confidence * 100)}%)` : ""}
               </option>
             ))}

@@ -184,13 +184,16 @@ describe("StatementCard", () => {
     const onReimportExisting = vi.fn();
     renderCard(makeItem({ status: "parsed", duplicate: true, statementId: 12 }), { onReimportExisting });
     const { default: userEvent } = await import("@testing-library/user-event");
-    await userEvent.click(screen.getByRole("button", { name: "Re-import…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Re-import with parser…" }));
     expect(onReimportExisting).toHaveBeenCalledWith(12);
   });
 
-  it("does not offer Re-import… for a fresh import", () => {
-    renderCard(makeItem({ status: "parsed", statementId: 12 }), { onReimportExisting: vi.fn() });
-    expect(screen.queryByRole("button", { name: "Re-import…" })).not.toBeInTheDocument();
+  it("offers Re-import… immediately after a fresh import", async () => {
+    const onReimportExisting = vi.fn();
+    renderCard(makeItem({ status: "parsed", statementId: 12 }), { onReimportExisting });
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.click(screen.getByRole("button", { name: "Re-import with parser…" }));
+    expect(onReimportExisting).toHaveBeenCalledWith(12);
   });
 
   const emptyStatement = (overrides: Record<string, unknown> = {}) =>
@@ -232,7 +235,7 @@ describe("StatementCard", () => {
     // The generic "parsed differently" text is not the explanation here.
     expect(screen.queryByText(/parsed differently/)).not.toBeInTheDocument();
     screen.getByRole("link", { name: "Map this layout" });
-    screen.getByRole("button", { name: "Re-import…" }).click();
+    screen.getByRole("button", { name: "Re-import with parser…" }).click();
     expect(onReimportExisting).toHaveBeenCalledWith(9);
   });
 
@@ -241,7 +244,7 @@ describe("StatementCard", () => {
       onReimportExisting: vi.fn(),
     });
     expect(screen.getByTestId("parsed-outcome")).toHaveTextContent("Imported before, but no transactions were found");
-    expect(screen.getByRole("button", { name: "Re-import…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-import with parser…" })).toBeInTheDocument();
   });
 
   it("explains an all-duplicates statement without calling it empty", () => {

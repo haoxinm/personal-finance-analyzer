@@ -116,9 +116,9 @@ function applyStatement(item: ImportItem, statement: Statement, llmConfigured: b
       detail: statement.error_detail ?? "unknown error",
       llm,
       // Reopened server-side by a re-upload: the failure is from an earlier session/attempt.
-      ...(statement.status === "awaiting_extractor" ? { previous: true } : {}),
+      ...(!item.jobId ? { previous: true } : {}),
     },
-    extractorChoice: !llm && llmConfigured ? LLM_CHOICE : item.extractorChoice,
+    extractorChoice: !llm && llmConfigured && statement.status !== "awaiting_extractor" ? LLM_CHOICE : item.extractorChoice,
   };
 }
 
@@ -148,14 +148,14 @@ function sameChoice(a: ExtractorChoice | null, b: ExtractorChoice | null): boole
 }
 
 /** Other items still waiting for the user's extractor decision that a change to `issuerId`'s
- * remembered choice (or to the issuer list) could affect: the same issuer, or none matched yet. */
-export function pendingPeers(items: readonly ImportItem[], sourceClientId: string, issuerId: number | null): ImportItem[] {
+ * remembered choice (or to the issuer list) could affect, including a previously misidentified issuer. */
+export function pendingPeers(items: readonly ImportItem[], sourceClientId: string, issuerId: number | null, includeOtherIssuers = false): ImportItem[] {
   return items.filter(
     (item) =>
       item.clientId !== sourceClientId &&
       item.status === "awaiting_extractor" &&
       item.statementId !== undefined &&
-      (item.issuerId === issuerId || item.issuerId === null),
+      (includeOtherIssuers || item.issuerId === issuerId || item.issuerId === null),
   );
 }
 
@@ -220,6 +220,7 @@ function reducer(items: ImportItem[], action: Action): ImportItem[] {
         ...item,
         issuerId: action.issuerId,
         extractorChoice: action.extractorChoice,
+        remember: action.issuerId === item.issuerId ? item.remember : false,
         choiceTouched: true,
       }));
 

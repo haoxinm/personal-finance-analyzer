@@ -448,3 +448,67 @@ def test_a_manual_issuer_correction_is_learned_for_the_next_statement(
         session, pdf("two.pdf", "BOOK SHOP"), user_id=user.id, original_name="two.pdf"
     )
     assert second.issuer_id == boa.id
+
+
+def test_correction_moves_stale_learned_identifier_off_detected_issuer(
+    session: Session, user: User, tmp_path: Path
+) -> None:
+    """Correcting an issuer that won via stale learned text transfers those identifiers."""
+    import json
+
+    from tests.ingest.test_issuer_match import _build_statement_pdf
+
+    letterhead = [
+        "Customer Service Information:",
+        "www.northstarbank.com",
+        "1.800.555.0142",
+        "Account Summary/Payment Information",
+        "Checking account",
+        "Card Services",
+    ]
+
+    previous = Issuer(
+        name="Previous bank",
+        slug="previous-bank",
+        match_terms=json.dumps(["previous"]),
+        learned_terms=json.dumps(["northstarbank", "800-555-0142", "old-only"]),
+    )
+    target = Issuer(name="Correct bank", slug="correct-bank", match_terms=json.dumps(["correct"]))
+    session.add_all([previous, target])
+    session.commit()
+
+    def pdf(name: str, description: str) -> Path:
+        path = tmp_path / name
+        _build_statement_pdf(path, letterhead, description)
+        return path
+
+    first = pipeline.propose_import(
+        session,
+        pdf("stale-owner.pdf", "GROCERY MART"),
+        user_id=user.id,
+        original_name="statement.pdf",
+    )
+    session.commit()
+    assert first.issuer_id == previous.id
+    pipeline.confirm_import(
+        session,
+        first.statement_id,
+        issuer_id=target.id,
+        parser_id="generic_table",
+        layout_spec_id=None,
+        remember=False,
+    )
+    session.commit()
+    session.refresh(previous)
+    session.refresh(target)
+    assert json.loads(previous.learned_terms) == ["old-only"]
+    assert set(json.loads(target.learned_terms)) == {"northstarbank", "800-555-0142"}
+
+    second = pipeline.propose_import(
+        session,
+        pdf("corrected.pdf", "BOOK SHOP"),
+        user_id=user.id,
+        original_name="statement.pdf",
+    )
+    assert second.issuer_id == target.id
+    assert second.statement_id != first.statement_id

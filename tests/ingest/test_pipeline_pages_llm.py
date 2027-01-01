@@ -197,3 +197,25 @@ def test_propose_default_extractor_llm_needs_configured_llm(
     _pdf(pdf)
     proposal = pipeline.propose_import(session, pdf, user_id=user.id, original_name="s.pdf")
     assert proposal.parser_id != "llm"
+
+
+def test_failed_llm_is_not_reproposed_as_configured_default(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _llm_env(monkeypatch, PFA_INGEST__DEFAULT_EXTRACTOR="llm")
+    install(monkeypatch).queue("not valid JSON")
+    statement_id, issuer_id = _setup(session, tmp_path)
+    with pytest.raises(ParserError):
+        pipeline.confirm_import(
+            session,
+            statement_id,
+            issuer_id=issuer_id,
+            parser_id="llm",
+            layout_spec_id=None,
+            remember=False,
+        )
+    statement = session.get(Statement, statement_id)
+    assert statement is not None and statement.parser_id == "llm"
+    assert pipeline.repropose(session, statement_id).parser_id != "llm"
+    assert statement.parser_id == "llm"
+    assert pipeline.repropose(session, statement_id).parser_id != "llm"

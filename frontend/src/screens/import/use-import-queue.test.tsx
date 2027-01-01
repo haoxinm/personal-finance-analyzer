@@ -513,7 +513,7 @@ describe("re-proposing pending items (remember reaches the batch)", () => {
     expect(result.current.items[0]!.choiceTouched).toBe(true);
   });
 
-  it("pendingPeers picks other awaiting items of the same issuer or with none", () => {
+  it("pendingPeers includes other awaiting items even if their issuer was misidentified", () => {
     const items = [
       pending("c1"),
       pending("c2"),
@@ -521,6 +521,7 @@ describe("re-proposing pending items (remember reaches the batch)", () => {
       pending("c4", { issuerId: 8 }),
       pending("c5", { status: "extracting" }),
     ];
-    expect(pendingPeers(items, "c1", 3).map((i) => i.clientId)).toEqual(["c2", "c3"]);
+    expect(pendingPeers(items, "c1", 3, true).map((i) => i.clientId)).toEqual(["c2", "c3", "c4"]);
+    expect(pendingPeers(items, "c1", 3).map((i) => i.clientId)).toEqual(["c2", "c3"]);;
   });
 });

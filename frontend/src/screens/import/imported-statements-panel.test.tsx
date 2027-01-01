@@ -613,7 +613,7 @@ describe("ImportedStatementsPanel", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
     expect(screen.getByRole("option", { name: "Same as before (LLM extractor)" })).toBeInTheDocument();
     expect(screen.getByText(/Sends this statement.s page text \(after redaction\)/)).toBeInTheDocument();
-    expect(screen.getByText(/corrections\s+to dates, amounts and descriptions are kept/)).toBeInTheDocument();
+    expect(screen.getByText(/corrections\s+are restored when they match a rebuilt row unambiguously/)).toBeInTheDocument();
   });
 });
 
@@ -769,7 +769,7 @@ describe("re-import panel: extractors, pages and data-loss protection", () => {
     const select = await within(panel).findByRole("combobox", { name: /Extractor/ });
     await waitFor(() => expect(select).toHaveValue("parser:layout_b_credit"));
     expect(within(panel).getByRole("option", { name: "Wrong B (v1) (40% match) · recorded" })).toBeInTheDocument();
-    expect(within(panel).getByRole("option", { name: "Layout B credit (95% match)" })).toBeInTheDocument();
+    expect(within(panel).getByRole("option", { name: "layout_b_credit · Layout B credit (95% match)" })).toBeInTheDocument();
     expect(within(panel).getByRole("link", { name: "Map a new layout" })).toHaveAttribute(
       "href",
       "/spending/layout-mapper?statement_id=4",
@@ -815,7 +815,7 @@ describe("re-import panel: extractors, pages and data-loss protection", () => {
     await renderPanel(fn);
     await userEvent.click(await screen.findByRole("button", { name: "Re-import chase-march.pdf" }));
     const select = await screen.findByRole("combobox", { name: /Extractor/ });
-    await waitFor(() => expect(screen.getByRole("option", { name: "Other card" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("option", { name: "layout_c_credit · Other card" })).toBeInTheDocument());
     const values = Array.from((select as HTMLSelectElement).options).map((o) => o.value);
     expect(values.indexOf("parser:layout_c_credit")).toBeLessThan(values.indexOf("parser:generic_table"));
     expect(values).toContain("parser:auto");

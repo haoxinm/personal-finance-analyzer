@@ -280,14 +280,14 @@ export function StatementCard({
               <Button asChild size="sm" variant="outline">
                 <Link to={statementTransactionsUrl(item.statementId ?? "")}>View transactions</Link>
               </Button>
-              {(item.duplicate || noRows) && item.statementId !== undefined && onReimportExisting ? (
+              {item.statementId !== undefined && onReimportExisting ? (
                 <Button
                   type="button"
                   size="sm"
                   variant={noRows ? "default" : "outline"}
                   onClick={() => onReimportExisting(item.statementId as number)}
                 >
-                  Re-import…
+                  Re-import with parser…
                 </Button>
               ) : null}
               {noRows ? (

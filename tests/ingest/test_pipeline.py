@@ -556,6 +556,12 @@ def test_unsupported_layout_sets_status_and_reraises(session: Session, tmp_path:
     )
     assert proposal.parser_id == "generic_table"
 
+    from personal_finance_analyzer.db.models import Statement
+
+    statement = session.get(Statement, proposal.statement_id)
+    assert statement is not None
+    statement.parser_id = "layout_a_credit"  # an earlier proposal, not the parser being tried
+    session.flush()
     with pytest.raises(UnsupportedLayoutError):
         pipeline.confirm_import(
             session,
@@ -566,11 +572,13 @@ def test_unsupported_layout_sets_status_and_reraises(session: Session, tmp_path:
             remember=True,
         )
 
-    from personal_finance_analyzer.db.models import Statement
-
     statement = session.get(Statement, proposal.statement_id)
     assert statement is not None
     assert statement.status == "unsupported_layout"
+    assert statement.parser_id == "generic_table"
+    assert statement.detect_score is None
+    assert statement.parser_version is not None
+    assert statement.layout_spec_id is None
     assert session.query(Transaction).count() == 0
 
 

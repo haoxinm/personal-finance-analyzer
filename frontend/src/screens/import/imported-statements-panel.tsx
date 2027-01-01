@@ -547,7 +547,7 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
               title={reimportBlocked ? (pdfMissing ? PDF_MISSING_REASON : NO_PDF_REASON) : undefined}
               aria-label={`Re-import ${name}`}
             >
-              Re-import…
+              Re-import with parser…
             </Button>
           ) : null}
           {parsed ? (

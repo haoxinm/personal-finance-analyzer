@@ -30,6 +30,7 @@ const SPECS: LayoutSpec[] = [
 async function renderPicker(
   itemOverrides: Partial<ImportItem> = {},
   createResponse?: Response,
+  issuers: Issuer[] = ISSUERS,
 ) {
   vi.resetModules();
   const fetchMock = vi.fn<typeof fetch>((input) => {
@@ -40,7 +41,7 @@ async function renderPicker(
         jsonResponse({ id: 99, name: "New Bank", slug: "new-bank", match_terms: ["new bank"], default_spec_id: null }, 201),
       );
     }
-    if (url.includes("/api/issuers")) return Promise.resolve(jsonResponse(ISSUERS));
+    if (url.includes("/api/issuers")) return Promise.resolve(jsonResponse(issuers));
     if (url.includes("/api/parsers")) return Promise.resolve(jsonResponse(TEMPLATES));
     if (url.includes("/api/layout-specs")) return Promise.resolve(jsonResponse(SPECS));
     return Promise.resolve(jsonResponse({ detail: "unhandled" }, 404));
@@ -112,7 +113,7 @@ describe("IssuerExtractorPicker", () => {
       "parser:llm",
     ]);
     expect(screen.getByRole("option", { name: "Auto-detect (best template)" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Everyday card (detected, 90%)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "layout_a_credit · Everyday card (detected, 90%)" })).toBeInTheDocument();
     expect(select.value).toBe("parser:layout_a_credit");
   });
 
@@ -143,12 +144,23 @@ describe("IssuerExtractorPicker", () => {
     expect(screen.getByLabelText("Extractor")).toBeDisabled();
   });
 
-  it("calls onIssuerChange with the new issuer's own spec when the user switches issuer", async () => {
+  it("keeps the detected parser when the new issuer has no default", async () => {
     const { onIssuerChange } = await renderPicker();
     await waitFor(() => expect(screen.getByRole("option", { name: "Amex" })).toBeInTheDocument());
 
     await userEvent.selectOptions(screen.getByLabelText("Issuer"), "4");
 
+    expect(onIssuerChange).toHaveBeenCalledWith(4, { kind: "parser", parserId: "layout_a_credit" });
+  });
+
+  it("keeps a confident parser when a different template is remembered", async () => {
+    const issuers: Issuer[] = [
+      { id: 3, name: "Example One", slug: "example-one", match_terms: [], default_spec_id: null },
+      { id: 4, name: "Example Two", slug: "example-two", match_terms: [], default_spec_id: null, default_parser_id: "layout_e_credit" },
+    ];
+    const { onIssuerChange } = await renderPicker({}, undefined, issuers);
+    await screen.findByRole("option", { name: "Example Two" });
+    await userEvent.selectOptions(screen.getByLabelText("Issuer"), "4");
     expect(onIssuerChange).toHaveBeenCalledWith(4, { kind: "parser", parserId: "layout_a_credit" });
   });
 

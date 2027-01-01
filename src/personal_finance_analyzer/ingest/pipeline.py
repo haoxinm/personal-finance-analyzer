@@ -44,7 +44,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import CursorResult, case, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
@@ -477,7 +477,11 @@ def _propose_extractor(
             confident=False,
             remembered=True,
         )
-    if settings.ingest.default_extractor == "llm" and settings.llm.is_configured:
+    if (
+        settings.ingest.default_extractor == "llm"
+        and settings.llm.is_configured
+        and "llm" not in exclude
+    ):
         # LLM imports are never auto-confirmed: the user picks the pages to send first.
         from personal_finance_analyzer.llm.statement_parser import LLM_PARSER_ID, LLMStatementParser
 
@@ -518,12 +522,33 @@ def _apply_proposal(statement: Statement, proposed: _Proposed) -> None:
 
 
 def _apply_proposal_if_pending(
-    session: Session, statement_id: int, proposed: _Proposed, **extra: Any
+    session: Session,
+    statement_id: int,
+    proposed: _Proposed,
+    *,
+    preserve_failed: bool = False,
+    **extra: Any,
 ) -> bool:
     """Record ``proposed`` (plus ``extra`` column values) on the statement only while it is still
     pending (`awaiting_extractor`, `unsupported_layout` or `error`): a concurrent confirm may have
     parsed it meanwhile and its row must never be overwritten. Returns whether the row was
     updated. Expires the loaded ORM row either way."""
+    failed = Statement.status.in_((STATUS_UNSUPPORTED_LAYOUT, STATUS_ERROR))
+    parser_id = (
+        case((failed, Statement.parser_id), else_=proposed.parser_id)
+        if preserve_failed
+        else proposed.parser_id
+    )
+    parser_version = (
+        case((failed, Statement.parser_version), else_=proposed.parser_version)
+        if preserve_failed
+        else proposed.parser_version
+    )
+    spec_id = (
+        case((failed, Statement.layout_spec_id), else_=proposed.layout_spec_id)
+        if preserve_failed
+        else proposed.layout_spec_id
+    )
     updated = cast(
         "CursorResult[Any]",
         session.execute(
@@ -536,10 +561,14 @@ def _apply_proposal_if_pending(
             )
             .values(
                 issuer_id=proposed.issuer_id,
-                layout_spec_id=proposed.layout_spec_id,
-                parser_id=proposed.parser_id,
-                parser_version=proposed.parser_version,
-                detect_score=proposed.detect_score,
+                layout_spec_id=spec_id,
+                parser_id=parser_id,
+                parser_version=parser_version,
+                detect_score=(
+                    case((failed, Statement.detect_score), else_=proposed.detect_score)
+                    if preserve_failed
+                    else proposed.detect_score
+                ),
                 **extra,
             )
             .execution_options(synchronize_session=False)
@@ -767,10 +796,12 @@ def confirm_import(
         # A failing parser is a warning, not a dead end: the staged PDF is kept so the user can
         # confirm again with another extractor (e.g. the LLM). A statement never retried keeps its
         # staged copy (small, local; deleted once a retry reaches a terminal outcome).
-        _mark_failed(session, statement, STATUS_UNSUPPORTED_LAYOUT, str(exc))
+        _mark_failed(
+            session, statement, STATUS_UNSUPPORTED_LAYOUT, str(exc), parser, layout_spec_id
+        )
         raise
     except ParserError as exc:
-        _mark_failed(session, statement, STATUS_ERROR, str(exc))
+        _mark_failed(session, statement, STATUS_ERROR, str(exc), parser, layout_spec_id)
         raise
 
     result = _persist_parsed_statement(
@@ -785,7 +816,13 @@ def confirm_import(
         remember_as_auto=remember_as_auto,
     )
     if detected_issuer_id != issuer_id:
-        _learn_issuer_correction(session, issuer_id, full_doc, bands)
+        _learn_issuer_correction(
+            session,
+            issuer_id,
+            full_doc,
+            bands,
+            previously_detected_issuer_id=detected_issuer_id,
+        )
     _finish_pdf(session, statement, path, settings, in_place=keep_in_place)
     return result
 
@@ -813,6 +850,8 @@ def _learn_issuer_correction(
     issuer_id: int,
     doc: ExtractedDoc,
     bands: Sequence[TableBand] | None = None,
+    *,
+    previously_detected_issuer_id: int | None = None,
 ) -> None:
     """The user's issuer differs from what detection would have chosen: teach that issuer this
     statement's distinctive identifiers so the next one of its bank is recognized (and keep the
@@ -824,7 +863,13 @@ def _learn_issuer_correction(
         if bands is None:
             bands = locate_table_bands(doc)
         text = issuer_match.learnable_page_one_text(doc, bands)
-        if issuer_match.learn_from_text(session, issuer, text):
+        _added, changed = issuer_match.learn_from_text_with_change(
+            session,
+            issuer,
+            text,
+            previously_detected_issuer_id=previously_detected_issuer_id,
+        )
+        if changed:
             session.commit()
     except Exception:
         logger.warning("could not learn issuer terms for issuer %s", issuer_id, exc_info=True)
@@ -846,10 +891,17 @@ def learn_issuer_correction_for_statement(
     try:
         doc = extract(path)
         bands = locate_table_bands(doc)
-        if _detect_issuer_quietly(session, doc, bands) == issuer_id:
+        detected_issuer_id = _detect_issuer_quietly(session, doc, bands)
+        if detected_issuer_id == issuer_id:
             return False
         text = issuer_match.learnable_page_one_text(doc, bands)
-        return bool(issuer_match.learn_from_text(session, issuer, text))
+        _added, changed = issuer_match.learn_from_text_with_change(
+            session,
+            issuer,
+            text,
+            previously_detected_issuer_id=detected_issuer_id,
+        )
+        return changed
     except Exception:
         logger.warning("could not learn issuer terms for issuer %s", issuer_id, exc_info=True)
         return False
@@ -884,7 +936,18 @@ def _resolve_source(statement: Statement) -> tuple[int, Path]:
     return statement.user_id, path
 
 
-def _mark_failed(session: Session, statement: Statement, status: str, error_detail: str) -> None:
+def _mark_failed(
+    session: Session,
+    statement: Statement,
+    status: str,
+    error_detail: str,
+    parser: StatementParser,
+    layout_spec_id: int | None,
+) -> None:
+    statement.parser_id = parser.id
+    statement.parser_version = parser.version
+    statement.layout_spec_id = layout_spec_id
+    statement.detect_score = None
     statement.status = status
     statement.error_detail = error_detail
     statement.attention_dismissed = None  # a fresh failure is shown again, even if identical
@@ -2292,7 +2355,9 @@ def repropose(session: Session, statement_id: int) -> ImportProposal:
     """Re-run issuer matching and extractor scoring for a statement that is not parsed yet
     (`awaiting_extractor`, `unsupported_layout` or `error`), e.g. after the user remembered an
     extractor or created an issuer for an earlier statement of the same batch. Updates the row's
-    issuer, extractor and detect score (not the page selection); the status is left as it is.
+    issuer and, while awaiting an extractor, the proposal metadata. A failed row keeps the
+    extractor and score of its failed attempt, so repeated proposals exclude that attempt. The
+    new proposal is returned separately. The status and page selection are left as they are.
     Never calls the LLM. Does not commit.
 
     Raises:
@@ -2324,7 +2389,7 @@ def repropose(session: Session, statement_id: int) -> ImportProposal:
     )
     # Conditional update: the (slow) extraction above may have raced a confirm that parsed this
     # statement meanwhile; never overwrite a parsed statement's extractor.
-    if not _apply_proposal_if_pending(session, statement_id, proposed):
+    if not _apply_proposal_if_pending(session, statement_id, proposed, preserve_failed=True):
         session.expire(statement)
         raise PfaError(f"statement {statement_id} is no longer pending; it cannot be re-proposed")
     session.expire(statement)
