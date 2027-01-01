@@ -192,10 +192,11 @@ export function useImportAttention(userId?: number, enabled = true) {
   const statements = useStatements(userId);
   const problems = useQuery({
     enabled,
-    queryKey: ["dashboard", "watch-problems"],
+    queryKey: ["dashboard", "watch-problems", userId ?? null],
     queryFn: async () => {
+      const query = { view: "problems" as const, limit: 1, user_id: userId };
       const { data, error } = await apiClient.GET("/watch/files", {
-        params: { query: { view: "problems", limit: 1 } },
+        params: { query },
       });
       throwIfError(error);
       return data?.total ?? 0;
@@ -220,9 +221,9 @@ export function useImportAttention(userId?: number, enabled = true) {
       statements: flagged,
       folderProblems: folder,
       total: flagged + folder,
-      signature: `${[...pairs].sort().join(",")}|${folder}`,
+      signature: `${userId ?? "all"}|${[...pairs].sort().join(",")}|${folder}`,
     };
-  }, [statements.data, problems.data]);
+  }, [statements.data, problems.data, userId]);
   return { ...attention, isLoading: statements.isLoading || problems.isLoading };
 }
 
@@ -230,7 +231,7 @@ export function useImportAttention(userId?: number, enabled = true) {
  * "Dismiss all" on the Overview's attention hint: dismisses what the hint counts, no more: the
  * flags and stuck statuses it counts on the user's statements (`POST /statements/attention-dismissals`
  * with those `codes`) and the folder-import problems (`POST /watch/files/dismiss-all`). Folder
- * problems are global (a watched file belongs to no user), exactly as the hint's folder count is.
+ * problems are scoped to the same person as the hint, or all people when none is selected.
  * Both calls always run; a failure of either is thrown afterwards so the caller can say so. The
  * mutation stays pending until the refreshed data is in, so the hint does not flicker back.
  */
@@ -242,7 +243,7 @@ export function useDismissAllAttention(userId?: number) {
         apiClient.POST("/statements/attention-dismissals", {
           params: { query: { user_id: userId, codes: [...ACTIONABLE_CODES, ...STUCK_STATUSES] } },
         }),
-        apiClient.POST("/watch/files/dismiss-all"),
+        apiClient.POST("/watch/files/dismiss-all", { params: { query: { user_id: userId } } }),
       ]);
       for (const result of [statements, folder]) {
         if (result.status === "rejected") throw result.reason;

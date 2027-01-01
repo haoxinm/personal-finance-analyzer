@@ -300,11 +300,11 @@ describe("DashboardScreen", () => {
       render(<DashboardScreen />, { wrapper });
       expect(await screen.findByRole("link", { name: "1 statement needs attention" })).toHaveAttribute(
         "href",
-        "/spending/import#imported-statements",
+        "/spending/import?user=1#imported-statements",
       );
       expect(screen.getByRole("link", { name: "2 folder files could not be imported" })).toHaveAttribute(
         "href",
-        "/spending/import#folder-imports",
+        "/spending/import?user=1#folder-imports",
       );
     });
 

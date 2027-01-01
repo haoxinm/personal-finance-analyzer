@@ -1,3 +1,4 @@
+import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -106,7 +107,10 @@ function makeFetch(fixture: Fixture) {
     }
     if (url.includes("/api/watch/status")) return Promise.resolve(jsonResponse(fixture.status));
     if (url.includes("/api/watch/files/dismiss-all") && method === "POST") {
-      const n = move(fixture.problems, fixture.dismissed!, null);
+      const userId = new URL(url).searchParams.get("user_id");
+      const selected = fixture.problems.filter((file) => userId === null || (file as { user_id: number | null }).user_id === Number(userId));
+      let n = 0;
+      for (const file of selected) n += move(fixture.problems, fixture.dismissed!, (file as { id: number }).id);
       return Promise.resolve(jsonResponse({ dismissed: n }));
     }
     const action = /\/api\/watch\/files\/(\d+)\/(dismiss|undismiss|retry)/.exec(url);
@@ -123,7 +127,9 @@ function makeFetch(fixture: Fixture) {
         : url.includes("view=dismissed")
           ? fixture.dismissed!
           : fixture.recent;
-      return Promise.resolve(jsonResponse({ items, total: items.length }));
+      const userId = new URL(url).searchParams.get("user_id");
+      const visible = items.filter((file) => userId === null || (file as { user_id: number | null }).user_id === Number(userId));
+      return Promise.resolve(jsonResponse({ items: visible, total: visible.length }));
     }
     if (url.includes("/api/watch/scan") && method === "POST") {
       fixture.status = { ...fixture.status, running: true };
@@ -161,6 +167,73 @@ describe("FolderImportsPanel", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("scopes all file lists and bulk dismissal when switching people", async () => {
+    const first = { ...PROBLEM, id: 31, user_id: 1, path: "Person One/Statements/a.pdf" };
+    const second = { ...PROBLEM, id: 32, user_id: 2, path: "Person Two/Statements/b.pdf" };
+    const hidden = { ...PROBLEM, id: 33, user_id: 2, path: "Person Two/Statements/hidden.pdf" };
+    const recentOne = { ...IMPORTED, id: 34, user_id: 1, path: "Person One/Statements/recent.pdf" };
+    const recentTwo = { ...IMPORTED, id: 35, user_id: 2, path: "Person Two/Statements/recent.pdf" };
+    const fixture: Fixture = { status: BASE_STATUS, problems: [first, second], dismissed: [hidden], recent: [recentOne, recentTwo] };
+    const { fn, calls } = makeFetch(fixture);
+    vi.resetModules();
+    vi.stubGlobal("fetch", fn);
+    const { FolderImportsPanel } = await import("./folder-imports-panel");
+    const { ToastContextProvider } = await import("@/components/ui/toast-provider");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Harness() {
+      const [id, setId] = React.useState<number | null>(1);
+      return <><button onClick={() => setId(2)}>Person two</button><button onClick={() => setId(null)}>Everyone</button>
+        <FolderImportsPanel key={id ?? "all"} userId={id} /></>;
+    }
+    render(<QueryClientProvider client={queryClient}><ToastContextProvider><MemoryRouter><Harness /></MemoryRouter></ToastContextProvider></QueryClientProvider>);
+    expect(await screen.findByText(first.path)).toBeInTheDocument();
+    expect(screen.queryByText(second.path)).not.toBeInTheDocument();
+    expect(screen.getByText(recentOne.path)).toBeInTheDocument();
+    expect(screen.queryByText(recentTwo.path)).not.toBeInTheDocument();
+    expect(screen.getByTestId("folder-imports-last-scan")).toHaveTextContent("Last scan across all people:");
+    expect(screen.getByTestId("folder-imports-last-scan")).not.toHaveTextContent("2 imported");
+    await userEvent.click(screen.getByRole("button", { name: "Person two" }));
+    expect(await screen.findByText(second.path)).toBeInTheDocument();
+    expect(screen.queryByText(first.path)).not.toBeInTheDocument();
+    expect(await screen.findByText(hidden.path)).toBeInTheDocument();
+    expect(await screen.findByText(recentTwo.path)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Everyone" }));
+    expect(await screen.findByText(first.path)).toBeInTheDocument();
+    expect(screen.getByText(second.path)).toBeInTheDocument();
+    expect(calls.some((call) => call.url.includes("user_id=2") && call.url.includes("view=dismissed"))).toBe(true);
+  });
+
+  it("dismisses only the selected person's folder problems", async () => {
+    const one = { ...PROBLEM, id: 41, user_id: 1, path: "Person One/a.pdf" };
+    const two = { ...PROBLEM, id: 42, user_id: 1, path: "Person One/b.pdf" };
+    const other = { ...PROBLEM, id: 43, user_id: 2, path: "Person Two/c.pdf" };
+    const fixture: Fixture = { status: BASE_STATUS, recent: [], problems: [one, two, other] };
+    const { fn, calls } = makeFetch(fixture);
+    vi.resetModules();
+    vi.stubGlobal("fetch", fn);
+    const { FolderImportsPanel } = await import("./folder-imports-panel");
+    const { ToastContextProvider } = await import("@/components/ui/toast-provider");
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastContextProvider><MemoryRouter><FolderImportsPanel userId={1} /></MemoryRouter></ToastContextProvider></QueryClientProvider>);
+    await screen.findByText(one.path);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Dismiss all" }));
+    await waitFor(() => expect(fixture.problems).toEqual([other]));
+    expect(calls.some((call) => call.url.includes("dismiss-all") && call.url.includes("user_id=1"))).toBe(true);
+  });
+
+  it("offers access to unassigned files in a single-person setup", async () => {
+    const { fn } = makeFetch({ status: BASE_STATUS, recent: [], problems: [PROBLEM] });
+    vi.resetModules();
+    vi.stubGlobal("fetch", fn);
+    const { FolderImportsPanel } = await import("./folder-imports-panel");
+    const { ToastContextProvider } = await import("@/components/ui/toast-provider");
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastContextProvider><MemoryRouter><FolderImportsPanel userId={1} canShowAll /></MemoryRouter></ToastContextProvider></QueryClientProvider>);
+    expect(await screen.findByText("Nothing needs attention.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all folder files" }));
+    expect(await screen.findByText(PROBLEM.path)).toBeInTheDocument();
+    expect(screen.getByText("Showing all folder files, including unassigned files.")).toBeInTheDocument();
   });
 
   it("shows whether watching is on, the last and next scan, and what was imported", async () => {
@@ -290,7 +363,7 @@ describe("FolderImportsPanel", () => {
   it("shows an error instead of crashing when the status cannot be loaded", async () => {
     const fn = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({ detail: "boom" }, 500)));
     await renderPanel(fn);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the folder-import status");
+    expect(await screen.findByText(/Could not load the folder-import status/)).toHaveAttribute("role", "alert");
   });
 
   it("Dismiss hides a failed file, offers Undo, and the Dismissed list can bring it back", async () => {

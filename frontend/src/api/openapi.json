@@ -8439,7 +8439,7 @@
           "folder-imports"
         ],
         "summary": "List Files",
-        "description": "``recent``: the newest imports (and files that were already in the app). ``problems``:\nfiles that need attention (failed, or not in a folder the app imports from) and were not\ndismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).",
+        "description": "``recent``: the newest imports (and files that were already in the app). ``problems``:\nfiles that need attention (failed, or not in a folder the app imports from) and were not\ndismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).\n\nOmit ``user_id`` to include all people and unassigned files.",
         "operationId": "list_files_api_watch_files_get",
         "parameters": [
           {
@@ -8467,6 +8467,22 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           }
         ],
@@ -8500,8 +8516,26 @@
           "folder-imports"
         ],
         "summary": "Dismiss All Files",
-        "description": "Dismiss every problem that is showing. They show again if their file changes.",
+        "description": "Dismiss active problems for ``user_id`` or every active problem when it is omitted.",
         "operationId": "dismiss_all_files_api_watch_files_dismiss_all_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -8509,6 +8543,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WatchDismissAllResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }

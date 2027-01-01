@@ -12,10 +12,12 @@ describe("UserChip", () => {
     expect(screen.getByTestId("user-avatar")).toHaveTextContent("S");
   });
 
-  it("renders All users distinctly from any person", () => {
+  it("renders All users as a round group marker distinct from a person's initial", () => {
     render(<UserChip userId={null} />);
     expect(screen.getByTestId("user-chip")).toHaveTextContent("All users");
-    expect(screen.getByTestId("user-avatar").className).toContain("rounded-md");
+    expect(screen.getByTestId("user-avatar").className).toContain("rounded-full");
+    expect(screen.getByTestId("user-avatar")).toHaveTextContent("∗");
+    expect(screen.getByTestId("user-avatar")).toHaveClass("h-7", "w-7");
   });
 
   it("gives a user the same colour every time, with light and dark variants", () => {

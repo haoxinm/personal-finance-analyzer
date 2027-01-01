@@ -2150,6 +2150,8 @@ export interface paths {
          * @description ``recent``: the newest imports (and files that were already in the app). ``problems``:
          *     files that need attention (failed, or not in a folder the app imports from) and were not
          *     dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).
+         *
+         *     Omit ``user_id`` to include all people and unassigned files.
          */
         get: operations["list_files_api_watch_files_get"];
         put?: never;
@@ -2171,7 +2173,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss All Files
-         * @description Dismiss every problem that is showing. They show again if their file changes.
+         * @description Dismiss active problems for ``user_id`` or every active problem when it is omitted.
          */
         post: operations["dismiss_all_files_api_watch_files_dismiss_all_post"];
         delete?: never;
@@ -10331,6 +10333,7 @@ export interface operations {
             query?: {
                 view?: "recent" | "problems" | "dismissed";
                 limit?: number;
+                user_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -10360,7 +10363,9 @@ export interface operations {
     };
     dismiss_all_files_api_watch_files_dismiss_all_post: {
         parameters: {
-            query?: never;
+            query?: {
+                user_id?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10374,6 +10379,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchDismissAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -107,10 +107,14 @@ def list_files(
     session: SessionDep,
     view: Annotated[Literal["recent", "problems", "dismissed"], Query()] = "recent",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    user_id: Annotated[int | None, Query()] = None,
 ) -> schemas.WatchFileList:
     """``recent``: the newest imports (and files that were already in the app). ``problems``:
     files that need attention (failed, or not in a folder the app imports from) and were not
-    dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first)."""
+    dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).
+
+    Omit ``user_id`` to include all people and unassigned files.
+    """
     where: ColumnElement[bool]
     order: tuple[ColumnElement[Any], ...]
     if view == "recent":
@@ -126,15 +130,19 @@ def list_files(
             WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_not(None)
         )
         order = (WatchedFile.dismissed_at.desc(), WatchedFile.id.desc())
+    if user_id is not None:
+        where = and_(where, WatchedFile.user_id == user_id)
     total = session.scalar(select(func.count()).select_from(WatchedFile).where(where)) or 0
     rows = session.scalars(select(WatchedFile).where(where).order_by(*order).limit(limit)).all()
     return schemas.WatchFileList(items=[_file(r) for r in rows], total=total)
 
 
 @router.post("/watch/files/dismiss-all", response_model=schemas.WatchDismissAllResponse)
-def dismiss_all_files(session: SessionDep) -> schemas.WatchDismissAllResponse:
-    """Dismiss every problem that is showing. They show again if their file changes."""
-    return schemas.WatchDismissAllResponse(dismissed=scanner.dismiss_all(session))
+def dismiss_all_files(
+    session: SessionDep, user_id: Annotated[int | None, Query()] = None
+) -> schemas.WatchDismissAllResponse:
+    """Dismiss active problems for ``user_id`` or every active problem when it is omitted."""
+    return schemas.WatchDismissAllResponse(dismissed=scanner.dismiss_all(session, user_id=user_id))
 
 
 @router.post("/watch/files/{file_id}/dismiss", status_code=204, response_class=Response)

@@ -624,6 +624,7 @@ export default function DashboardScreen() {
 
       <CurrencyBanner currencies={otherCurrencies} selectedCurrency={currency} />
       <AttentionHint
+        userId={sel.selectedUserId}
         attention={importAttention}
         onDismissAll={() =>
           dismissAllAttention.mutate(undefined, {

@@ -39,6 +39,12 @@ describe("AttentionHint", () => {
     expect(screen.queryByRole("link", { name: /statement/ })).not.toBeInTheDocument();
   });
 
+  it("retains the selected person in links to the import cards", () => {
+    render(<MemoryRouter><AttentionHint userId={7} attention={{ statements: 1, folderProblems: 1 }} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: /statement needs attention/ })).toHaveAttribute("href", "/spending/import?user=7#imported-statements");
+    expect(screen.getByRole("link", { name: /folder file could not be imported/ })).toHaveAttribute("href", "/spending/import?user=7#folder-imports");
+  });
+
   it("shows both links when both apply", () => {
     renderHint(1, 1);
     expect(screen.getAllByRole("link")).toHaveLength(2);
