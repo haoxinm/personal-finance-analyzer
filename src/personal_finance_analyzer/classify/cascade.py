@@ -101,6 +101,7 @@ from personal_finance_analyzer.classify.taxonomy import (
     TaxonomySnapshot,
     load_snapshot,
     resolve_pair,
+    resolve_subcategory,
 )
 from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.errors import ConfigError
@@ -620,7 +621,7 @@ def _upsert_exact_rule(
     kind: Kind | None,
 ) -> Rule:
     """The user's exact rule for `merchant_key`: updated in place if one exists (and re-enabled),
-    else created at priority 50."""
+    else created at priority 50. A category-only change preserves the existing kind override."""
     rule = (
         session.execute(
             select(Rule)
@@ -651,7 +652,8 @@ def _upsert_exact_rule(
     else:
         rule.category_id = category_id
         rule.subcategory_id = subcategory_id
-        rule.kind_override = kind
+        if kind is not None:
+            rule.kind_override = kind
         rule.enabled = True
     return rule
 
@@ -1144,7 +1146,8 @@ def classify_deterministic(
 def validate_undo(session: Session, undo: AcceptUndo) -> None:
     """Reject an undo token that could not have come from this server: an unknown kind or
     `classified_by`, a confidence outside 0..1, or a category/subcategory id that does not exist
-    or does not belong together. The token is held by the client, so nothing in it is trusted.
+    or does not belong together. A moved subcategory's previous category is accepted when a
+    tombstone records the link. The token is held by the client, so nothing in it is trusted.
 
     Raises:
         ConfigError: the token is invalid. Nothing has been changed.
@@ -1176,23 +1179,34 @@ def validate_undo(session: Session, undo: AcceptUndo) -> None:
         if category_id is None or subcategory_id is None:
             raise ConfigError("invalid undo token: category without subcategory")
         sub = session.get(Subcategory, subcategory_id)
-        if sub is None or sub.category_id != category_id:
+        if sub is None:
             raise ConfigError("invalid undo token: unknown category/subcategory pair")
+        if sub.category_id != category_id:
+            # Moving a subcategory retains its id and leaves a tombstone under its old category.
+            tombstone_id = session.scalar(
+                select(Subcategory.id)
+                .where(
+                    Subcategory.category_id == category_id,
+                    Subcategory.status == "merged",
+                    Subcategory.merged_into == subcategory_id,
+                )
+                .limit(1)
+            )
+            if tombstone_id is None:
+                raise ConfigError("invalid undo token: unknown category/subcategory pair")
 
 
 def _live_pair_ids(
     session: Session, category_id: int | None, subcategory_id: int | None
 ) -> tuple[int | None, int | None] | None:
-    """`(category_id, subcategory_id)` to restore a row onto: the pair itself when live, its merge
-    target when it was merged or archived into one, None when it is dead. `(None, None)` (a row
-    that was uncategorized) is always live."""
+    """Resolve a validated snapshot pair to its current category and subcategory ids.
+
+    A moved subcategory keeps its id, and a merged or archived one can point to a replacement.
+    Dead pairs resolve to None. `(None, None)` is always live.
+    """
     if category_id is None or subcategory_id is None:
         return (None, None)
-    sub = session.get(Subcategory, subcategory_id)
-    category = session.get(Category, category_id)
-    if sub is None or category is None:
-        return None
-    resolved = resolve_pair(session, category.key, sub.key)
+    resolved = resolve_subcategory(session, session.get(Subcategory, subcategory_id))
     if resolved is None:
         return None
     return (resolved[0].id, resolved[1].id)
@@ -1212,9 +1226,8 @@ def undo_accept(
     `classifications` audit rows the accept wrote stay (history, never read back). Does not
     commit.
 
-    A row whose pre-accept subcategory has been archived (or whose category is no longer active)
-    is not restored onto it: it moves to the merge target when there is one (`remapped`), else it
-    is left alone and reported in `taxonomy_skipped`.
+    A row whose pre-accept pair changed follows the subcategory to its current category or its
+    reassignment target (`remapped`). Rows with no live target are reported in `taxonomy_skipped`.
 
     The evidence an accept recorded for learned categories goes with it: a restored row that is
     not a one-time edit any more loses its correction, and one restored *to* a one-time edit (the
@@ -1289,16 +1302,19 @@ def undo_accept(
             rule_skipped = True
         elif rule_snap.before is None:
             session.delete(rule_row)
-        elif (
-            _live_pair_ids(session, rule_snap.before.category_id, rule_snap.before.subcategory_id)
-            is None
-        ):
-            rule_skipped = True
         else:
-            rule_row.category_id = rule_snap.before.category_id
-            rule_row.subcategory_id = rule_snap.before.subcategory_id
-            rule_row.kind_override = rule_snap.before.kind_override
-            rule_row.enabled = rule_snap.before.enabled
+            previous_rule = rule_snap.before
+            resolved = resolve_subcategory(
+                session, session.get(Subcategory, previous_rule.subcategory_id)
+            )
+            if resolved is None:
+                rule_skipped = True
+            else:
+                category, subcategory = resolved
+                rule_row.category_id = category.id
+                rule_row.subcategory_id = subcategory.id
+                rule_row.kind_override = previous_rule.kind_override
+                rule_row.enabled = previous_rule.enabled
     session.flush()
     return UndoResult(
         restored=tuple(restored),

@@ -303,6 +303,13 @@ def resolve_pair(
         if category_hops > _MAX_MERGE_HOPS:
             return None
         current = session.get(Category, current.merged_into)
+    return resolve_subcategory(session, sub)
+
+
+def resolve_subcategory(
+    session: Session, sub: Subcategory | None
+) -> tuple[Category, Subcategory] | None:
+    """Follow a known subcategory row to its active taxonomy pair."""
     hops = 0
     while sub is not None and sub.status in ("merged", "archived") and sub.merged_into is not None:
         hops += 1

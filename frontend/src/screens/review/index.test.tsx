@@ -187,6 +187,31 @@ describe("ReviewScreen", () => {
     document.body.removeChild(input);
   });
 
+  it("lets the category select and quick-pick buttons handle their own keys", async () => {
+    const { fetchMock } = await renderScreen({
+      transactions: [
+        makeTransaction({ id: 1, description_clean: "Coffee Shop", category_key: "groceries", subcategory_key: "groceries" }),
+        makeTransaction({ id: 2, description_clean: "Grocery Store" }),
+      ],
+      categories: CATEGORIES,
+    });
+    const select = await screen.findByRole("combobox", { name: "All categories" });
+    select.focus();
+    for (const key of ["j", "k", "1", "r", "u", "Enter"]) {
+      expect(fireEvent.keyDown(select, { key })).toBe(true);
+    }
+    expect(select).toHaveValue("groceries");
+    expect(screen.getByText("Coffee Shop")).toBeInTheDocument();
+
+    const dining = within(screen.getByRole("group", { name: "Category quick picks" })).getByRole(
+      "button", { name: "1 Dining" },
+    );
+    dining.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(select).toHaveValue("dining");
+    expect(() => lastAcceptBody(fetchMock)).toThrow("no accept request was made");
+  });
+
   it("scopes the queue to the user in ?user=", async () => {
     const { fetchMock } = await renderScreen(
       {
