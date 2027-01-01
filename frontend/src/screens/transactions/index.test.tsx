@@ -457,8 +457,9 @@ describe("TransactionsScreen", () => {
     await user.selectOptions(screen.getByLabelText("Bulk subcategory"), "supermarket");
     await user.click(screen.getByRole("button", { name: "Apply to 2" }));
 
-    expect(await screen.findByText("Updated 1 of 2 transactions")).toBeInTheDocument();
-    expect(screen.getByText(/1 could not be updated/)).toBeInTheDocument();
+    const notifications = await screen.findByRole("region", { name: /notifications/i });
+    expect(await within(notifications).findByText("Updated 1 of 2 transactions")).toBeInTheDocument();
+    expect(within(notifications).getByText(/1 could not be updated/)).toBeInTheDocument();
   });
 
   it("saves a kind-only edit and a notes edit without sending a category", async () => {
@@ -836,8 +837,9 @@ describe("TransactionsScreen", () => {
         transaction_ids: [1, 2],
         excluded: true,
       });
-      expect(await screen.findByText("Excluded 1 transaction")).toBeInTheDocument();
-      expect(screen.getByText(/1 was already excluded or no longer exists/)).toBeInTheDocument();
+      const notifications = await screen.findByRole("region", { name: /notifications/i });
+      expect(await within(notifications).findByText("Excluded 1 transaction")).toBeInTheDocument();
+      expect(within(notifications).getByText(/1 was already excluded or no longer exists/)).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Undo" }));
       await waitFor(() => expect(callsTo(fetchMock, "POST", "/api/transactions/bulk-exclude")).toHaveLength(2));
