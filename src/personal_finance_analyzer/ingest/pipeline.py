@@ -260,13 +260,12 @@ def propose_import(
     """Phase 1 of A22: extract text, locate the table, match the issuer, score parsers, and
     commit a `statements` row at `status='awaiting_extractor'`. Never parses transactions.
 
-    Idempotency (I9): if a statement with this file's SHA-256 already exists, nothing is
-    re-extracted or re-scored. A `status='parsed'` row is reported back as `status='duplicate'`
+    Idempotency (I9): a `status='parsed'` row with this file's SHA-256 is reported back as `status='duplicate'`
     (this upload is a no-op); the upload's staged PDF, if any, is deleted (the kept copy, if any,
     is already filed). Any
-    other existing status (including `'awaiting_extractor'` itself) is reported as-is (a failed
-    `'error'`/`'unsupported_layout'` row is reopened as `'awaiting_extractor'`, keeping its
-    `error_detail`, and is never `confident`), and the
+    other existing status is reported as-is, except a failed row returns an unconfident
+    `'awaiting_extractor'` proposal while retaining its failure and extractor on the row.
+    Pending and failed rows are re-scored, and the
     file is (re-)staged and `user_id` refreshed on the existing row — the recovery path for a
     statement whose Phase 2 previously failed, or whose staged copy was deleted because
     `[privacy] store_pdf_copies` is off: re-proposing the same bytes makes `confirm_import`/
@@ -309,11 +308,6 @@ def propose_import(
             extra["user_id"] = user_id
             extra["attention_dismissed"] = None  # a retry: a dismissed stuck state lapses
             failed_parser = existing.parser_id if retry_after_failure else None
-            if retry_after_failure:
-                # A failed built-in parse is retryable: re-proposing reopens the statement
-                # (the failure message stays in `error_detail` as a warning) and it is never
-                # reported as confident, so nothing auto-confirms the parser that just failed.
-                extra["status"] = STATUS_AWAITING_EXTRACTOR
             if existing.status == STATUS_AWAITING_EXTRACTOR or retry_after_failure:
                 # Re-score: the issuers, specs and remembered choices may have changed since the
                 # proposal was recorded.
@@ -326,7 +320,9 @@ def propose_import(
                 )
                 # Conditional update: the (slow) extraction may have raced a confirm that parsed
                 # this statement meanwhile; then this upload is a plain duplicate of it.
-                if not _apply_proposal_if_pending(session, existing.id, rescored, **extra):
+                if not _apply_proposal_if_pending(
+                    session, existing.id, rescored, preserve_failed=retry_after_failure, **extra
+                ):
                     rescored = None
             else:
                 # Not re-scored (e.g. `no_text_layer`): only refresh the user and the file.
@@ -342,14 +338,22 @@ def propose_import(
             # Nothing to confirm and the kept copy (if any) is already filed under its readable
             # name: the upload that arrived with this duplicate is just a stray hash-named copy.
             _staged_pdf_path(file_sha256).unlink(missing_ok=True)
-        status = "duplicate" if existing.status == STATUS_PARSED else existing.status
+        status = (
+            "duplicate"
+            if existing.status == STATUS_PARSED
+            else STATUS_AWAITING_EXTRACTOR
+            if retry_after_failure and rescored is not None
+            else existing.status
+        )
         return ImportProposal(
             statement_id=existing.id,
             status=status,
-            issuer_id=existing.issuer_id,
-            parser_id=existing.parser_id,
-            layout_spec_id=existing.layout_spec_id,
-            detect_score=existing.detect_score,
+            issuer_id=rescored.issuer_id if rescored is not None else existing.issuer_id,
+            parser_id=rescored.parser_id if rescored is not None else existing.parser_id,
+            layout_spec_id=rescored.layout_spec_id
+            if rescored is not None
+            else existing.layout_spec_id,
+            detect_score=rescored.detect_score if rescored is not None else existing.detect_score,
             confident=not retry_after_failure
             and _is_confident(existing.issuer_id, existing.detect_score, existing.status)
             and (rescored is None or rescored.confident),
@@ -785,7 +789,17 @@ def confirm_import(
     bands = _bands_quietly(full_doc)
     detected_issuer_id = _detect_issuer_quietly(session, full_doc, bands)
     if remember_as_auto:
-        parser_id, layout_spec_id = resolve_auto(session, doc, issuer_id)
+        failed_parser = (
+            statement.parser_id
+            if statement.status in (STATUS_UNSUPPORTED_LAYOUT, STATUS_ERROR)
+            else None
+        )
+        parser_id, layout_spec_id = resolve_auto(
+            session,
+            doc,
+            issuer_id,
+            exclude=frozenset({failed_parser}) if failed_parser else frozenset(),
+        )
     parser = _resolve_parser(
         session, parser_id=parser_id, layout_spec_id=layout_spec_id, user_id=user_id
     )

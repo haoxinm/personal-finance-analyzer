@@ -380,7 +380,7 @@ _HOLDER_PREFIX_RE = re.compile(r"^[^:]{1,60}#\d{3,6}:\s*(?P<rest>.+)$")
 _HOLDER_MASK_RE = re.compile(r"#(\d{4}):")
 _YEAR_TO_DATE = r"(?:year[\s\u2010-\u2015-]+to[\s\u2010-\u2015-]+date|YTD)"
 _STATEMENT_DATE_LABEL = r"statement\s+(?:closing\s+)?date"
-_FOOTER_RE = re.compile(rf"^(?:page\s+\d+\s+of\s+\d+\s+)?{_STATEMENT_DATE_LABEL}\b", re.I)
+_FOOTER_RE = re.compile(rf"^(?P<page>page\s+\d+\s+of\s+\d+\s+)?{_STATEMENT_DATE_LABEL}\b", re.I)
 _END_MARKER_RE = re.compile(
     rf"^(?:\d{{4}}\s+)?(?:totals?\s+)?{_YEAR_TO_DATE}\b|^\d{{4}} totals\b|"
     r"^(?:total\s+)?(?:fees|interest)\s+charged\s+in\s*(?:19|20)\d{2}\b|"
@@ -399,9 +399,15 @@ SECTION_INTEREST = "interest"
 SECTION_OTHER = "other"
 
 
-def is_activity_end(text: str) -> bool:
+def is_activity_footer(text: str, *, after_data: bool = True) -> bool:
+    """Identify numbered footers or statement dates printed below transaction activity."""
+    match = _FOOTER_RE.match(text)
+    return match is not None and (after_data or match.group("page") is not None)
+
+
+def is_activity_end(text: str, *, after_data: bool = True) -> bool:
     """Recognize an adjacent summary, rate table or footer that ends transaction activity."""
-    return _END_MARKER_RE.match(text) is not None or _FOOTER_RE.match(text) is not None
+    return _END_MARKER_RE.match(text) is not None or is_activity_footer(text, after_data=after_data)
 
 
 def classify_section(text: str) -> tuple[str, str, bool] | None:
@@ -485,12 +491,13 @@ def _take_dates(
     date_formats: Sequence[str] = DEFAULT_DATE_FORMATS,
     *,
     x_limit: float = float("inf"),
+    max_dates: int = 2,
 ) -> tuple[list[tuple[PartialDate, float]], int, bool]:
     """Consume up to two leading date tokens: ``(dates with their x0, words used, month_name)``."""
     out: list[tuple[PartialDate, float]] = []
     i = 0
     month_name = False
-    while i < len(words) and len(out) < 2 and words[i].x0 < x_limit:
+    while i < len(words) and len(out) < max_dates and words[i].x0 < x_limit:
         w = words[i].text
         if _NUMERIC_DATE_RE.match(w):
             partial = parse_date(w, date_formats)
@@ -582,6 +589,8 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
             headers = find_headers(rows, page_number=page.page_number)
         scan.headers.extend(headers)
         starts = {h.first_row: h for h in headers}
+        last_header_start = headers[-1].first_row if headers else -1
+        row_count_before_page = len(scan.rows)
         skip_until = -1
         in_table = state.header is not None and not headers
         state.reset_continuity()
@@ -595,7 +604,10 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
                 state.reset_continuity()
                 continue
             if not in_table or state.header is None:
-                # A heading printed above the (first) column header still names its section.
+                # A heading above a column header can name its section. Text below the table
+                # cannot set the section of a headerless continuation page.
+                if idx >= last_header_start:
+                    continue
                 heading = (
                     classify_section(row.text)
                     if not _take_dates(row.words, scan.date_formats)[0]
@@ -606,9 +618,9 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
                     scan.section_headings.append(heading[0])
                     scan.holder_heading_count += int(heading[2])
                 continue
-            if not _handle_row(row, state, scan):
+            if not _handle_row(row, state, scan, after_data=len(scan.rows) > row_count_before_page):
                 in_table = False
-                if not _FOOTER_RE.match(row.text):
+                if not is_activity_footer(row.text):
                     state.header = None
                     state.section = state.section_kind = None
     return scan
@@ -628,14 +640,14 @@ class _PageState:
         self.orphan_amount = None
 
 
-def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
+def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: bool) -> bool:
     """Process one row beneath a header. Returns False when the table has ended."""
     header = state.header
     assert header is not None
     text = row.text.strip()
     if not text:
         return True
-    if is_activity_end(text):
+    if is_activity_end(text, after_data=after_data):
         state.reset_continuity()
         return False
 
@@ -656,8 +668,11 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
 
     date_cols = [c for c in header.columns if c.role in _DATE_ROLES]
     next_col = next((c for c in header.columns if c.x0 > date_cols[-1].x0), None)
-    date_limit = min(date_cols[-1].x1 + 12.0, next_col.x0 - 3.0) if next_col else float("inf")
-    dates, used, month_name = _take_dates(row.words, scan.date_formats, x_limit=date_limit)
+    # The date cell can be right-aligned even if its header label is left-aligned.
+    date_limit = next_col.x0 - 3.0 if next_col else float("inf")
+    dates, used, month_name = _take_dates(
+        row.words, scan.date_formats, x_limit=date_limit, max_dates=min(len(date_cols), 2)
+    )
     section = classify_section(text) if not dates else None
     if section is not None:
         label, kind, holder = section

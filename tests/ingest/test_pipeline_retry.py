@@ -169,7 +169,7 @@ def test_llm_timeout_then_retry_with_larger_timeout_uses_fresh_config(
     assert seen == [5, 300]
 
 
-def test_reproposing_a_failed_statement_reopens_it(
+def test_reproposing_a_failed_statement_keeps_failure_for_repeated_retries(
     session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import httpx
@@ -202,5 +202,39 @@ def test_reproposing_a_failed_statement_reopens_it(
     assert proposal.confident is False
     statement = session.get(Statement, statement_id)
     assert statement is not None
-    assert statement.status == "awaiting_extractor"
+    assert statement.status == "error"
+    assert statement.parser_id == "llm"
+    assert proposal.parser_id != "llm"
+    again = pipeline.propose_import(
+        session, tmp_path / "both.pdf", user_id=1, original_name="both.pdf"
+    )
+    assert again.parser_id != "llm" and again.confident is False
     assert statement.error_detail is not None and "timed out" in statement.error_detail
+
+
+def test_auto_retry_excludes_failed_parser(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statement_id, issuer_id = _failing_generic_statement(session, tmp_path)
+    statement = session.get(Statement, statement_id)
+    assert statement is not None
+    statement.status = "error"
+    statement.parser_id = "layout_b_credit"
+    session.commit()
+    seen: list[frozenset[str]] = []
+
+    def inspect_auto(*args: object, **kwargs: object) -> tuple[str, None]:
+        seen.append(kwargs["exclude"])  # type: ignore[arg-type]
+        raise ParserError("stopped for test")
+
+    monkeypatch.setattr(pipeline, "resolve_auto", inspect_auto)
+    with pytest.raises(ParserError, match="stopped for test"):
+        pipeline.confirm_import(
+            session,
+            statement_id,
+            issuer_id=issuer_id,
+            parser_id="auto",
+            layout_spec_id=None,
+            remember=False,
+        )
+    assert seen == [frozenset({"layout_b_credit"})]

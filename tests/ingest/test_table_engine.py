@@ -341,6 +341,51 @@ def test_h_routes_activity_with_or_without_summary(
     ]
 
 
+@pytest.mark.parametrize("statement_date_on_continuation_page", [False, True])
+@pytest.mark.parametrize("layout_id", ["layout_b_credit", "layout_h_credit"])
+def test_headerless_continuation_keeps_purchases(
+    layout_id: str,
+    statement_date_on_continuation_page: bool,
+) -> None:
+    footer = "Page 1 of 2 Statement Date: 01/31/2026"
+    first = _row_words(83, 9, [("ACCOUNT ACTIVITY", 40)])
+    first += _row_words(
+        100,
+        9,
+        [
+            ("Date of Transaction", 40),
+            ("Merchant Name or Transaction Description", 160),
+            ("Amount", 380),
+        ],
+    )
+    section = "PURCHASES" if layout_id == "layout_b_credit" else "PURCHASE"
+    first += _row_words(115, 9, [(section, 40)])
+    first += _row_words(130, 9, [("01/05", 40), ("SAMPLE SHOP ONE", 160), ("4.50", 380)])
+    first += _row_words(150, 9, [(footer, 40)])
+    first += _row_words(162, 9, [("Credits may take several days to appear.", 40)])
+
+    second = _row_words(130, 9, [("01/06", 40), ("SAMPLE SHOP TWO", 160), ("3.20", 380)])
+    if statement_date_on_continuation_page:
+        second += _row_words(100, 9, [("Statement Date: 01/31/2026", 40)])
+    text = f"ACCOUNT ACTIVITY\nMerchant Name or Transaction Description\n{footer}\n31 Days in Billing Period"
+    if layout_id == "layout_b_credit":
+        text = f"Opening Date: 01/01/2026\nClosing Date: 01/31/2026\n{text}"
+    pages = (
+        PageText(1, text, tuple(first), len(text)),
+        PageText(2, "", tuple(second), 50),
+    )
+    doc = ExtractedDoc("x", 2, pages, True)
+
+    selected = registry.select(doc)
+    assert selected.id == layout_id
+    assert [
+        (t.description, t.amount_minor, t.kind_hint) for t in selected.parse(doc).transactions
+    ] == [
+        ("SAMPLE SHOP ONE", 450, "purchase"),
+        ("SAMPLE SHOP TWO", 320, "purchase"),
+    ]
+
+
 def test_i_keeps_the_complete_tight_header_and_ignores_amounts_in_categories() -> None:
     words = _row_words(
         100,
@@ -383,6 +428,52 @@ def test_i_keeps_the_complete_tight_header_and_ignores_amounts_in_categories() -
         -1212,
         "SAMPLE REFUND 01/07/26 REFERENCE",
         "45.00 Tier",
+    )
+
+
+def test_i_reads_a_post_date_to_the_right_of_its_left_aligned_header() -> None:
+    words = _row_words(
+        100,
+        9,
+        [
+            ("Trans. Date", 40),
+            ("Post Date", 110),
+            ("Description", 230),
+            ("Amount", 370),
+            ("Category", 450),
+        ],
+    )
+    words += _row_words(
+        125,
+        9,
+        [("01/05/26", 40), ("01/06/26", 172), ("SAMPLE SHOP", 230), ("4.50", 370), ("Retail", 450)],
+    )
+    page = PageText(1, "Activity Period: Jan 1 - Jan 31, 2026", tuple(words), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+
+    selected = registry.select(doc)
+    assert selected.id == "layout_i_credit"
+    (txn,) = selected.parse(doc).transactions
+    assert (txn.transaction_date, txn.posted_date, txn.description) == (
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        "SAMPLE SHOP",
+    )
+
+
+def test_single_date_table_keeps_a_date_shaped_reference_in_the_description() -> None:
+    words = _row_words(100, 9, [("Date", 40), ("Description", 210), ("Amount", 380)])
+    words += _row_words(
+        125, 9, [("01/05/26", 40), ("01/06/26", 120), ("SAMPLE SHOP", 170), ("4.50", 380)]
+    )
+    page = PageText(1, "Activity Period: Jan 1 - Jan 31, 2026", tuple(words), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+
+    (txn,) = build_statement(doc, scan_document(doc), parser_id="test").transactions
+    assert (txn.posted_date, txn.transaction_date, txn.description) == (
+        date(2026, 1, 5),
+        None,
+        "01/06/26 SAMPLE SHOP",
     )
 
 

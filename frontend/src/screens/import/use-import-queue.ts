@@ -89,9 +89,8 @@ type Job = components["schemas"]["Job"];
 const LLM_CHOICE: ExtractorChoice = { kind: "parser", parserId: "llm" };
 
 /** Applies a (re)loaded statement to `item`. A statement that failed to parse — or one re-proposed
- * after such a failure, which the server reopens as `awaiting_extractor` with its `error_detail`
- * kept — is a retryable warning: the item stays importable, and after a built-in failure the LLM
- * is preselected when one is configured (it is never *run* without the user clicking Import). */
+ * after such a failure — is a retryable warning. A new failed attempt can offer the LLM when
+ * configured; a reopened failure keeps the freshly proposed alternative for review. */
 function applyStatement(item: ImportItem, statement: Statement, llmConfigured: boolean): ImportItem {
   const failed =
     statement.status === "unsupported_layout" ||
@@ -118,18 +117,18 @@ function applyStatement(item: ImportItem, statement: Statement, llmConfigured: b
       // Reopened server-side by a re-upload: the failure is from an earlier session/attempt.
       ...(!item.jobId ? { previous: true } : {}),
     },
-    extractorChoice: !llm && llmConfigured && statement.status !== "awaiting_extractor" ? LLM_CHOICE : item.extractorChoice,
+    extractorChoice: !llm && llmConfigured && item.jobId && statement.status !== "awaiting_extractor" ? LLM_CHOICE : item.extractorChoice,
   };
 }
 
 /** `item` with a fresh proposal applied (what a new upload of the same file would show): issuer,
  * extractor, proposal and statement are replaced; the pages, "remember" and any earlier failure
  * stay. A touched item keeps its own choice and only records the proposal as a suggestion when it
- * is a remembered one that differs. Items no longer awaiting an extractor are left alone. */
+ * is a remembered one that differs. Legacy reopened failures retain their retry choice too. */
 export function applyRefreshedProposal(item: ImportItem, statement: Statement, proposal: ExtractorProposal): ImportItem {
   if (item.status !== "awaiting_extractor") return item;
   const extractorChoice = extractorChoiceFromProposal(proposal);
-  if (item.choiceTouched) {
+  if (item.choiceTouched || (item.failure !== undefined && item.statement?.status === "awaiting_extractor")) {
     const differs = !sameChoice(item.extractorChoice, extractorChoice) || item.issuerId !== proposal.issuer_id;
     return {
       ...item,

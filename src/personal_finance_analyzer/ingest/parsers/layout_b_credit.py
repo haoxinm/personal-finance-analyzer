@@ -40,6 +40,7 @@ from personal_finance_analyzer.ingest.table_engine import (
     TableScan,
     classify_section,
     is_activity_end,
+    is_activity_footer,
     scan_document,
     statement_date_only_period,
 )
@@ -203,6 +204,7 @@ class LayoutBCreditParser:
         amount_left: float | None = None
 
         for page in doc.pages:
+            row_count_before_page = len(pendings)
             rows: tuple[Row, ...] = cluster_rows(page.words)
             for row in rows:
                 text = row.text.strip()
@@ -223,9 +225,13 @@ class LayoutBCreditParser:
                 if not in_activity:
                     continue
 
-                if is_activity_end(text):
+                if is_activity_end(text, after_data=len(pendings) > row_count_before_page):
                     current = None
-                    break
+                    if is_activity_footer(text):
+                        break
+                    section = None
+                    in_activity = False
+                    continue
 
                 if _ACTIVITY_HEADER_RE.search(text):
                     amount_left = next(
