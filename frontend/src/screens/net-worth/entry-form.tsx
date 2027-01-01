@@ -12,6 +12,7 @@ import {
   CATEGORY_LABELS,
   MONTH_LABELS,
   accountSuggestions,
+  retirementTransferHint,
   parseBalanceInput,
   periodLabel,
   toPeriod,
@@ -69,6 +70,10 @@ export function BalanceEntryForm({ users, selectedUserId, entries }: BalanceEntr
     const scoped = userId === null ? entries : entries.filter((e) => e.user_id === userId);
     return accountSuggestions(scoped, category);
   }, [entries, userId, category]);
+  const transferHint =
+    category === "retirement"
+      ? retirementTransferHint(entries, userId, account, Number(year), month)
+      : null;
 
   function validate() {
     const next: Record<string, string> = {};
@@ -182,7 +187,7 @@ export function BalanceEntryForm({ users, selectedUserId, entries }: BalanceEntr
           id={`${uid}-nw-account`}
           list={`${uid}-nw-account-suggestions`}
           autoComplete="off"
-          placeholder="e.g. Chase checking"
+          placeholder={category === "retirement" ? "e.g. workplace 401(k)" : "e.g. checking account"}
           value={account}
           onChange={(e) => setAccount(e.target.value)}
           {...field("account")}
@@ -245,7 +250,13 @@ export function BalanceEntryForm({ users, selectedUserId, entries }: BalanceEntr
         />
         {category === "credit_card" ? (
           <p className="text-xs text-muted-foreground">Enter what you owe as a positive number.</p>
+        ) : category === "retirement" ? (
+          <p className="text-xs text-muted-foreground">
+            Include 401(k), IRA and other retirement accounts. Moving an account? Set its old-category
+            balance to 0 for this month so it is not counted twice.
+          </p>
         ) : null}
+        {transferHint ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{transferHint}</p> : null}
         {fieldError("balance")}
       </div>
 

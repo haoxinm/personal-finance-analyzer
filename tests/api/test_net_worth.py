@@ -104,6 +104,7 @@ def test_summary_numbers_and_isolation(client: TestClient) -> None:
         ("checking", "C", 100000),
         ("savings", "S", 250000),
         ("investment", "I", 500000),
+        ("retirement", "Work plan", 750000),
         ("credit_card", "Card", 30000),
     ):
         client.post(
@@ -115,20 +116,24 @@ def test_summary_numbers_and_isolation(client: TestClient) -> None:
     assert data["currency"] == "USD" and data["user_id"] == a
     assert data["periods"] == ["2025-03"]
     snap = data["snapshot"]
-    assert snap["net_worth_minor"] == 820000
-    assert snap["assets_minor"] == 850000 and snap["liabilities_minor"] == 30000
+    assert snap["net_worth_minor"] == 1570000
+    assert snap["assets_minor"] == 1600000 and snap["liabilities_minor"] == 30000
     assert [c["category"] for c in snap["categories"]] == [
         "checking",
         "savings",
         "investment",
+        "retirement",
         "credit_card",
     ]
-    assert len(snap["accounts"]) == 4
+    assert len(snap["accounts"]) == 5
+    retirement = next(c for c in snap["categories"] if c["category"] == "retirement")
+    assert retirement["balance_minor"] == retirement["signed_minor"] == 750000
     assert data["series"][0]["by_category"]["credit_card"] == 30000
-    assert len(data["account_series"]) == 4
+    assert data["series"][0]["by_category"]["retirement"] == 750000
+    assert len(data["account_series"]) == 5
     combined = client.get("/api/net-worth/summary").json()
     assert combined["user_id"] is None
-    assert combined["snapshot"]["net_worth_minor"] == 821000
+    assert combined["snapshot"]["net_worth_minor"] == 1571000
 
 
 def test_summary_empty_and_bad_period(client: TestClient) -> None:

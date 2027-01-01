@@ -6,16 +6,17 @@ type Point = components["schemas"]["NetWorthPoint"];
 type AccountSeries = components["schemas"]["NetWorthAccountSeries"];
 type User = components["schemas"]["User"];
 
-export type Category = "checking" | "savings" | "investment" | "credit_card";
+export type Category = "checking" | "savings" | "investment" | "retirement" | "credit_card";
 
-export const CATEGORIES: readonly Category[] = ["checking", "savings", "investment", "credit_card"];
+export const CATEGORIES: readonly Category[] = ["checking", "savings", "investment", "retirement", "credit_card"];
 /** The "debit" side: shown in the pie. */
-export const ASSET_CATEGORIES: readonly Category[] = ["checking", "savings", "investment"];
+export const ASSET_CATEGORIES: readonly Category[] = ["checking", "savings", "investment", "retirement"];
 
 export const CATEGORY_LABELS: Record<string, string> = {
   checking: "Checking",
   savings: "Savings",
   investment: "Investment",
+  retirement: "Retirement",
   credit_card: "Credit card",
 };
 
@@ -73,11 +74,45 @@ export function accountSuggestions(entries: readonly Entry[], category: string):
   return out;
 }
 
+/** A prior nonzero balance with the same name in another category at or before the selected
+ * period can be carried forward alongside a retirement entry and counted twice. */
+export function retirementTransferHint(
+  entries: readonly Entry[],
+  userId: number | null,
+  accountName: string,
+  year: number,
+  month: number,
+): string | null {
+  const name = accountName.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  if (!name || userId === null) return null;
+  const latest = new Map<string, Entry>();
+  for (const entry of entries) {
+    if (
+      entry.user_id !== userId ||
+      entry.account_name.trim().replace(/\s+/g, " ").toLocaleLowerCase() !== name ||
+      entry.category === "retirement" ||
+      entry.year > year ||
+      (entry.year === year && entry.month > month)
+    ) {
+      continue;
+    }
+    const previous = latest.get(entry.category);
+    if (!previous || entry.year > previous.year || (entry.year === previous.year && entry.month > previous.month)) {
+      latest.set(entry.category, entry);
+    }
+  }
+  const active = [...latest.values()].filter((entry) => entry.balance_minor > 0);
+  if (active.length === 0) return null;
+  const categories = active.map((entry) => categoryLabel(entry.category)).join(" and ");
+  return `A nonzero ${categories} balance for this account already exists. If you are moving it to retirement, enter 0 in the old category for this month so it is not counted twice.`;
+}
+
 export interface CategoryRow {
   period: string;
   checking: number;
   savings: number;
   investment: number;
+  retirement: number;
   credit_card: number;
   net_worth: number;
 }
@@ -88,9 +123,27 @@ export function categorySeriesRows(series: readonly Point[]): CategoryRow[] {
     checking: p.by_category["checking"] ?? 0,
     savings: p.by_category["savings"] ?? 0,
     investment: p.by_category["investment"] ?? 0,
+    retirement: p.by_category["retirement"] ?? 0,
     credit_card: p.by_category["credit_card"] ?? 0,
     net_worth: p.net_worth_minor,
   }));
+}
+
+export interface RetirementTotals {
+  retirement_minor: number;
+  assets_excluding_retirement_minor: number;
+  net_worth_excluding_retirement_minor: number;
+}
+
+/** Retirement is already included in the standard totals; these derived figures show both views. */
+export function retirementTotals(snapshot: Snapshot): RetirementTotals {
+  const retirement_minor =
+    snapshot.categories.find((category) => category.category === "retirement")?.balance_minor ?? 0;
+  return {
+    retirement_minor,
+    assets_excluding_retirement_minor: snapshot.assets_minor - retirement_minor,
+    net_worth_excluding_retirement_minor: snapshot.net_worth_minor - retirement_minor,
+  };
 }
 
 export interface AccountLineKey {
@@ -142,7 +195,7 @@ export interface PieSlice {
   percent: number;
 }
 
-/** Debit categories only (checking/savings/investment) with a positive balance. */
+/** Asset categories with a positive balance. */
 export function pieSlices(snapshot: Snapshot | null | undefined): PieSlice[] {
   if (!snapshot) return [];
   const raw = snapshot.categories.filter(

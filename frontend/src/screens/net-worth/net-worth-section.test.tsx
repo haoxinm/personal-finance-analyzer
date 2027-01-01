@@ -29,7 +29,7 @@ describe("NetWorthSection", () => {
     mock(SUMMARY);
     render(<NetWorthSection userId={1} users={USERS} currency="USD" />, { wrapper: Wrapper });
     expect(screen.getAllByRole("status", { name: "Loading" }).length).toBeGreaterThan(0);
-    expect(await screen.findByTestId("net-worth-total")).toHaveTextContent("$8,200.00");
+    expect(await screen.findByTestId("net-worth-total")).toHaveTextContent("$15,700.00");
     expect(screen.getByTestId("net-worth-pie")).toBeInTheDocument();
     expect(screen.getByTestId("net-worth-trend-category")).toBeInTheDocument();
     expect(screen.getByRole("form", { name: "Add balance" })).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe("NetWorthSection", () => {
     const alert = await screen.findByTestId("net-worth-warnings");
     expect(alert).toHaveTextContent("Check these balances");
     expect(alert).toHaveTextContent(warning);
-    expect(await screen.findByTestId("net-worth-total")).toHaveTextContent("$8,200.00");
+    expect(await screen.findByTestId("net-worth-total")).toHaveTextContent("$15,700.00");
     unmount();
 
     mock({ ...SUMMARY, warnings: [] });

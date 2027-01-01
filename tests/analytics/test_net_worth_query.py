@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -52,21 +54,25 @@ def test_net_worth_assets_minus_card(session: Session) -> None:
     _add(session, u, "checking", "C", "2025-03", 100)
     _add(session, u, "savings", "S", "2025-03", 250)
     _add(session, u, "investment", "I", "2025-03", 500)
+    _add(session, u, "retirement", "Plan", "2025-03", 750)
     _add(session, u, "credit_card", "Card", "2025-03", 30)
     r = run_net_worth_query(session, NetWorthQuery(user_id=u))
     assert r.snapshot is not None
-    assert r.snapshot.assets_minor == 850
+    assert r.snapshot.assets_minor == 1600
     assert r.snapshot.liabilities_minor == 30
-    assert r.snapshot.net_worth_minor == 820
+    assert r.snapshot.net_worth_minor == 1570
     assert [c.category for c in r.snapshot.categories] == [
         "checking",
         "savings",
         "investment",
+        "retirement",
         "credit_card",
     ]
-    assert r.snapshot.categories[3].signed_minor == -30
+    assert r.snapshot.categories[3].signed_minor == 750
+    assert r.snapshot.categories[4].signed_minor == -30
     assert r.snapshot.previous_period is None and r.snapshot.change_minor is None
     assert r.series[0].by_category["credit_card"] == 30
+    assert r.series[0].by_category["retirement"] == 750
 
 
 def test_carry_forward(session: Session) -> None:
@@ -98,6 +104,24 @@ def test_no_value_before_first_entry(session: Session) -> None:
     new = next(s for s in r.account_series if s.account_name == "New")
     assert [p.period for p in new.points] == ["2025-02"]
     assert r.series[0].net_worth_minor == 100
+
+
+def test_zero_balance_closed_accounts_are_not_stale_but_stay_in_history(session: Session) -> None:
+    u, _ = _users(session)
+    _add(session, u, "checking", "Closed", "2025-01", 100)
+    _add(session, u, "checking", "Closed", "2025-02", 0)
+    _add(session, u, "savings", "Open", "2025-01", 500)
+    result = run_net_worth_query(session, NetWorthQuery(user_id=u, today=date(2025, 8, 1)))
+    assert result.snapshot is not None
+    closed = next(
+        account for account in result.snapshot.accounts if account.account_name == "Closed"
+    )
+    opened = next(account for account in result.snapshot.accounts if account.account_name == "Open")
+    assert closed.balance_minor == 0 and not closed.stale and closed.months_old == 6
+    assert opened.balance_minor == 500 and opened.stale and opened.months_old == 7
+    assert result.snapshot.net_worth_minor == 500
+    assert result.series[0].net_worth_minor == 600
+    assert result.series[-1].net_worth_minor == 500
 
 
 def test_snapshot_period_selection(session: Session) -> None:

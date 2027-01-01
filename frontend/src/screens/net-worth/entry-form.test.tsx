@@ -82,6 +82,22 @@ describe("BalanceEntryForm", () => {
     expect(screen.getByLabelText(/Amount owed/)).toBeInTheDocument();
   });
 
+  it("explains retirement balances and accepts a retirement account", async () => {
+    render(
+      <BalanceEntryForm
+        users={USERS}
+        selectedUserId={1}
+        entries={[entry({ account_name: "Work plan", category: "investment", year: 2025, month: 3 })]}
+      />,
+      { wrapper: Wrapper },
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Category"), "retirement");
+    expect(screen.getByText(/401\(k\), IRA/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Account name")).toHaveAttribute("placeholder", "e.g. workplace 401(k)");
+    await userEvent.type(screen.getByLabelText("Account name"), "Work plan");
+    expect(screen.getByRole("status")).toHaveTextContent(/counted twice/);
+  });
+
   it("offers account suggestions from existing entries for the category", async () => {
     const entries = [
       entry({ id: 1, account_name: "Chase checking" }),

@@ -3,8 +3,8 @@
 Data volume is tiny (a handful of accounts x months), so rows are loaded and aggregated in
 Python. With `carry_forward` an account's value for month M is its latest entry at or before M,
 flagged `carried` when that entry is from an earlier month and `stale` when it is more than
-`STALE_AFTER_MONTHS` months old (`months_old` says how many; the balance is still counted: the flag
-only tells the UI the figure may be out of date). Age is measured to the requested ``period``, or,
+`STALE_AFTER_MONTHS` months old and has a nonzero balance (`months_old` says how many; the balance
+is still counted: the flag only tells the UI the figure may be out of date). Age is measured to the requested ``period``, or,
 for the default latest snapshot, to the current calendar month (`NetWorthQuery.today`, injectable
 for tests), so an account that has not been updated for months is flagged even when it is the
 newest entry in the data; a closed account stops counting once a zero balance is entered. An account has no value (not zero) before its
@@ -265,7 +265,7 @@ def run_net_worth_query(session: Session, q: NetWorthQuery) -> NetWorthResult:
                     signed_minor=signed_balance(key[1], hit[0]),
                     as_of=_label(hit[1]),
                     carried=hit[1] != snap_idx,
-                    stale=age_idx - hit[1] > STALE_AFTER_MONTHS,
+                    stale=hit[0] > 0 and age_idx - hit[1] > STALE_AFTER_MONTHS,
                     months_old=age_idx - hit[1],
                 )
             )

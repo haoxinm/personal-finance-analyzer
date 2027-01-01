@@ -4,17 +4,17 @@ Pure data and helpers: no I/O, no database, no network, and no LLM. Balances are
 financial data and never reach an egress seam.
 
 A balance is a non-negative integer count of minor currency units. Asset categories (checking,
-savings, investment) count positively toward net worth; a liability (credit card) stores the
-*amount owed* as a magnitude and counts negatively.
+savings, investment, retirement) count positively toward net worth; a liability (credit card)
+stores the *amount owed* as a magnitude and counts negatively.
 """
 
 from __future__ import annotations
 
 from typing import Literal, get_args
 
-BalanceCategory = Literal["checking", "savings", "investment", "credit_card"]
+BalanceCategory = Literal["checking", "savings", "investment", "retirement", "credit_card"]
 BALANCE_CATEGORIES: tuple[str, ...] = get_args(BalanceCategory)
-ASSET_CATEGORIES: tuple[str, ...] = ("checking", "savings", "investment")
+ASSET_CATEGORIES: tuple[str, ...] = ("checking", "savings", "investment", "retirement")
 LIABILITY_CATEGORIES: tuple[str, ...] = ("credit_card",)
 
 
