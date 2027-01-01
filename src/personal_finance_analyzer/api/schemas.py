@@ -155,6 +155,7 @@ class Statement(_Model):
     account_id: int | None
     issuer_id: int | None = None
     parser_id: str | None = None
+    parser_version: str | None = None
     layout_spec_id: int | None = None
     status: StatementStatus
     period_start: date | None
@@ -445,6 +446,8 @@ class Transaction(_Model):
     id: int
     statement_id: int
     account_id: int
+    #: Owner of this transaction (present on transaction and review responses).
+    user_id: int | None = None
     posted_date: date
     transaction_date: date | None
     description_raw: str
@@ -930,6 +933,7 @@ class CategoryCreate(_Model):
 
 class CategoryUpdate(_Model):
     name: str | None = None
+    key: str | None = None
 
 
 class CategoryReorder(_Model):
@@ -947,6 +951,7 @@ class SubcategoryCreate(_Model):
 class SubcategoryUpdate(_Model):
     name: str | None = None
     category_key: str | None = None
+    key: str | None = None
 
 
 class SubcategoryImpact(_Model):
@@ -1124,6 +1129,7 @@ class StatementPreviewPage(_Model):
 
 
 class Rule(_Model):
+    user_id: int | None = None
     id: int
     pattern: str
     category_key: str
@@ -1191,6 +1197,7 @@ class RuleApplyPreview(_Model):
 
 
 class RuleCreate(_Model):
+    user_id: int | None = None
     pattern: str
     match_type: Literal["exact", "contains", "regex"] = "contains"
     category_key: str
@@ -1612,6 +1619,10 @@ class TaxFormDetail(TaxFormOut):
 
 class TaxDocument(_Model):
     id: int
+    parser_id: str | None = None
+    parser_version: str | None = None
+    extraction_methods: list[TaxExtractionMethod] | None = None
+    joint_return: bool = False
     user_id: int
     original_name: str
     tax_year: int | None

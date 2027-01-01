@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { usePatchTransaction, useSettings, useTaxonomy } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
@@ -60,6 +60,7 @@ import type { Transaction } from "./types";
  * `Subcategory.id` (see `use-pending-subcategories.ts`).
  */
 export default function ReviewScreen() {
+  const navigate = useNavigate();
   const sel = useSelectedUser();
   // In compare mode only the active pane handles the document-level shortcuts.
   const shortcutsEnabled = usePaneShortcutsEnabled();
@@ -284,6 +285,7 @@ export default function ReviewScreen() {
       {editing ? (
         <EditPopover
           transaction={editing}
+          onManageRule={(merchant) => navigate("/spending/rules", { state: { ruleMerchant: merchant, ruleUserId: editing.user_id } })}
           categories={categories}
           onSave={(patch) => void saveEdit(patch)}
           onClose={() => setEditing(null)}

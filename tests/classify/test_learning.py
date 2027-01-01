@@ -796,3 +796,44 @@ def test_undo_remaps_a_row_to_the_merge_target(session: Session) -> None:
     assert outcome.remapped == (txn.id,)
     assert outcome.taxonomy_skipped == ()
     assert (txn.category_id, txn.subcategory_id) == category_ids(session, *WHOLESALE)
+
+
+def test_apply_rule_requires_explicit_override_for_manual_edits_and_non_spend(
+    session: Session,
+) -> None:
+    seed = base(session)
+    user, _, _ = seed
+    category_id, subcategory_id = category_ids(session, *GROCERY)
+    rule = Rule(
+        user_id=user.id,
+        match_type="exact",
+        pattern="example shop",
+        category_id=category_id,
+        subcategory_id=subcategory_id,
+        kind_override="purchase",
+        priority=50,
+        enabled=True,
+        source="user",
+    )
+    session.add(rule)
+    edited = _txn(session, seed, 1001, "example shop", category=DINING, classified_by="user")
+    payment = _txn(
+        session,
+        seed,
+        1002,
+        "example shop",
+        category=DINING,
+        classified_by="user_rule",
+        kind="payment",
+    )
+    session.flush()
+    assert cascade.preview_rule_application(session, rule).matches == 0
+    preview = cascade.preview_rule_application(session, rule, include_user_edits=True)
+    assert preview.matches == 2 and preview.kind_changes == 1
+    count, undo = cascade.apply_rule_to_existing(session, rule, include_user_edits=True)
+    assert count == 2
+    assert edited.category_id == category_id and payment.kind == "purchase"
+    assert len(undo.transactions) == 2
+    cascade.undo_accept(session, undo)
+    assert edited.classified_by == "user"
+    assert payment.kind == "payment" and not payment.is_spend

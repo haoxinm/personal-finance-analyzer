@@ -997,8 +997,10 @@ def create_rule(
     category_id: int,
     subcategory_id: int,
     kind_override: str | None,
+    user_id: int | None = None,
 ) -> Rule:
     rule = Rule(
+        user_id=user_id,
         match_type=match_type,
         pattern=pattern,
         category_id=category_id,

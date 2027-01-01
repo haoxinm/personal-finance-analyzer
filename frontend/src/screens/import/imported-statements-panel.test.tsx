@@ -349,6 +349,21 @@ describe("ImportedStatementsPanel", () => {
     });
   });
 
+  it("identifies the parser, LLM or saved template on each imported statement", async () => {
+    const { fn } = makeFetch({
+      statements: [
+        statement({ parser_version: "3" }),
+        statement({ id: 2, parser_id: "llm" }),
+        statement({ id: 3, layout_spec_id: 20, parser_version: "1" }),
+      ],
+      specs: [{ id: 20, name: "Personal template", version: 2 }],
+    });
+    await renderPanel(fn);
+    expect(await screen.findByText("Imported with layout_a_credit v3")).toBeInTheDocument();
+    expect(screen.getByText("Imported with LLM")).toBeInTheDocument();
+    expect(await screen.findByText("Imported with Personal template v1")).toBeInTheDocument();
+  });
+
   it("lists statements with account, period and count, and flags totals that do not reconcile", async () => {
     const { fn } = makeFetch({
       statements: [statement(), statement({ id: 2, original_name: "old.pdf", period_end: "2026-02-28", reconciliation_delta_minor: 1250 })],

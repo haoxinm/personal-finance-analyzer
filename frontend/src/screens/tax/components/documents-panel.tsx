@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import type { components } from "@/api/client";
 import { UserSwitcher } from "@/components/primitives/user-switcher";
@@ -21,9 +21,11 @@ import {
   documentStatusLabel,
   errorMessage,
   formTypeLabel,
+  taxDocumentSource,
   type TaxDocument,
   type TaxFormType,
 } from "../logic";
+import { TaxNotices } from "./tax-notices";
 import { DocumentDetail } from "./document-detail";
 import { LlmReadSection } from "./llm-read-section";
 
@@ -146,7 +148,7 @@ function DocumentRow({
     <li ref={rowRef} className="flex flex-col gap-2 p-3" data-testid="tax-document">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">{d.original_name}</span>
-        {d.form_types.map((f) => (
+        {[...new Set(d.form_types)].map((f) => (
           <Badge key={f} variant="secondary">
             {formTypeLabel(f)}
           </Badge>
@@ -154,6 +156,11 @@ function DocumentRow({
         <Badge variant={d.status === "parsed" ? "accent" : "destructive"}>
           {documentStatusLabel(d.status)}
         </Badge>
+        {d.status === "parsed" ? (
+          <span className="text-xs text-muted-foreground" data-testid="tax-document-source">
+            {taxDocumentSource(d)}
+          </span>
+        ) : null}
         {replacedForms && replacedForms.length > 0 ? (
           <Badge
             variant="outline"
@@ -295,13 +302,17 @@ function DocumentRow({
       {d.error_detail ? (
         <p className="text-xs text-destructive">{d.error_detail}</p>
       ) : null}
-      {d.warnings.length > 0 ? (
-        <ul className="list-disc pl-5 text-xs text-muted-foreground">
-          {d.warnings.map((w, i) => (
-            <li key={i}>{w}</li>
-          ))}
-        </ul>
+      {d.form_types.includes("1040") && d.tax_year != null && users.length > 1 ? (
+        <p className="text-xs text-muted-foreground">
+          {d.joint_return ? "Joint return." : "Filing jointly?"} Keep one copy under one person.
+          In the estimate for {d.tax_year}, choose Married filing jointly and select the spouse.
+          The combined overview then counts household income once.{" "}
+          <Link className="underline underline-offset-2" to={`/tax/estimate?user=${d.user_id}&year=${d.tax_year}`}>
+            Review filing status and spouse
+          </Link>
+        </p>
       ) : null}
+      <TaxNotices scope={`document:${d.user_id}:${d.id}:${d.created_at}`} messages={d.warnings} />
       {canReadWithLlm && llmOpen ? (
         <div id={llmId}>
           <LlmReadSection document={d} />

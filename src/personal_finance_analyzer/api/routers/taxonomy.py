@@ -136,7 +136,7 @@ def reorder_categories(
 def update_category(
     key: str, body: schemas.CategoryUpdate, session: SessionDep
 ) -> schemas.Category:
-    cat = _run(session, lambda: gateway.update_category(session, key, name=body.name))
+    cat = _run(session, lambda: gateway.update_category(session, key, name=body.name, key=body.key))
     session.commit()
     return _category_schema(session, cat)
 
@@ -159,6 +159,19 @@ def archive_category(
     )
     session.commit()
     return _category_schema(session, cat, include_archived=True)
+
+
+@router.post("/taxonomy/categories/{key}/restore", response_model=schemas.Category)
+def restore_category(key: str, session: SessionDep) -> schemas.Category:
+    cat = _run(session, lambda: gateway.restore_category(session, key))
+    session.commit()
+    return _category_schema(session, cat)
+
+
+@router.delete("/taxonomy/categories/{key}/permanent", status_code=204)
+def delete_category_permanently(key: str, session: SessionDep) -> None:
+    _run(session, lambda: gateway.delete_custom_category(session, key))
+    session.commit()
 
 
 @router.post("/taxonomy/categories/{key}/merge", response_model=schemas.Category)
@@ -188,7 +201,7 @@ def update_subcategory(
     sub = _run(
         session,
         lambda: gateway.update_subcategory(
-            session, subcategory_id, name=body.name, category_key=body.category_key
+            session, subcategory_id, name=body.name, category_key=body.category_key, key=body.key
         ),
     )
     session.commit()
@@ -205,6 +218,19 @@ def archive_subcategory(
     )
     session.commit()
     return _subcategory_schema(sub)
+
+
+@router.post("/taxonomy/subcategories/{subcategory_id}/restore", response_model=schemas.Subcategory)
+def restore_subcategory(subcategory_id: int, session: SessionDep) -> schemas.Subcategory:
+    sub = _run(session, lambda: gateway.restore_subcategory(session, subcategory_id))
+    session.commit()
+    return _subcategory_schema(sub)
+
+
+@router.delete("/taxonomy/subcategories/{subcategory_id}/permanent", status_code=204)
+def delete_subcategory_permanently(subcategory_id: int, session: SessionDep) -> None:
+    _run(session, lambda: gateway.delete_custom_subcategory(session, subcategory_id))
+    session.commit()
 
 
 @router.post("/taxonomy/subcategories/{subcategory_id}/approve", response_model=schemas.Subcategory)

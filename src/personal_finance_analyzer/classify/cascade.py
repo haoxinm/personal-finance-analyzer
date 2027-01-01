@@ -661,7 +661,7 @@ def _upsert_exact_rule(
 # --------------------------------------------------------------------------------------------
 
 
-def rule_target_ids(session: Session, rule: Rule) -> list[int]:
+def rule_target_ids(session: Session, rule: Rule, *, include_user_edits: bool = False) -> list[int]:
     """Ids of existing transactions `rule` would reclassify if applied now.
 
     A transaction qualifies when `rule` is the *first* enabled user rule matching its
@@ -673,13 +673,16 @@ def rule_target_ids(session: Session, rule: Rule) -> list[int]:
         return []
     user_rules, _ = _load_rule_sets(session)
 
-    candidate_keys = session.execute(
-        select(Transaction.merchant_key)
-        .where(
+    eligibility = (
+        []
+        if include_user_edits
+        else [
             Transaction.kind.not_in(tuple(_NON_SPEND_KINDS)),
             Transaction.classified_by.is_distinct_from(USER_CLASSIFIED),
-        )
-        .distinct()
+        ]
+    )
+    candidate_keys = session.execute(
+        select(Transaction.merchant_key).where(*eligibility).distinct()
     ).scalars()
     matching_keys = [key for key in candidate_keys if key and _safe_rule_matches(rule, key)]
 
@@ -689,8 +692,7 @@ def rule_target_ids(session: Session, rule: Rule) -> list[int]:
         rows = session.execute(
             select(Transaction).where(
                 Transaction.merchant_key.in_(chunk),
-                Transaction.kind.not_in(tuple(_NON_SPEND_KINDS)),
-                Transaction.classified_by.is_distinct_from(USER_CLASSIFIED),
+                *eligibility,
             )
         ).scalars()
         for txn in rows:
@@ -711,7 +713,11 @@ def rule_target_ids(session: Session, rule: Rule) -> list[int]:
                 txn.category_id == rule.category_id
                 and txn.subcategory_id == rule.subcategory_id
                 and not txn.needs_review
-                and (rule.kind_override is None or rule.kind_override == txn.kind)
+                and (
+                    rule.kind_override is None
+                    or rule.kind_override == txn.kind
+                    or txn.source == "manual"
+                )
             )
             if not already:
                 targets.append(txn.id)
@@ -730,12 +736,19 @@ class RuleApplyPreview:
     all_users: bool
 
 
-def preview_rule_application(session: Session, rule: Rule) -> RuleApplyPreview:
+def preview_rule_application(
+    session: Session, rule: Rule, *, include_user_edits: bool = False
+) -> RuleApplyPreview:
     """Count what `apply_rule_to_existing(session, rule)` would change, without changing it."""
-    targets = [session.get(Transaction, txn_id) for txn_id in rule_target_ids(session, rule)]
+    targets = [
+        session.get(Transaction, txn_id)
+        for txn_id in rule_target_ids(session, rule, include_user_edits=include_user_edits)
+    ]
     rows = [t for t in targets if t is not None]
     kind_changes = sum(
-        1 for t in rows if rule.kind_override is not None and rule.kind_override != t.kind
+        1
+        for t in rows
+        if rule.kind_override is not None and rule.kind_override != t.kind and t.source != "manual"
     )
     return RuleApplyPreview(
         matches=len(rows),
@@ -745,14 +758,16 @@ def preview_rule_application(session: Session, rule: Rule) -> RuleApplyPreview:
     )
 
 
-def apply_rule_to_existing(session: Session, rule: Rule) -> tuple[int, AcceptUndo]:
+def apply_rule_to_existing(
+    session: Session, rule: Rule, *, include_user_edits: bool = False
+) -> tuple[int, AcceptUndo]:
     """Apply `rule` to every transaction `rule_target_ids` selects (the rule's category, its kind
     override if any, `classified_by='user_rule'`, no longer flagged for review). Returns how many
     were changed and an `AcceptUndo` (the same token Review's accept returns, so
     `undo_accept` / `POST /review/undo` reverses it; it carries no rule). Never touches a
-    user-corrected row. Does not commit."""
+    user-corrected row unless `include_user_edits` is set. Does not commit."""
     snapshots: list[TransactionSnapshot] = []
-    for txn_id in rule_target_ids(session, rule):
+    for txn_id in rule_target_ids(session, rule, include_user_edits=include_user_edits):
         txn = session.get(Transaction, txn_id)
         if txn is None:  # pragma: no cover - defensive
             continue

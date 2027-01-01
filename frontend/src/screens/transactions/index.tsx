@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import * as React from "react";
 
 import { usePatchTransaction, useTaxonomy } from "@/api/hooks";
@@ -42,6 +43,7 @@ import { useGridParams } from "./use-grid-params";
  * dependency — flagged in the P3-C report).
  */
 export default function TransactionsScreen() {
+  const navigate = useNavigate();
   const [urlFilters, setFilters] = useSpendQueryParams();
   const [gridParams, setGridParams] = useGridParams();
   const sel = useSelectedUser();
@@ -557,6 +559,7 @@ export default function TransactionsScreen() {
       {editing ? (
         <EditPopover
           transaction={editing}
+          onManageRule={(merchant) => navigate("/spending/rules", { state: { ruleMerchant: merchant, ruleUserId: editing.user_id } })}
           categories={categories}
           onSave={(patch) => void handleSaveEdit(patch)}
           onClose={() => setEditing(null)}

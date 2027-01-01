@@ -47,6 +47,7 @@ export interface EditPopoverProps {
     createRule?: boolean;
   }) => void;
   onClose: () => void;
+  onManageRule?: (merchant: string) => void;
   saving?: boolean;
   /** What each classification layer would say about this transaction (the candidates endpoint),
    * once loaded; the chips render only when given. */
@@ -90,6 +91,7 @@ export function EditPopover({
   categories,
   onSave,
   onClose,
+  onManageRule,
   saving,
   candidates,
   conflict = false,
@@ -501,8 +503,16 @@ export function EditPopover({
           />
         </label>
         <p className="text-xs text-muted-foreground" data-testid="edit-scope-note">
-          This change applies to this transaction only. Rules and re-classifying will not change it.
+          This change applies to this transaction only. Automatic classification preserves it; you can explicitly include it when applying a rule.
         </p>
+        {merchant !== "" && onManageRule ? (
+          <div className="flex flex-col gap-1 text-xs">
+            <button type="button" className="self-start underline underline-offset-4 disabled:opacity-50" disabled={dirty || saving} onClick={() => onManageRule(merchant)}>
+              Edit or create a rule for this merchant
+            </button>
+            {dirty ? <span>Save or cancel your edits before opening Rules.</span> : null}
+          </div>
+        ) : null}
         {merchant !== "" ? (
           <label className="flex items-start gap-2 text-xs text-muted-foreground">
             <input

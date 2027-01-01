@@ -115,6 +115,7 @@ export function document(over: Partial<TaxDocument> = {}): TaxDocument {
     tax_year: 2024,
     status: "parsed",
     form_types: ["w2"],
+    joint_return: false,
     page_count: 1,
     warnings: [],
     error_detail: null,

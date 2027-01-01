@@ -82,7 +82,7 @@ export default function TaxOverviewScreen() {
           <YearPicker years={years} value={year} onChange={setYear} />
           {summary ? (
             <>
-              <BasisBanner summary={summary} />
+              <BasisBanner summary={summary} userId={sel.selectedUserId} />
               <SummaryCards summary={summary} />
             </>
           ) : null}

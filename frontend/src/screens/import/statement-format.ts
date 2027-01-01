@@ -194,3 +194,16 @@ export function extractorDisplayName(parserId: string | null | undefined): strin
   if (parserId === "llm") return "LLM extractor";
   return `built-in parser ${parserId.replace(/_/g, " ")}`;
 }
+
+export function statementSource(
+  statement: Statement,
+  specs: readonly components["schemas"]["LayoutSpec"][] = [],
+): string {
+  const template = specs.find((spec) => spec.id === statement.layout_spec_id);
+  const source = template?.name ?? (statement.layout_spec_id != null
+    ? `Template #${statement.layout_spec_id}`
+    : statement.parser_id === "llm" ? "LLM" : statement.parser_id);
+  if (!source) return "Source unavailable";
+  const version = statement.parser_version ?? template?.version;
+  return `Imported with ${source}${version ? ` v${version}` : ""}`;
+}

@@ -39,11 +39,6 @@ export function useApplyRuleFlow(onApplied?: () => void) {
   function start(rule: { id: number; pattern: string; kind?: string | null }) {
     previewRule.mutate(rule.id, {
       onSuccess: (preview) => {
-        if (preview.matches === 0) {
-          toast({ title: applyResultTitle(0), variant: "success" });
-          onApplied?.();
-          return;
-        }
         setPending({ id: rule.id, pattern: rule.pattern, kind: rule.kind ?? null, preview });
       },
       onError: (err) => fail("Could not check the rule", err),
@@ -52,7 +47,7 @@ export function useApplyRuleFlow(onApplied?: () => void) {
 
   function confirm() {
     if (!pending) return;
-    applyRule.mutate(pending.id, {
+    applyRule.mutate({ id: pending.id, includeUserEdits: pending.includeUserEdits ?? false }, {
       onSuccess: ({ updated, undo }) => {
         setPending(null);
         toast({
@@ -90,7 +85,13 @@ export function useApplyRuleFlow(onApplied?: () => void) {
   const dialog = pending ? (
     <ApplyConfirm
       pending={pending}
-      busy={applyRule.isPending}
+      busy={applyRule.isPending || previewRule.isPending}
+      onIncludeChange={(checked) => {
+        previewRule.mutate({ id: pending.id, includeUserEdits: checked }, {
+          onSuccess: (preview) => setPending((current) => current ? { ...current, preview, includeUserEdits: checked } : null),
+          onError: (err) => fail("Could not check the rule", err),
+        });
+      }}
       onConfirm={confirm}
       onCancel={() => setPending(null)}
     />

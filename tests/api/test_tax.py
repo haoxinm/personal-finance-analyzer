@@ -173,6 +173,9 @@ def test_upload_each_fixture_type(
 def test_w2_detail_contents(client: TestClient, user_id: int) -> None:
     body = _upload(client, "tax_w2", "normal", user_id).json()
     detail = client.get(f"/api/tax/documents/{body['document']['id']}").json()
+    assert detail["parser_id"] == body["document"]["parser_id"] == "tax_w2"
+    assert detail["parser_version"]
+    assert detail["extraction_methods"] == ["parser"]
     (form,) = detail["forms"]
     assert form["role"] == "source"
     assert form["payer_name"] == "Pinecrest Logistics LLC"

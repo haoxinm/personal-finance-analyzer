@@ -332,4 +332,45 @@ describe("TaxonomyTab editor", () => {
     expect(await screen.findByText("merged into Groceries")).toBeInTheDocument();
     expect(screen.getByText("merged into another subcategory")).toBeInTheDocument();
   });
+
+  it("offers an alternate key when a move collides", async () => {
+    const calls = setUp({
+      "GET /taxonomy": () => TAXONOMY.map((category) => category.key === "travel" ? {
+        ...category,
+        subcategories: [...category.subcategories, { id: 9, key: "dining", name: "Dining Elsewhere", pending: false, protected: false, origin: "user" }],
+      } : category),
+      "PATCH /taxonomy": async (req) => {
+        const body = (await req.clone().json()) as { key?: string; name?: string };
+        calls.push({ method: req.method, path: new URL(req.url).pathname, search: new URL(req.url).search, body });
+        if (!body.key) {
+          return jsonResponse(409, { detail: { code: "taxonomy_conflict", message: "travel already has a subcategory with key dining; choose a new key to move it" } });
+        }
+        return jsonResponse(200, { id: 2, key: body.key, name: body.name ?? "Dining", archived: false });
+      },
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByText("Dining");
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Move Dining to" }), "Travel");
+    const keyInput = await screen.findByLabelText("New key for destination");
+    await userEvent.type(keyInput, "restaurants");
+    await userEvent.click(screen.getByRole("button", { name: "Move with new key" }));
+    await waitFor(() => expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(2));
+
+  });
+
+  it("asks before permanently deleting an archived category", async () => {
+    const archived: Category = { ...TAXONOMY[1]!, key: "old_travel", name: "Old Travel", archived: true };
+    const calls = setUp({
+      "GET /taxonomy": () => [archived],
+      "DELETE /taxonomy/categories": () => jsonResponse(204, undefined),
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByRole("heading", { name: /Delete .* permanently\?/ })).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "DELETE" && call.path.includes("permanent"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(calls.some((call) => call.method === "DELETE" && call.path.includes("permanent"))).toBe(false);
+  });
 });

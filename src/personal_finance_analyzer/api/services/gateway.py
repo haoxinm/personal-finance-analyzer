@@ -479,9 +479,11 @@ def create_category(session: Session, name: str, subcategory_names: list[str] | 
     return _resolve(_ADMIN, "create_category")(session, name, subcategory_names)
 
 
-def update_category(session: Session, category_key: str, *, name: str | None = None) -> Any:
+def update_category(
+    session: Session, category_key: str, *, name: str | None = None, key: str | None = None
+) -> Any:
     """Rename a category (does not commit)."""
-    return _resolve(_ADMIN, "update_category")(session, category_key, name=name)
+    return _resolve(_ADMIN, "update_category")(session, category_key, name=name, key=key)
 
 
 def reorder_categories(session: Session, keys: list[str]) -> Any:
@@ -510,6 +512,14 @@ def archive_category(
     )
 
 
+def restore_category(session: Session, category_key: str) -> Any:
+    return _resolve(_ADMIN, "restore_category")(session, category_key)
+
+
+def delete_custom_category(session: Session, category_key: str) -> None:
+    _resolve(_ADMIN, "delete_custom_category")(session, category_key)
+
+
 def merge_category(session: Session, category_key: str, into_key: str) -> Any:
     """Merge one category into another (does not commit)."""
     return _resolve(_ADMIN, "merge_category")(session, category_key, into_key)
@@ -526,10 +536,11 @@ def update_subcategory(
     *,
     name: str | None = None,
     category_key: str | None = None,
+    key: str | None = None,
 ) -> Any:
     """Rename and/or move a subcategory (does not commit)."""
     return _resolve(_ADMIN, "update_subcategory")(
-        session, subcategory_id, name=name, category_key=category_key
+        session, subcategory_id, name=name, category_key=category_key, key=key
     )
 
 
@@ -540,6 +551,14 @@ def archive_subcategory(
     return _resolve(_ADMIN, "archive_subcategory")(
         session, subcategory_id, reassign_to_id=reassign_to_id
     )
+
+
+def restore_subcategory(session: Session, subcategory_id: int) -> Any:
+    return _resolve(_ADMIN, "restore_subcategory")(session, subcategory_id)
+
+
+def delete_custom_subcategory(session: Session, subcategory_id: int) -> None:
+    _resolve(_ADMIN, "delete_custom_subcategory")(session, subcategory_id)
 
 
 # ---------------------------------------------------------------------------

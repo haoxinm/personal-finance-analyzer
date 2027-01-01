@@ -8,7 +8,7 @@ import { useJobProgress, type JobEvent } from "@/hooks/use-job-progress";
 import { Money } from "@/components/primitives/money";
 
 import { isSkipConfirmForIssuer, setSkipConfirmForIssuer } from "./storage";
-import { attentionNotes, hasNoTransactions, parseShapeWarnings, statementTransactionsUrl } from "./statement-format";
+import { statementSource, attentionNotes, hasNoTransactions, parseShapeWarnings, statementTransactionsUrl } from "./statement-format";
 import { isConfidentProposal } from "./use-import-queue";
 import type { ImportItem } from "./types";
 
@@ -118,6 +118,9 @@ export function StatementCard({
             <p className="truncate text-sm font-medium text-foreground" title={item.fileName}>
               {item.fileName}
             </p>
+            {item.status === "parsed" && item.statement ? (
+              <p className="text-xs text-muted-foreground">{statementSource(item.statement)}</p>
+            ) : null}
             {item.status === "extracting" && item.jobEvent ? (
               <p className="text-xs text-muted-foreground">
                 {item.jobEvent.message ?? `${Math.round(item.jobEvent.progress * 100)}%`}

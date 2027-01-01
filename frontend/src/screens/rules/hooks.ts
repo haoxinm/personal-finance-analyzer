@@ -49,9 +49,11 @@ export type RuleApplyResult = {
  */
 export function useRuleApplyPreview() {
   return useMutation({
-    mutationFn: async (id: number): Promise<RuleApplyPreview> => {
+    mutationFn: async (request: number | { id: number; includeUserEdits: boolean }): Promise<RuleApplyPreview> => {
+      const id = typeof request === "number" ? request : request.id;
+      const query = { include_user_edits: typeof request === "number" ? false : request.includeUserEdits };
       const { data, error } = await apiClient.GET("/rules/{rule_id}/apply-preview", {
-        params: { path: { rule_id: id } },
+        params: { path: { rule_id: id }, query },
       });
       throwIfError(error);
       if (!data) throw new Error("apply preview returned no body");
@@ -68,9 +70,11 @@ export function useRuleApplyPreview() {
 export function useApplyRule() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: number): Promise<RuleApplyResult> => {
+    mutationFn: async (request: number | { id: number; includeUserEdits: boolean }): Promise<RuleApplyResult> => {
+      const id = typeof request === "number" ? request : request.id;
+      const query = { include_user_edits: typeof request === "number" ? false : request.includeUserEdits };
       const { data, error } = await apiClient.POST("/rules/{rule_id}/apply", {
-        params: { path: { rule_id: id } },
+        params: { path: { rule_id: id }, query },
       });
       throwIfError(error);
       if (!data) throw new Error("apply returned no body");

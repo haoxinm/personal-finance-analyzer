@@ -143,6 +143,38 @@ def test_category_crud_roundtrip(client: TestClient) -> None:
     assert client.get("/api/taxonomy/categories/pets/impact").json()["transactions"] == 0
 
 
+def test_key_only_patch_and_move_name_collision_workflow(client: TestClient) -> None:
+    created = client.post(
+        "/api/taxonomy/categories", json={"name": "Key-only", "subcategory_names": ["One", "Two"]}
+    )
+    assert created.status_code == 201
+    category = created.json()
+    renamed_key = client.patch(
+        f"/api/taxonomy/categories/{category['key']}", json={"key": "key_only_custom"}
+    )
+    assert renamed_key.status_code == 200 and renamed_key.json()["key"] == "key_only_custom"
+
+    one, two = category["subcategories"]
+    sub_key = client.patch(f"/api/taxonomy/subcategories/{one['id']}", json={"key": "first_custom"})
+    assert sub_key.status_code == 200 and sub_key.json()["key"] == "first_custom"
+
+    target = client.post(
+        "/api/taxonomy/categories", json={"name": "Key target", "subcategory_names": ["Two"]}
+    ).json()
+    blocked = client.patch(
+        f"/api/taxonomy/subcategories/{two['id']}",
+        json={"category_key": target["key"], "key": "second_custom"},
+    )
+    assert blocked.status_code == 409
+    assert "already has a subcategory named" in blocked.json()["detail"]["message"]
+    moved = client.patch(
+        f"/api/taxonomy/subcategories/{two['id']}",
+        json={"category_key": target["key"], "key": "second_custom", "name": "Second"},
+    )
+    assert moved.status_code == 200
+    assert moved.json()["key"] == "second_custom" and moved.json()["name"] == "Second"
+
+
 def test_archive_in_use_category_returns_409_with_counts_then_reassigns(
     client: TestClient, session: Session
 ) -> None:

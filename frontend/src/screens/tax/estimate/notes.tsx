@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 
 import type { components } from "@/api/client";
 
+import { TaxNotices } from "../components/tax-notices";
 import { withUserNames, type TaxEstimate } from "./logic";
 
 type User = components["schemas"]["User"];
@@ -9,26 +10,21 @@ type User = components["schemas"]["User"];
 /** The server's warnings for this estimate (filing status assumed, missing forms, over-limit
  * deferrals, a return filed differently...), with user ids replaced by names. */
 export function WarningsList({
+  scope,
   warnings,
   users,
 }: {
+  scope: string;
   warnings: readonly string[];
   users: readonly User[];
 }) {
-  if (warnings.length === 0) return null;
   return (
-    <div
-      role="status"
-      data-testid="estimate-warnings"
-      className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
-    >
-      <p className="font-medium">Read before relying on this estimate</p>
-      <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-        {warnings.map((w) => (
-          <li key={w}>{withUserNames(w, users)}</li>
-        ))}
-      </ul>
-    </div>
+    <TaxNotices
+      scope={scope}
+      bannerId="estimate-warnings"
+      heading="Read before relying on this estimate"
+      messages={warnings.map((w) => withUserNames(w, users))}
+    />
   );
 }
 

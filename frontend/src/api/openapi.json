@@ -3720,6 +3720,83 @@
         }
       }
     },
+    "/taxonomy/categories/{key}/restore": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Restore Category",
+        "operationId": "restore_category_api_taxonomy_categories__key__restore_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Category"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/categories/{key}/permanent": {
+      "delete": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Delete Category Permanently",
+        "operationId": "delete_category_permanently_api_taxonomy_categories__key__permanent_delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/taxonomy/categories/{key}/merge": {
       "post": {
         "tags": [
@@ -3918,6 +3995,83 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/subcategories/{subcategory_id}/restore": {
+      "post": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Restore Subcategory",
+        "operationId": "restore_subcategory_api_taxonomy_subcategories__subcategory_id__restore_post",
+        "parameters": [
+          {
+            "name": "subcategory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Subcategory Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subcategory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taxonomy/subcategories/{subcategory_id}/permanent": {
+      "delete": {
+        "tags": [
+          "taxonomy"
+        ],
+        "summary": "Delete Subcategory Permanently",
+        "operationId": "delete_subcategory_permanently_api_taxonomy_subcategories__subcategory_id__permanent_delete",
+        "parameters": [
+          {
+            "name": "subcategory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Subcategory Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -4694,6 +4848,16 @@
               "type": "integer",
               "title": "Rule Id"
             }
+          },
+          {
+            "name": "include_user_edits",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include User Edits"
+            }
           }
         ],
         "responses": {
@@ -4726,7 +4890,7 @@
           "rules"
         ],
         "summary": "Apply Rule",
-        "description": "Apply a user rule to the transactions that already exist (rules otherwise only affect\nfuture classification). Never overwrites a hand-corrected transaction or one a\nhigher-priority rule claims; `updated` is how many rows changed. `undo` is a token for\n`POST /review/undo` that puts those rows back (rows edited since are skipped).",
+        "description": "Apply a user rule to the transactions that already exist (rules otherwise only affect\nfuture classification). By default, hand-corrected and non-spend rows are skipped;\n`include_user_edits` explicitly includes them. Higher-priority rules still win; `updated`\nis how many rows changed. `undo` is a token for\n`POST /review/undo` that puts those rows back (rows edited since are skipped).",
         "operationId": "apply_rule_api_rules__rule_id__apply_post",
         "parameters": [
           {
@@ -4736,6 +4900,16 @@
             "schema": {
               "type": "integer",
               "title": "Rule Id"
+            }
+          },
+          {
+            "name": "include_user_edits",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include User Edits"
             }
           }
         ],
@@ -9697,6 +9871,17 @@
               }
             ],
             "title": "Name"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
           }
         },
         "type": "object",
@@ -13240,6 +13425,17 @@
       },
       "Rule": {
         "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
           "id": {
             "type": "integer",
             "title": "Id"
@@ -13350,6 +13546,17 @@
       },
       "RuleCreate": {
         "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
           "pattern": {
             "type": "string",
             "title": "Pattern"
@@ -13757,6 +13964,17 @@
               }
             ],
             "title": "Parser Id"
+          },
+          "parser_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Version"
           },
           "layout_spec_id": {
             "anyOf": [
@@ -14208,6 +14426,17 @@
               }
             ],
             "title": "Parser Id"
+          },
+          "parser_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Version"
           },
           "layout_spec_id": {
             "anyOf": [
@@ -14741,6 +14970,17 @@
               }
             ],
             "title": "Category Key"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
           }
         },
         "type": "object",
@@ -14796,6 +15036,52 @@
           "id": {
             "type": "integer",
             "title": "Id"
+          },
+          "parser_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Id"
+          },
+          "parser_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Version"
+          },
+          "extraction_methods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "parser",
+                    "llm",
+                    "manual"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Methods"
+          },
+          "joint_return": {
+            "type": "boolean",
+            "title": "Joint Return",
+            "default": false
           },
           "user_id": {
             "type": "integer",
@@ -14912,6 +15198,52 @@
           "id": {
             "type": "integer",
             "title": "Id"
+          },
+          "parser_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Id"
+          },
+          "parser_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parser Version"
+          },
+          "extraction_methods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "parser",
+                    "llm",
+                    "manual"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Methods"
+          },
+          "joint_return": {
+            "type": "boolean",
+            "title": "Joint Return",
+            "default": false
           },
           "user_id": {
             "type": "integer",
@@ -17501,6 +17833,17 @@
           "account_id": {
             "type": "integer",
             "title": "Account Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           },
           "posted_date": {
             "type": "string",

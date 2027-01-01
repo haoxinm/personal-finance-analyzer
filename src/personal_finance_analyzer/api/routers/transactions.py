@@ -91,6 +91,7 @@ def _transaction_response(
         id=txn.id,
         statement_id=txn.statement_id,
         account_id=txn.account_id,
+        user_id=txn.user_id,
         posted_date=txn.posted_date,
         transaction_date=txn.transaction_date,
         description_raw=txn.description_raw,

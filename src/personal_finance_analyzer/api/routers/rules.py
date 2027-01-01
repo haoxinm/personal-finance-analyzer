@@ -22,6 +22,7 @@ def _rule_schema(
     subcategory_row = session.get(Subcategory, rule.subcategory_id)
     return schemas.Rule(
         id=rule.id,
+        user_id=rule.user_id,
         pattern=rule.pattern,
         category_key=category_row.key if category_row is not None else "",
         subcategory_key=subcategory_row.key if subcategory_row is not None else "",
@@ -46,8 +47,11 @@ def create_rule(body: schemas.RuleCreate, session: SessionDep) -> schemas.Rule:
     subcategory = crud.subcategory_by_key(session, category.id, body.subcategory_key)
     if subcategory is None:
         raise HTTPException(status_code=400, detail=f"unknown subcategory {body.subcategory_key!r}")
+    if body.user_id is not None and crud.get_user(session, body.user_id) is None:
+        raise HTTPException(status_code=400, detail="unknown rule owner")
     rule = crud.create_rule(
         session,
+        user_id=body.user_id,
         pattern=body.pattern,
         match_type=body.match_type,
         category_id=category.id,
@@ -69,11 +73,15 @@ def _user_rule_or_error(session: Session, rule_id: int) -> RuleModel:
 
 
 @router.get("/rules/{rule_id}/apply-preview", response_model=schemas.RuleApplyPreview)
-def preview_apply_rule(rule_id: int, session: SessionDep) -> schemas.RuleApplyPreview:
+def preview_apply_rule(
+    rule_id: int, session: SessionDep, include_user_edits: bool = False
+) -> schemas.RuleApplyPreview:
     """What applying a user rule to existing transactions would change right now (nothing is
     changed): how many rows, how many users own them, how many would get a different kind. A rule
     with no owner applies across every user's transactions."""
-    preview = cascade.preview_rule_application(session, _user_rule_or_error(session, rule_id))
+    preview = cascade.preview_rule_application(
+        session, _user_rule_or_error(session, rule_id), include_user_edits=include_user_edits
+    )
     return schemas.RuleApplyPreview(
         matches=preview.matches,
         user_count=preview.user_count,
@@ -83,13 +91,18 @@ def preview_apply_rule(rule_id: int, session: SessionDep) -> schemas.RuleApplyPr
 
 
 @router.post("/rules/{rule_id}/apply", response_model=schemas.RuleApplyResponse)
-def apply_rule(rule_id: int, session: SessionDep) -> schemas.RuleApplyResponse:
+def apply_rule(
+    rule_id: int, session: SessionDep, include_user_edits: bool = False
+) -> schemas.RuleApplyResponse:
     """Apply a user rule to the transactions that already exist (rules otherwise only affect
-    future classification). Never overwrites a hand-corrected transaction or one a
-    higher-priority rule claims; `updated` is how many rows changed. `undo` is a token for
+    future classification). By default, hand-corrected and non-spend rows are skipped;
+    `include_user_edits` explicitly includes them. Higher-priority rules still win; `updated`
+    is how many rows changed. `undo` is a token for
     `POST /review/undo` that puts those rows back (rows edited since are skipped)."""
     rule = _user_rule_or_error(session, rule_id)
-    updated, undo = cascade.apply_rule_to_existing(session, rule)
+    updated, undo = cascade.apply_rule_to_existing(
+        session, rule, include_user_edits=include_user_edits
+    )
     session.commit()
     return schemas.RuleApplyResponse(
         updated=updated, undo=schemas.AcceptUndo.model_validate(undo, from_attributes=True)
@@ -118,6 +131,9 @@ def update_rule(rule_id: int, body: schemas.RuleUpdate, session: SessionDep) -> 
                 status_code=400, detail=f"unknown subcategory {body.subcategory_key!r}"
             )
         subcategory_id = subcategory.id
+
+    if "kind" in body.model_fields_set:
+        rule.kind_override = body.kind
 
     rule = crud.update_rule(
         session,

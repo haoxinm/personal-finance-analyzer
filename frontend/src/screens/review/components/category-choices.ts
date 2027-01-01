@@ -18,7 +18,7 @@ function defaultSubcategoryFor(category: Category): CategoryChoice["subcategoryK
  * plain function trips `react-refresh/only-export-components` for real — Fast Refresh can't
  * tell which part of the module changed.
  */
-export function buildCategoryChoices(categories: Category[]): CategoryChoice[] {
+export function buildCategoryChoices(categories: Category[], limit = 9): CategoryChoice[] {
   const choices: CategoryChoice[] = [];
   for (const category of categories) {
     if (category.archived) continue; // hidden by default; guards a response that includes them
@@ -32,7 +32,7 @@ export function buildCategoryChoices(categories: Category[]): CategoryChoice[] {
       subcategoryKey,
       subcategoryLabel,
     });
-    if (choices.length === 9) break;
+    if (choices.length === limit) break;
   }
   return choices;
 }

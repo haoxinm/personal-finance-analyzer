@@ -15,6 +15,7 @@ import {
 } from "../hooks";
 import {
   TAX_PRIVACY_NOTE,
+  taxDocumentSource,
   errorMessage,
   skippedFromMessages,
 } from "../logic";
@@ -45,6 +46,9 @@ function outcomeFor(file: File, r: TaxImportResponse): UploadOutcome {
     );
   }
   const details = [...skipped, ...r.warnings];
+  if (r.document.status === "parsed" && r.document.parser_id) {
+    details.unshift(`Imported with ${taxDocumentSource(r.document)}`);
+  }
   switch (r.status) {
     case "parsed":
       return {
@@ -126,11 +130,17 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
           />
         </label>
       ) : null}
+      {users.length > 1 ? (
+        <p className="text-sm text-muted-foreground">
+          For a joint return, upload the 1040 once under either spouse. Link the other person
+          in the tax estimate for that year. Upload each W-2 and 1099 under its recipient.
+        </p>
+      ) : null}
       <FileDropZone
         onFiles={(f) => void onFiles(f)}
         disabled={uploading || targetUserId === null || yearInvalid}
         title="Drag tax forms here, or click to browse"
-        hint="W-2, 1099 and 1040 PDFs with a text layer. Scanned forms can’t be read."
+        hint="W-2, 1099 and 1040 PDFs. Searchable copies work best. Local OCR requires Tesseract."
         inputLabel="Choose tax form PDFs"
       />
       <label className="flex items-center gap-2 text-xs text-muted-foreground">

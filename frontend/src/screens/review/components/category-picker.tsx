@@ -29,6 +29,7 @@ export function CategoryPicker({
   disabled = false,
 }: CategoryPickerProps) {
   const choices = React.useMemo(() => buildCategoryChoices(categories), [categories]);
+  const allChoices = React.useMemo(() => buildCategoryChoices(categories, Infinity), [categories]);
   const stagedCategory = categories.find((cat) => cat.key === stagedCategoryKey);
 
   return (
@@ -50,10 +51,20 @@ export function CategoryPicker({
           </Button>
         ))}
       </div>
+      <label className="flex max-w-xs flex-col gap-1 text-xs text-muted-foreground">
+        All categories
+        <select value={stagedCategoryKey ?? ""} disabled={disabled} onChange={(event) => {
+          const choice = allChoices.find((item) => item.categoryKey === event.target.value);
+          if (choice) onPick(choice.categoryKey, choice.subcategoryKey);
+        }} className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+          <option value="">Choose a category</option>
+          {allChoices.map((choice) => <option key={choice.categoryKey} value={choice.categoryKey}>{choice.categoryLabel}</option>)}
+        </select>
+      </label>
       {stagedCategory ? (
         <div className="flex flex-wrap gap-1.5 border-l-2 border-border pl-3" aria-label="Refine subcategory">
           {stagedCategory.subcategories
-            .filter((sub) => !sub.pending && sub.merged_into == null)
+            .filter((sub) => !sub.pending && sub.merged_into == null && !sub.archived)
             .map((sub) => (
               <button
                 key={sub.key}

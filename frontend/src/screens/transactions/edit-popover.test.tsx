@@ -50,6 +50,17 @@ function setup(transaction: Transaction) {
 }
 
 describe("EditPopover", () => {
+  it("offers rule management without discarding unsaved edits", async () => {
+    const onManageRule = vi.fn();
+    render(<EditPopover transaction={makeTransaction()} categories={CATEGORIES} onSave={vi.fn()} onClose={vi.fn()} onManageRule={onManageRule} />);
+    const button = screen.getByRole("button", { name: "Edit or create a rule for this merchant" });
+    await userEvent.click(button);
+    expect(onManageRule).toHaveBeenCalledWith("acme");
+    await userEvent.type(screen.getByLabelText("Notes"), "changed");
+    expect(button).toBeDisabled();
+    expect(screen.getByText("Save or cancel your edits before opening Rules.")).toBeInTheDocument();
+  });
+
   it("traps Tab and Shift+Tab inside the dialog", async () => {
     const { save } = setup(makeTransaction({ notes: "n" }));
     const dialog = screen.getByRole("dialog");
