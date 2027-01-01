@@ -60,6 +60,7 @@ from personal_finance_analyzer.ingest.layout import (
     cluster_rows,
     extract_period_and_balances,
     infer_year,
+    is_page_marker,
     parse_date,
     parse_money,
 )
@@ -282,6 +283,8 @@ class LayoutCCreditParser:
     ) -> None:
         last_index_in_section: int | None = None
         for row in block_rows:
+            if is_page_marker(row.text):
+                continue
             cells = assign_to_bands(row, bands)
             amount_text = cells["amount"].strip()
             date_text = cells["date"].strip()

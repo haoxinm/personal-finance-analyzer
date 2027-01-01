@@ -505,3 +505,21 @@ def test_header_scan_accepts_zero_cells_in_debit_credit_columns() -> None:
     words[-1] = _w("4.32", 340, 360, top=165)
     with pytest.raises(ParserError, match="both the debit and credit"):
         scan_document(ExtractedDoc("x", 1, (PageText(1, page.text, tuple(words), 50),), True))
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "Continued on next page...",
+        "Continued on the next page\u2026",
+        "CONTINUED FROM PREVIOUS PAGE",
+    ],
+)
+def test_page_navigation_does_not_extend_descriptions(marker: str) -> None:
+    words = _row_words(100, 9, [("Date", 40), ("Description", 100), ("Amount", 330)])
+    words += _row_words(115, 9, [("01/05", 40), ("SAMPLE", 100), ("4.50", 330)])
+    words += _row_words(124, 9, [(marker, 100)])
+    second = _row_words(25, 9, [("01/06", 40), ("CONTINUED BOOKS", 100), ("5.50", 330)])
+    pages = (PageText(1, "", tuple(words), 50), PageText(2, "", tuple(second), 50))
+    scan = scan_document(ExtractedDoc("x", 2, pages, True))
+    assert [r.description for r in scan.rows] == ["SAMPLE", "CONTINUED BOOKS"]

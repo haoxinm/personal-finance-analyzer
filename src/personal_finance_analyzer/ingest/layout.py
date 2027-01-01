@@ -422,6 +422,19 @@ def locate_table_bands(doc: ExtractedDoc) -> tuple[TableBand, ...]:
 # Money and date parsing
 # --------------------------------------------------------------------------------------------
 
+_PAGE_MARKER = re.compile(
+    r"(?:transactions?\s+)?(?:continued|continues|cont['\u2019]?d)\s+"
+    r"(?:(?:on|to)\s+(?:the\s+)?next\s+page|from\s+(?:the\s+)?previous\s+page|"
+    r"on\s+page\s+\d+)",
+    re.IGNORECASE,
+)
+
+
+def is_page_marker(text: str) -> bool:
+    """Match a standalone page navigation line. Merchant text can contain the same words."""
+    return _PAGE_MARKER.fullmatch(text.strip(" \t\n.*:()-\u2026\u2013\u2014<>")) is not None
+
+
 _MONEY_RE = re.compile(
     r"""^\s*
     (?P<paren_open>\()?

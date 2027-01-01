@@ -42,6 +42,7 @@ from personal_finance_analyzer.ingest.layout import (
     Row,
     extract_period_and_balances,
     infer_year,
+    is_page_marker,
     parse_date,
     parse_money,
     signed_debit_credit,
@@ -646,6 +647,9 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
     assert header is not None
     text = row.text.strip()
     if not text:
+        return True
+    if is_page_marker(text):
+        state.reset_continuity()
         return True
     if is_activity_end(text, after_data=after_data):
         state.reset_continuity()

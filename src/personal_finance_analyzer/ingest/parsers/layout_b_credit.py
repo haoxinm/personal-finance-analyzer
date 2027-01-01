@@ -33,6 +33,7 @@ from personal_finance_analyzer.ingest.layout import (
     cluster_rows,
     extract_period_and_balances,
     infer_year,
+    is_page_marker,
     parse_date,
     parse_money,
 )
@@ -207,6 +208,8 @@ class LayoutBCreditParser:
             row_count_before_page = len(pendings)
             rows: tuple[Row, ...] = cluster_rows(page.words)
             for row in rows:
+                if is_page_marker(row.text):
+                    continue
                 text = row.text.strip()
                 if not text:
                     continue
