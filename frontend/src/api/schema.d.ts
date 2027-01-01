@@ -2640,6 +2640,8 @@ export interface components {
             archived?: boolean | null;
             /** Dynamic */
             dynamic?: boolean | null;
+            /** Merged */
+            merged?: boolean;
         };
         /** CategoryCreate */
         CategoryCreate: {
@@ -4430,6 +4432,8 @@ export interface components {
             archived?: boolean | null;
             /** Sort Order */
             sort_order?: number | null;
+            /** Merged */
+            merged?: boolean;
         };
         /** SubcategoryCreate */
         SubcategoryCreate: {

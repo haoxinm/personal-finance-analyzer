@@ -330,7 +330,7 @@ function SubcategoryRow({
             </Button>
           </span>
         ) : null}
-        {archived ? (
+        {archived && !subcategory.merged ? (
           <span className="ml-auto flex gap-2">
             <Button size="sm" variant="outline" disabled={busy || restoreSubcategory.isPending || category.archived === true} onClick={() => restoreSubcategory.mutate(subcategory.id, {
               onSuccess: () => toast({ title: `Restored "${subcategory.name}"`, variant: "success" }),
@@ -554,7 +554,7 @@ export function CategoryCard({
             </span>
           </div>
         ) : null}
-        {archived ? (
+        {archived && !category.merged ? (
           <span className="ml-auto flex gap-2">
             <Button size="sm" variant="outline" disabled={restoreCategory.isPending} onClick={() => restoreCategory.mutate(category.key, {
               onSuccess: () => toast({ title: `Restored "${category.name}"`, variant: "success" }),

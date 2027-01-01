@@ -913,6 +913,9 @@ class Subcategory(_Model):
     archived: bool | None = None  # archived or merged away (only listed with include_archived)
     sort_order: int | None = None
 
+    # Keep the generated client property optional while defaulting to false in Python.
+    merged: bool = Field(default_factory=lambda: False)
+
 
 class Category(_Model):
     key: str
@@ -924,6 +927,7 @@ class Category(_Model):
     origin: str | None = None  # seed | user
     archived: bool | None = None  # archived or merged away
     dynamic: bool | None = None  # accepts store-slug subcategories (online_shopping)
+    merged: bool = Field(default_factory=lambda: False)
 
 
 class CategoryCreate(_Model):

@@ -403,4 +403,24 @@ describe("TaxonomyTab editor", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(calls.some((call) => call.method === "DELETE" && call.path.includes("permanent"))).toBe(false);
   });
+
+  it("keeps restore and delete available for reassigned rows while hiding them for merged rows", async () => {
+    const travel = TAXONOMY[1]!;
+    const general = travel.subcategories[0]!;
+    const mergedCategory = { ...travel, key: "old_travel", name: "Old Travel", archived: true, merged: true, subcategories: [] };
+    const reassigned = { ...general, id: 5, key: "trips", name: "Trips", archived: true, merged: false, merged_into: String(general.id) };
+    const mergedSubcategory = { ...reassigned, id: 6, key: "tours", name: "Tours", merged: true };
+    setUp({
+      "GET /taxonomy": (req) => new URL(req.url).searchParams.has("include_archived")
+        ? [mergedCategory, { ...travel, subcategories: [general, reassigned, mergedSubcategory] }]
+        : [travel],
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(screen.getByLabelText("Show archived"));
+    await screen.findByText("Old Travel", { exact: true });
+    await screen.findByText("Tours", { exact: true });
+    expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByRole("heading", { name: "Delete “Trips” permanently?" })).toBeInTheDocument();
+  });
 });

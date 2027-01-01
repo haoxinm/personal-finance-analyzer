@@ -32,6 +32,7 @@ def _subcategory_schema(sub: SubcategoryModel) -> schemas.Subcategory:
         protected=sub.protected,
         origin=sub.origin,
         archived=sub.status in ("archived", "merged"),
+        merged=sub.status == "merged",
         sort_order=sub.sort_order,
     )
 
@@ -47,6 +48,7 @@ def _category_schema(
         protected=cat.protected,
         origin=cat.origin,
         archived=cat.status != "active",
+        merged=cat.status == "merged",
         dynamic=cat.dynamic_subcategories,
         subcategories=[
             _subcategory_schema(sub)

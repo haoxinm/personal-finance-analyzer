@@ -9752,6 +9752,10 @@
               }
             ],
             "title": "Dynamic"
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged"
           }
         },
         "type": "object",
@@ -14880,6 +14884,10 @@
               }
             ],
             "title": "Sort Order"
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged"
           }
         },
         "type": "object",
