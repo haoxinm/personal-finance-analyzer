@@ -14,10 +14,17 @@ import re
 from collections import Counter
 
 from personal_finance_analyzer.core.types import ExtractedDoc
+from personal_finance_analyzer.ingest.layout import cluster_rows
+from personal_finance_analyzer.ingest.tax.fields import find_label
 
 _YEAR = r"(20\d{2})"
 _MIN_YEAR = 2000
 _MAX_YEAR = 2099
+_FORM_HEADING = re.compile(
+    r"\b(?:Form\s*(?:W-?2|1099(?:\s*-\s*[A-Z]{1,4})?|1040)\b|Wage\s+and\s+Tax\s+Statement)",
+    re.I,
+)
+_YEAR_HEADING_DISTANCE = 50.0
 
 #: Tiers, strongest first. Each pattern captures the year in group 1.
 _TIERS: tuple[tuple[re.Pattern[str], ...], ...] = (
@@ -65,4 +72,16 @@ def detect_tax_year(doc: ExtractedDoc) -> int | None:
                 first_seen[year] = min(first_seen.get(year, match.start()), match.start())
         if counts:
             return min(counts, key=lambda y: (-counts[y], first_seen[y]))
-    return None
+
+    headings = find_label(doc, _FORM_HEADING)
+    standalone: set[int] = set()
+    for page in doc.pages:
+        rows = cluster_rows(page.words)
+        for heading in (hit for hit in headings if hit.page_number == page.page_number):
+            for row in rows:
+                if abs(row.top - heading.top) > _YEAR_HEADING_DISTANCE:
+                    continue
+                column = [w for w in row.words if heading.label_x0 - 6 <= w.x0 < heading.label_x1]
+                if len(column) == 1 and re.fullmatch(_YEAR, column[0].text) is not None:
+                    standalone.add(int(column[0].text))
+    return standalone.pop() if len(standalone) == 1 else None

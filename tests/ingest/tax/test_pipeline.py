@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import func, select
@@ -14,12 +15,14 @@ from sqlalchemy.orm import Session
 from personal_finance_analyzer.config import PrivacyConfig, Settings, save_settings
 from personal_finance_analyzer.core.paths import documents_dir, extract_cache_dir, staging_dir
 from personal_finance_analyzer.db.models import IncomeItem, TaxDocument, TaxForm, TaxItem, User
+from personal_finance_analyzer.ingest.tax import pipeline
+from personal_finance_analyzer.ingest.tax.ocr import OCR_WARNING
 from personal_finance_analyzer.ingest.tax.pipeline import (
     UNSUPPORTED_MESSAGE,
     delete_tax_document,
     import_tax_document,
 )
-from tests.ingest.tax_support import generated_pdf
+from tests.ingest.tax_support import extract_doc, generated_pdf
 
 _SSN_SHAPE = re.compile(r"\d{3}-\d{2}-\d{4}")
 
@@ -208,6 +211,31 @@ def test_no_text_layer_is_unsupported(session: Session, tmp_path: Path) -> None:
     result = import_tax_document(session, pdf, user_id=uid, original_name="scan.pdf")
     assert result.status == "unsupported"
     assert result.error is not None and "text layer" in result.error
+
+
+@pytest.mark.parametrize("needs_ocr", [False, True])
+def test_local_fallback_imports_before_llm(
+    session: Session, monkeypatch: pytest.MonkeyPatch, needs_ocr: bool
+) -> None:
+    recovered = extract_doc(generated_pdf("tax_w2", "normal"))
+    native = Mock(return_value=None if needs_ocr else recovered)
+    ocr = Mock(return_value=recovered)
+    llm = Mock()
+    monkeypatch.setattr(pipeline, "extract_native_tax_text", native)
+    monkeypatch.setattr(pipeline, "ocr_pdf", ocr)
+    result = import_tax_document(
+        session,
+        generated_pdf("layout_d_bank", "normal"),
+        user_id=_user(session),
+        original_name="sample.pdf",
+        fallback=llm,
+    )
+    assert (result.status, result.form_types, result.inserted_forms) == ("parsed", ("w2",), 1)
+    assert not result.llm_used
+    assert (OCR_WARNING in result.warnings) is needs_ocr
+    native.assert_called_once()
+    assert ocr.called is needs_ocr
+    llm.extract.assert_not_called()
 
 
 def test_pdf_not_retained_by_default(session: Session) -> None:

@@ -142,6 +142,18 @@ def test_pages_of_different_forms_in_one_file_are_separate_segments() -> None:
     assert [s.original_pages for s in segments] == [(1,), (2,), (3,)]
 
 
+def test_1040_line_references_do_not_split_the_return_page() -> None:
+    doc = doc_from_pages(
+        [
+            ["Form 1040 U.S. Individual Income Tax Return", "Form 1099-INT  Taxable interest"],
+            ["Form 1040 (2024) Page 2", "Form 1099-DIV  Withholding", "This is your total tax"],
+        ]
+    )
+    (segment,) = build_segments(doc)
+    assert segment.family == "1040"
+    assert segment.doc.pages == doc.pages
+
+
 def test_page_without_heading_continues_the_previous_form() -> None:
     doc = doc_from_pages(
         [

@@ -35,7 +35,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -64,10 +64,11 @@ from personal_finance_analyzer.db import documents as doc_files
 from personal_finance_analyzer.db.models import IncomeItem, TaxDocument, TaxForm, TaxItem
 from personal_finance_analyzer.db.pii_terms import user_pii_terms
 from personal_finance_analyzer.ingest.extract import extract, sha256_file
-from personal_finance_analyzer.ingest.pipeline import NO_TEXT_LAYER_MESSAGE
 from personal_finance_analyzer.ingest.tax import staging
 from personal_finance_analyzer.ingest.tax.common import parsing_with_pii_terms
 from personal_finance_analyzer.ingest.tax.fallback import apply_fallback
+from personal_finance_analyzer.ingest.tax.native_text import extract_native_tax_text
+from personal_finance_analyzer.ingest.tax.ocr import OCR_WARNING, ocr_pdf
 from personal_finance_analyzer.ingest.tax.orchestrator import ParseOutcome, parse_document
 from personal_finance_analyzer.ingest.tax.tin import has_long_digit_run, scrub, scrub_display_name
 
@@ -80,6 +81,10 @@ STATUS_UNSUPPORTED = "unsupported"
 
 UNSUPPORTED_MESSAGE = "This PDF doesn't look like a supported tax form (W-2, 1099, 1040)."
 GENERIC_ERROR_MESSAGE = "This tax form could not be read."
+_TAX_NO_TEXT = (
+    "This PDF has no readable text layer. Install local Tesseract OCR to read scans, or upload "
+    "a searchable copy of the PDF."
+)
 
 
 @dataclass(frozen=True)
@@ -188,12 +193,14 @@ def _form_identity(
     (same normalized payer name and identical items = the same form delivered again; a different
     name never collides). A weak form with no payer name has nothing to tell it from another
     provider's: the fingerprint also includes the file hash and the form's position, so it is
-    always kept. ``repeat`` counts identical weak forms earlier in the same file: they are real
-    separate forms (two identical W-2s), numbered so they stay while the whole set still dedupes
-    when the file is delivered again."""
+    always kept. Repeated weak forms or W-2s kept by the parser receive a repeat number so the
+    separate forms remain while the whole set still dedupes when the file is delivered again."""
     strong = bool(form.income or form.taxes) and bool(form.payer_tin_last4 or form.account_last4)
     if strong:
-        return _form_fingerprint(user_id, tax_year, form), "strong"
+        content = _form_fingerprint(user_id, tax_year, form)
+        if form.form_type == "w2" and repeat:
+            content = hashlib.sha256(f"{content}|repeat|{repeat}".encode()).hexdigest()
+        return content, "strong"
     if " ".join((form.payer_name or "").split()):
         content = _form_fingerprint(user_id, tax_year, form)
         if repeat:
@@ -713,13 +720,33 @@ def _import(
     failure: tuple[str, str] | None = None
     outcome: ParseOutcome | None = None
     if not extracted.has_text_layer:
-        failure = (STATUS_UNSUPPORTED, NO_TEXT_LAYER_MESSAGE)
+        failure = (STATUS_UNSUPPORTED, _TAX_NO_TEXT)
     else:
         try:
             with parsing_with_pii_terms(pii_terms):
                 outcome = parse_document(extracted, tax_year=tax_year)
         except UnsupportedLayoutError:
             failure = (STATUS_UNSUPPORTED, UNSUPPORTED_MESSAGE)
+        except ParserError as exc:
+            failure = (STATUS_ERROR, _safe_message(exc))
+    for read_locally in (extract_native_tax_text, ocr_pdf):
+        if outcome is not None:
+            break
+        alternate = read_locally(pdf_path, extracted)
+        if alternate is None:
+            continue
+        try:
+            with parsing_with_pii_terms(pii_terms):
+                outcome = parse_document(alternate, tax_year=tax_year)
+            if read_locally is ocr_pdf:
+                ocr_warnings = (*outcome.document.warnings, OCR_WARNING)
+                outcome = replace(
+                    outcome, document=replace(outcome.document, warnings=ocr_warnings)
+                )
+            # The fallback preview only covers the original extraction.
+            fallback = None
+        except UnsupportedLayoutError:
+            pass
         except ParserError as exc:
             failure = (STATUS_ERROR, _safe_message(exc))
     run = apply_fallback(extracted, outcome, fallback, tax_year=tax_year)

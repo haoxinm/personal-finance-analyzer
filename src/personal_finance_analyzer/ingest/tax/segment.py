@@ -46,9 +46,15 @@ _MIN_GAP = 4.0
 #: Preceding rows closer than this to an anchor row stay with that anchor's form (points).
 _PREAMBLE_PITCH = 14.0
 
-_A1099 = re.compile(r"^(?:20\d{2}\s+)?(?:Form\s*)?1099\s*-\s*([A-Z]{1,4})\b")
-_A1040 = re.compile(r"^(?:Form\s*1040\b|U\.S\.\s+Individual\s+Income\s+Tax\s+Return\b)", re.I)
-_W2_SSN = re.compile(r"Employee'?s\s+social\s+security\s+number", re.I)
+_A1099 = re.compile(r"^(?:20\d{2}\s+)?(?:Form\s*)?1099\s*-\s*([A-Z]{1,4})\b", re.I)
+_RETURN_TITLE = re.compile(r"U\.S\.\s+Individual\s+Income\s+Tax\s+Return\b", re.I)
+_A1040 = re.compile(rf"^(?:Form\s*1040\b(?!\s*[,;])|{_RETURN_TITLE.pattern})", re.I)
+_RETURN_TOTAL = re.compile(r"This is your total tax|These are your total payments", re.I)
+W2_SSN_LABEL = re.compile(r"Employee['\u2019]?s\s+social\s+security\s+number", re.I)
+W2_COPY_MARKER = re.compile(r"\bCopy\s+([ABCD12])\b", re.I)
+W2_COPY_HEADING = re.compile(rf"^{W2_COPY_MARKER.pattern}", re.I | re.M)
+W2_COPY_CAPTION_DISTANCE = 32.0
+W2_TITLE = re.compile(r"Wage\s+and\s+Tax\s+Statement", re.I)
 _W2_WAGES = re.compile(r"Wages,?\s+tips,?\s+other\s+comp", re.I)
 _CONTINUED = re.compile(
     r"\bcont(?:inued|'d)\b|\bpage\s+(?:[2-9]|\d{2,})\s+of\s+\d+\b", re.IGNORECASE
@@ -121,6 +127,7 @@ def find_anchors(rows: Sequence[Row], page: int) -> list[Anchor]:
     "page 2 of 3" is a repeated running heading, not the start of a form."""
     anchors: list[Anchor] = []
     w2_ssn: list[Anchor] = []
+    w2_copies: list[Anchor] = []
     w2_wages: list[Anchor] = []
     for index, row in enumerate(rows):
         for run in _runs(row):
@@ -131,16 +138,21 @@ def find_anchors(rows: Sequence[Row], page: int) -> list[Anchor]:
             if len(run) <= _MAX_ANCHOR_WORDS:
                 m = _A1099.match(text)
                 if m is not None:
-                    anchors.append(Anchor(f"1099-{m.group(1)}", page, index, x0, x1, row.top))
+                    anchors.append(
+                        Anchor(f"1099-{m.group(1).upper()}", page, index, x0, x1, row.top)
+                    )
                     continue
                 if _A1040.match(text):
                     anchors.append(Anchor("1040", page, index, x0, x1, row.top))
                     continue
-            if _W2_SSN.search(text):
+            if W2_SSN_LABEL.search(text):
                 w2_ssn.append(Anchor("w2", page, index, x0, x1, row.top))
+            elif W2_COPY_HEADING.match(text):
+                w2_copies.append(Anchor("w2", page, index, x0, x1, row.top))
             elif _W2_WAGES.search(text):
                 w2_wages.append(Anchor("w2", page, index, x0, x1, row.top))
-    anchors += w2_ssn or w2_wages
+    copies = w2_copies if any(W2_TITLE.search(row.text) for row in rows) else []
+    anchors += w2_ssn or copies or w2_wages
     anchors.sort(key=lambda a: (a.row, a.x0))
     return anchors
 
@@ -328,6 +340,28 @@ def _split_by_family(rows: Sequence[Row], anchors: Sequence[Anchor]) -> list[tup
     return [(a, b) for a, b in pairwise(bounds) if b > a]
 
 
+def return_page_anchor(rows: Sequence[Row], anchors: Sequence[Anchor]) -> Anchor | None:
+    """The main-return heading when the page belongs to Form 1040 itself."""
+    early_return = next((a for a in anchors if a.family == "1040" and a.row < 8), None)
+    if early_return is not None and (
+        any(_RETURN_TITLE.search(r.text) for r in rows[:8])
+        or any(_RETURN_TOTAL.search(r.text) for r in rows)
+    ):
+        return early_return
+    return None
+
+
+def _column_start(rows: Sequence[Row], index: int, group: Sequence[Anchor]) -> int:
+    """Keep the copy captions above a band of side-by-side W-2 headings with their forms."""
+    if all(a.family == "w2" for a in group):
+        for previous in range(index - 1, -1, -1):
+            if rows[index].top - rows[previous].top > W2_COPY_CAPTION_DISTANCE:
+                break
+            if len(tuple(W2_COPY_MARKER.finditer(rows[previous].text))) >= 2:
+                return previous
+    return index
+
+
 def layout_regions(doc: ExtractedDoc) -> list[Region]:
     """Cut every page of `doc` into regions in reading order (see the module docstring)."""
     regions: list[Region] = []
@@ -337,23 +371,31 @@ def layout_regions(doc: ExtractedDoc) -> list[Region]:
             regions.append(Region(page.page_number, (), (), cut=False))
             continue
         anchors = find_anchors(rows, page.page_number)
+        return_anchor = return_page_anchor(rows, anchors)
+        if return_anchor is not None:
+            # The main pages of a return print other form numbers beside their amounts and
+            # instructions. Keep those references in the return's own field layout.
+            regions.append(Region(page.page_number, rows, (return_anchor,), cut=False))
+            continue
         by_row = _anchor_rows(anchors)
-        multi = sorted(i for i, group in by_row.items() if len(group) >= 2)
+        bands = [
+            (_column_start(rows, i, group), i, cuts)
+            for i, group in sorted(by_row.items())
+            if len(group) >= 2 and (cuts := _row_cuts(rows, i, group))
+        ]
         pieces: list[tuple[list[Row], bool]] = []
         cursor = 0
-        for position, row_index in enumerate(multi):
+        for position, (start, row_index, cuts) in enumerate(bands):
             if row_index < cursor:
                 continue
-            cuts = _row_cuts(rows, row_index, by_row[row_index])
-            if not cuts:
-                continue
-            limit = multi[position + 1] if position + 1 < len(multi) else len(rows)
+            start = max(start, cursor)
+            limit = bands[position + 1][0] if position + 1 < len(bands) else len(rows)
             end = row_index + 1
             while end < limit and not _straddles(rows[end], cuts):
                 end += 1
-            if row_index > cursor:
-                pieces.append((list(rows[cursor:row_index]), False))
-            for column in _column_rows(rows[row_index:end], cuts):
+            if start > cursor:
+                pieces.append((list(rows[cursor:start]), False))
+            for column in _column_rows(rows[start:end], cuts):
                 if column:
                     pieces.append((column, True))
             cursor = end

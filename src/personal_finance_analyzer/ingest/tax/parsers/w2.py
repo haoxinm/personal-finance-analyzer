@@ -8,11 +8,11 @@ and code W a memo item `hsa_employer` (``12-W``): both are already excluded from
 subtract them again) and are shown only for reference and the deferral-limit warning; other codes
 are ignored. Boxes 3, 5 and 14 are not stored. Zero withholding amounts are not emitted; box 1 is emitted even when 0.
 
-One file may hold several forms (two employers) or the same form repeated (Copy B / Copy C /
-Copy 2 on one page). A form starts at each "Employee's social security number" label; identical
-parsed forms are collapsed into one, but only when the employer EIN was read or a "Copy B/C/2"
-marker is present in the file; otherwise identical forms are kept (with a warning) because nothing
-shows they are copies of one form. The recipient's name, address and SSN are never read.
+One file may hold several forms or the same form repeated (Copy B / Copy C / Copy 2). Each form
+starts at its employee SSN label or copy caption. Copies for the same employer with matching box
+values collapse to the most complete result. A set can include two state copies. Other repeated
+designations and forms without copy evidence are kept. The recipient's name, address and SSN are
+never read.
 
 Raises `ParserError` (generic message) when no tax year can be determined (and none was given) or
 when a form has the box 1 label but no value (or no form with box 1 exists at all).
@@ -21,6 +21,7 @@ when a form has the box 1 label but no value (or no form with box 1 exists at al
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from personal_finance_analyzer.core.errors import ParserError
 from personal_finance_analyzer.core.tax_types import (
@@ -31,6 +32,7 @@ from personal_finance_analyzer.core.tax_types import (
     ParsedTaxItem,
 )
 from personal_finance_analyzer.core.types import ExtractedDoc
+from personal_finance_analyzer.ingest.layout import ParsedMoney, Row, cluster_rows, parse_money
 from personal_finance_analyzer.ingest.tax.common import (
     build_document,
     check_warning,
@@ -42,6 +44,8 @@ from personal_finance_analyzer.ingest.tax.fields import (
     compile_label,
     corrected_marker,
     doc_has,
+    find_label,
+    row_for_label,
     split_blocks,
     text_for_label,
 )
@@ -60,18 +64,22 @@ from personal_finance_analyzer.ingest.tax.parsers._boxes import (
     text_below,
     tin_last4,
 )
+from personal_finance_analyzer.ingest.tax.segment import (
+    W2_COPY_CAPTION_DISTANCE,
+    W2_COPY_HEADING,
+    W2_COPY_MARKER,
+    W2_SSN_LABEL,
+    W2_TITLE,
+)
 
 _FORM: FormType = "w2"
 _SOURCE = "W-2"
 
-_TITLE = re.compile(r"Wage\s+and\s+Tax\s+Statement", re.IGNORECASE)
 _FORM_W2 = re.compile(r"(?:\bForm\s+W-?2\b|\bW-2\s+Wage\b)", re.IGNORECASE)
-_COPY_MARKER = re.compile(r"\bCopy\s+(?:A|B|C|D|1|2)\b", re.IGNORECASE)
 _IDENTICAL_WARNING = "Two identical W-2 forms were found; if one is a duplicate copy, delete it."
-_START = compile_label(r"Employee'?s\s+social\s+security\s+number")
 
-_EIN_LABEL = compile_label(r"Employer\s+identification\s+number")
-_EMPLOYER_NAME = compile_label(r"Employer'?s\s+name")
+_EIN_LABEL = compile_label(r"Employer\s+(?:identification|ID)\s+number")
+_EMPLOYER_NAME = compile_label(r"Employer['\u2019]?s\s+name")
 _WAGES = compile_label(r"Wages,?\s+tips,?\s+other\s+comp")
 _FED = compile_label(r"Federal\s+income\s+tax\s+withheld")
 _SS_TAX = compile_label(r"Social\s+security\s+tax\s+withheld")
@@ -79,6 +87,8 @@ _MEDICARE_TAX = compile_label(r"Medicare\s+tax\s+withheld")
 _STATE_TAX = compile_label(r"State\s+income\s+tax")
 _LOCAL_TAX = compile_label(r"Local\s+income\s+tax")
 _LOCALITY = compile_label(r"Locality\s+name")
+_STATE_ABBREVIATION = re.compile(r"[A-Z]{2}")
+_STATE_VALUE_DISTANCE = 16.0
 
 
 #: Box 12 codes that are memo items: elective deferrals (D 401(k), E 403(b), F 408(k)(6) SEP,
@@ -89,7 +99,7 @@ _BOX12_SLOTS = tuple(compile_label(rf"(?<![\d.])12{slot}\b(?!\d)") for slot in (
 
 
 def _score(doc: ExtractedDoc) -> float:
-    strong = doc_has(doc, _TITLE)
+    strong = doc_has(doc, W2_TITLE)
     weak = doc_has(doc, _FORM_W2)
     ein = doc_has(doc, _EIN_LABEL)
     wages = doc_has(doc, _WAGES)
@@ -100,10 +110,39 @@ def _score(doc: ExtractedDoc) -> float:
     return 0.0
 
 
+def _state_value_above_label(block: ExtractedDoc) -> tuple[Row, ParsedMoney] | None:
+    """Recognize a value overlay above the raster label using the entire state row shape."""
+    location = row_for_label(block, _STATE_TAX)
+    if location is None:
+        return None
+    label, hit = location
+    page = next(page for page in block.pages if page.page_number == hit.page_number)
+    for row in reversed(cluster_rows(page.words)[: hit.row_index]):
+        if label.top - row.top > _STATE_VALUE_DISTANCE:
+            break
+        if len(row.words) < 4:
+            continue
+        state, identifier, wages, tax = row.words[:4]
+        if (
+            _STATE_ABBREVIATION.fullmatch(state.text)
+            and len(identifier.text) >= 4
+            and parse_money(identifier.text) is None
+            and wages.x1 < hit.label_x0
+            and hit.label_x0 <= tax.x0 < hit.label_x1
+            and parse_money(wages.text) is not None
+            and (amount := parse_money(tax.text)) is not None
+        ):
+            return row, amount
+    return None
+
+
 def _state_items(block: ExtractedDoc) -> tuple[list[ParsedTaxItem], list[str]]:
     items: list[ParsedTaxItem] = []
     warnings: list[str] = []
-    for row, money in money_rows_below(block, _STATE_TAX):
+    rows = money_rows_below(block, _STATE_TAX)
+    if not rows and (shifted := _state_value_above_label(block)) is not None:
+        rows.append(shifted)
+    for row, money in rows:
         if money.magnitude_minor == 0:
             continue
         code = state_code_in(row)
@@ -223,11 +262,48 @@ def _parse_block(block: ExtractedDoc, year: int) -> ParsedTaxForm | None:
     )
 
 
+def _copy_designations(doc: ExtractedDoc) -> dict[tuple[int, float], str]:
+    """Associate a copy caption with its W-2 heading on the same region/page."""
+    designations: dict[tuple[int, float], set[str]] = {}
+    for page in doc.pages:
+        rows = cluster_rows(page.words)
+        starts = [row.top for row in rows if W2_SSN_LABEL.search(row.text)]
+        for row in rows:
+            marker = W2_COPY_MARKER.search(row.text)
+            if marker is None or not starts:
+                continue
+            # A top caption sits just above the form. A caption at the bottom follows it.
+            nearest = next(
+                (top for top in starts if 0 <= top - row.top <= W2_COPY_CAPTION_DISTANCE), None
+            )
+            if nearest is None:
+                nearest = next((top for top in reversed(starts) if top <= row.top), None)
+            if nearest is not None:
+                designations.setdefault((page.page_number, nearest), set()).add(marker[1].upper())
+    return {key: codes.pop() for key, codes in designations.items() if len(codes) == 1}
+
+
+def _more_complete_copy(left: ParsedTaxForm, right: ParsedTaxForm) -> ParsedTaxForm | None:
+    if left == right:
+        return left
+    if not (left.payer_name or left.payer_tin_last4) or left.income[0] != right.income[0]:
+        return None
+    if replace(left, income=(), taxes=(), warnings=()) != replace(
+        right, income=(), taxes=(), warnings=()
+    ):
+        return None
+    if set(left.income) <= set(right.income) and set(left.taxes) <= set(right.taxes):
+        return right
+    if set(right.income) <= set(left.income) and set(right.taxes) <= set(left.taxes):
+        return left
+    return None
+
+
 class W2Parser:
     """Parser for Form W-2 (id ``tax_w2``)."""
 
     id = "tax_w2"
-    version = "1"
+    version = "2"
     form_types: tuple[FormType, ...] = (_FORM,)
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -245,16 +321,46 @@ class W2Parser:
             ParserError: tax year undeterminable, box 1 blank, or no W-2 found.
         """
         year = require_year(doc, tax_year)
-        blocks = split_blocks(doc, _START, keep_preamble=True) or (doc,)
-        has_copy_marker = doc_has(doc, _COPY_MARKER)
-        got = collect(blocks, lambda block: _parse_block(block, year), kind="W-2")
+        start = W2_SSN_LABEL if find_label(doc, W2_SSN_LABEL) else W2_COPY_HEADING
+        blocks = split_blocks(doc, start, keep_preamble=True) or (doc,)
+        designations = _copy_designations(doc)
+        parsed_designations: list[str | None] = []
+
+        def parse_one(block: ExtractedDoc) -> ParsedTaxForm | None:
+            form = _parse_block(block, year)
+            if form is not None:
+                heading = next(iter(find_label(block, start)), None)
+                if start is W2_COPY_HEADING:
+                    code = next((m[1].upper() for m in start.finditer(block.full_text)), None)
+                else:
+                    code = designations.get((heading.page_number, heading.top)) if heading else None
+                parsed_designations.append(code)
+            return form
+
+        got = collect(blocks, parse_one, kind="W-2")
         forms: list[ParsedTaxForm] = []
         warnings: list[str] = list(got.warnings)
-        for form in got.forms:
+        captions: list[list[str]] = []
+        for form, copy in zip(got.forms, parsed_designations, strict=True):
+            compatible = []
+            for index, (saved, copies) in enumerate(zip(forms, captions, strict=True)):
+                second_state_copy = (
+                    copy == "2" and set(copies) >= {"B", "C", "2"} and copies.count("2") == 1
+                )
+                if (
+                    copy is not None
+                    and copies
+                    and (copy not in copies or second_state_copy)
+                    and (more_complete := _more_complete_copy(saved, form)) is not None
+                ):
+                    compatible.append((index, more_complete))
+            if len(compatible) == 1 and copy is not None:
+                index, forms[index] = compatible[0]
+                captions[index].append(copy)
+                continue
             if form in forms:
-                if form.payer_tin_last4 is not None or has_copy_marker:
-                    continue  # a Copy B/C/2 of a form already read
                 warnings.append(_IDENTICAL_WARNING)
+            captions.append([copy] if copy is not None else [])
             forms.append(form)
         if not forms:
             raise ParserError("No W-2 form with a box 1 amount was found in this file.")

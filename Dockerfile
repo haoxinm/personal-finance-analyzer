@@ -70,6 +70,11 @@ LABEL org.opencontainers.image.title="Personal Finance Analyzer" \
       org.opencontainers.image.documentation="${SOURCE_URL}/blob/main/docs/DOCKER.md" \
       org.opencontainers.image.licenses="MIT"
 
+# Local fallback for tax forms whose text layer cannot be read.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /opt/pfa /opt/pfa
 COPY docker/entrypoint.sh /usr/local/bin/pfa-entrypoint
 COPY docker/pfa-wrapper.sh /usr/local/bin/pfa

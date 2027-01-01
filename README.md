@@ -624,8 +624,9 @@ the full per-layout specification and how to write one by hand.
 
 ## Supported tax forms
 
-Tax forms are a separate import path (`pfa tax import`) with their own parsers. Native
-digital, software-generated PDFs only, USD only.
+Tax forms are a separate import path (`pfa tax import`) with their own parsers. Use software-generated
+PDFs in USD. For unreadable text, local OCR requires Tesseract with English language data
+(included in the Docker image). Always verify the figures against the original before use.
 
 | Form | Role | What is read |
 |---|---|---|
@@ -637,7 +638,7 @@ digital, software-generated PDFs only, USD only.
 | **Consolidated 1099** | source | A broker's composite statement: its 1099-INT, -DIV, -B and -MISC sections, per account |
 | **Form 1040** (2022-2025) | return | Income lines, Schedules D, 1, 2 and C, total tax, payments, refund or amount owed, and an estimated ordinary/preferential tax split |
 
-Not supported: 1040-SR, 1040-NR and 1040-X, state returns, scans and photos. The exact boxes and
+Not supported: 1040-SR, 1040-NR and 1040-X, state returns and handwritten forms. The exact boxes and
 how they map to categories are in [docs/TAX.md](docs/TAX.md).
 
 ## CLI reference

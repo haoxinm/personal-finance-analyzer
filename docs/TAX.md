@@ -25,7 +25,10 @@ unsupported or unreadable.
 
 Requirements:
 
-- **Native digital PDFs** with a text layer, as with statements. Scans and photos are not read.
+- **Searchable PDFs** give the most reliable results. The Docker image includes local OCR for
+  difficult tax forms. For a native install, make `tesseract` with English language data
+  available on the server's PATH to enable the fallback. Always compare OCR amounts and the tax
+  year with the original. Use manual entry for missing figures.
 - **Software-generated forms**: the PDF a payroll provider, broker or tax program produces. The
   parsers key on the printed box and line labels, so a hand-filled form that has been scanned
   won't work.
@@ -720,7 +723,7 @@ an LLM unless you turn on the fallback below. If you hand a tax form to the stat
 ## Troubleshooting
 
 **"Can't read this PDF — it looks like a scan or an image with no text layer."** The file has no
-text to read. Download the form again from the payer or tax software instead of scanning it.
+text the importer could use. Try a searchable copy from the payer or tax software, or enter the figures manually.
 
 **"This PDF doesn't look like a supported tax form."** The status is `unsupported`. Check the form
 is on the [supported list](#supported-forms): 1040-SR, 1040-NR, 1040-X and state returns are not

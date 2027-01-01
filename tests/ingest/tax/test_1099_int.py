@@ -9,6 +9,7 @@ import pytest
 
 from personal_finance_analyzer.core.errors import ParserError
 from personal_finance_analyzer.core.types import ExtractedDoc
+from personal_finance_analyzer.ingest.tax.native_text import extract_native_tax_text
 from personal_finance_analyzer.ingest.tax.parsers.f1099_div import PARSER as DIV
 from personal_finance_analyzer.ingest.tax.parsers.f1099_int import PARSER, parse_int_section
 from personal_finance_analyzer.ingest.tax.parsers.f1099_nec_misc import PARSER as NEC_MISC
@@ -119,6 +120,84 @@ def test_same_row_layout_with_leaders_and_parenthetical() -> None:
         ("8", 7_525, True),
     ]
     assert [t.amount_minor for t in form.taxes] == [15_000]
+
+
+def test_raised_box_number_and_right_aligned_interest_amount() -> None:
+    doc = doc_from_lines(
+        [
+            "Form 1099-INT Tax Year 2022",
+            "  1",
+            "    Interest income",
+            "                                900.01",
+            "  $             31.47",
+            "  2 Early withdrawal penalty",
+        ]
+    )
+    assert PARSER.detect(doc) == 0.9
+    (form,) = PARSER.parse(doc).forms
+    assert [(item.box, item.amount_minor) for item in form.income] == [("1", 3147)]
+
+
+def test_blank_raised_interest_box_does_not_take_a_neighboring_amount() -> None:
+    doc = doc_from_lines(
+        [
+            "Form 1099-INT Tax Year 2022",
+            "  1",
+            "    Interest income",
+            "  $                       $ 61.08",
+            "  2 Early withdrawal penalty",
+            "  $             54.26",
+        ]
+    )
+    with pytest.raises(ParserError, match="box 1"):
+        PARSER.parse(doc)
+
+
+def test_repeated_form_name_in_footer_is_not_an_extra_form() -> None:
+    doc = doc_from_lines(
+        [
+            "Form 1099-INT Tax Year 2022",
+            "1 Interest income 83.26",
+            "2 Early withdrawal penalty",
+            "Form 1099-INT (Rev. April 2021)",
+        ]
+    )
+    parsed = PARSER.parse(doc)
+    (form,) = parsed.forms
+    assert form.tax_year == 2022
+    assert form.income[0].amount_minor == 8326
+    assert parsed.unparsed == ()
+
+
+def test_form_title_on_the_interest_value_row_does_not_split_the_box() -> None:
+    doc = doc_from_lines(
+        [
+            "Form 1099-INT Filing Instructions",
+            "Consult Form 1099-NEC for miscellaneous reporting.",
+            "Tax Year 2022",
+            "1 Interest income",
+            "$ 45.67                    Form 1099-INT",
+            "2 Early withdrawal penalty",
+        ]
+    )
+    assert PARSER.detect(doc) == 0.9
+    parsed = PARSER.parse(doc)
+    (form,) = parsed.forms
+    assert [(item.box, item.amount_minor) for item in form.income] == [("1", 4567)]
+    assert parsed.unparsed == ()
+
+
+def test_alternate_native_reader_preserves_interest_and_year() -> None:
+    original = _doc("normal")
+    alternate = extract_native_tax_text(generated_pdf(_ID, "normal"), original)
+    assert alternate is not None
+    assert alternate.file_sha256 == original.file_sha256
+    (form,) = PARSER.parse(alternate).forms
+    assert form.tax_year == 2024
+    assert [(item.box, item.amount_minor) for item in form.income] == [
+        ("1", 123_456),
+        ("3", 24_580),
+    ]
 
 
 def test_corrected_box_and_withholding_without_income_warn() -> None:
