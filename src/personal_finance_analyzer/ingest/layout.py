@@ -425,8 +425,7 @@ def locate_table_bands(doc: ExtractedDoc) -> tuple[TableBand, ...]:
 _MONEY_RE = re.compile(
     r"""^\s*
     (?P<paren_open>\()?
-    \s*(?P<sign>-)?
-    \s*\$?\s*
+    \s*(?P<prefix>-\s*\$?|\$\s*-?)?\s*
     (?P<amount>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)
     \s*(?P<paren_close>\))?
     \s*(?P<trailing_sign>-)?
@@ -446,7 +445,7 @@ def parse_money(text: str) -> ParsedMoney | None:
     """
     if not text:
         return None
-    match = _MONEY_RE.match(text.strip())
+    match = _MONEY_RE.match(text.strip().replace("\u2212", "-"))
     if match is None:
         return None
 
@@ -462,13 +461,25 @@ def parse_money(text: str) -> ParsedMoney | None:
         return None
 
     negative = (
-        bool(match.group("sign"))
+        "-" in (match.group("prefix") or "")
         or paren_open
         or bool(match.group("trailing_sign"))
         or bool(match.group("cr"))
     )
     minor = int((amount * 100).to_integral_value(rounding=ROUND_HALF_UP))
     return ParsedMoney(magnitude_minor=minor, printed_negative=negative)
+
+
+def signed_debit_credit(debit: int | None, credit: int | None) -> int | None:
+    """Resolve debit and credit magnitudes in minor units. A zero may fill an unused column.
+
+    Raises `ParserError` if the row prints a nonzero amount in both columns.
+    """
+    if debit and credit:
+        raise ParserError("row has a nonzero amount in both the debit and credit columns")
+    if debit is None and credit is None:
+        return None
+    return (debit or 0) - (credit or 0)
 
 
 def parse_date(text: str, formats: Sequence[str]) -> PartialDate | None:

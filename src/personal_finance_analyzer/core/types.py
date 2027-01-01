@@ -162,8 +162,8 @@ class ParsedStatement:
     - checking/savings: ``opening_balance_minor - closing_balance_minor == sum(amount_minor)``
       (the balance held falls)
 
-    Balances themselves are stored exactly as printed (a credit balance on a card statement is
-    negative).
+    Balances use their printed signs, including a negative value for a credit balance on a card.
+    Balances and section totals can be zero. Zero-amount rows are omitted from transactions.
     """
 
     account_hint: AccountHint
@@ -175,6 +175,12 @@ class ParsedStatement:
     warnings: tuple[str, ...] = field(default_factory=tuple)
     opening_balance_minor: int | None = None  # A25
     closing_balance_minor: int | None = None  # A25
+
+    def __post_init__(self) -> None:
+        if any(t.amount_minor == 0 for t in self.transactions):
+            object.__setattr__(
+                self, "transactions", tuple(t for t in self.transactions if t.amount_minor != 0)
+            )
 
 
 @runtime_checkable

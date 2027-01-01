@@ -45,7 +45,7 @@ DEFAULT_LABELS: dict[str, str] = {
     "layout_e_credit": "Sectioned credit card, dual dates, ref # columns, two-line header",
     "layout_f_credit": "Credit card, sale/post dates, holder headings, rewards sidebar",
     "layout_g_credit": "Credit card, per-holder sections, month-name dates",
-    "layout_h_credit": "Credit card activity page, one date, no summary block",
+    "layout_h_credit": "Credit card, one activity date, OCR-tolerant amounts",
     "layout_i_credit": "Credit card, category column, 2-digit-year dates",
     "generic_table": "Generic table (auto-detect)",
     "llm": "LLM",

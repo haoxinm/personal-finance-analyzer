@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from personal_finance_analyzer.core.types import Word
+from personal_finance_analyzer.core.errors import ParserError
+from personal_finance_analyzer.core.types import ExtractedDoc, PageText, Word
+from personal_finance_analyzer.ingest import registry
 from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
+from personal_finance_analyzer.ingest.parsers.layout_b_credit import parser as layout_b_parser
 from personal_finance_analyzer.ingest.table_engine import (
     build_statement,
     classify_label,
@@ -37,6 +40,8 @@ def _w(text: str, x0: float, x1: float, top: float = 10.0) -> Word:
         ([("$", 0, 4), ("200.00", 7, 40)], ["$200.00"]),
         ([("-$", 0, 6), ("5.00", 9, 30)], ["-$5.00"]),
         ([("$", 0, 4), ("-12.12", 7, 40)], ["-$12.12"]),
+        ([("$", 0, 4), ("\u2212", 7, 11), ("12.12", 14, 40)], ["-$12.12"]),
+        ([("1234.56", 0, 30), ("cr", 32, 39)], ["1234.56cr"]),
         ([("1", 0, 4), (",234.56", 6, 40)], ["1,234.56"]),
     ],
 )
@@ -226,8 +231,6 @@ def _row_words(top: float, h: float, cells: list[tuple[str, float]]) -> list[Wor
 
 
 def _category_last_doc(rows: list[tuple[str, str, str, str]], sidebar: list[str] | None) -> object:
-    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
-
     words = _row_words(
         100, 9, [("Date", 40), ("Description", 100), ("Amount", 330), ("Category", 420)]
     )
@@ -273,8 +276,6 @@ def test_category_last_table_keeps_long_category_text_past_its_label() -> None:
 
 
 def test_a_larger_font_header_is_not_stacked_with_the_data_row_below() -> None:
-    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
-
     words = _row_words(100, 12, [("Date", 40), ("Description", 100), ("Amount", 330)]) + _row_words(
         114, 12, [("01/05", 40), ("COFFEE SHOP", 100), ("4.50", 330)]
     )
@@ -286,11 +287,130 @@ def test_a_larger_font_header_is_not_stacked_with_the_data_row_below() -> None:
 
 
 def test_a_wrapped_description_starting_see_details_is_kept() -> None:
-    from personal_finance_analyzer.core.types import ExtractedDoc, PageText
-
     words = _row_words(100, 9, [("Date", 40), ("Description", 100), ("Amount", 330)])
     words += _row_words(115, 9, [("01/05", 40), ("ACME", 100), ("4.50", 330)])
     words += _row_words(124, 9, [("see", 100), ("details", 120), ("online", 150)])
     page = PageText(1, "x", tuple(words), 50)
     scan = scan_document(ExtractedDoc("x", 1, (page,), True))
     assert [r.description for r in scan.rows] == ["ACME see details online"]
+
+
+@pytest.mark.parametrize("activity_page_only", [False, True])
+def test_h_routes_activity_with_or_without_summary(
+    tmp_path: Path, activity_page_only: bool
+) -> None:
+    widths = [23, 47, 12]
+    path = tmp_path / "activity.pdf"
+    render_lines_pdf(
+        path,
+        [
+            ["Opening Date: 03/01/2026", "Closing Date: 03/31/2026"],
+            [
+                "ACCOUNT ACTIVITY",
+                fmt(
+                    ["Date of Transaction", "Merchant Name or Transaction Description", "$ Amount"],
+                    widths,
+                    "llr",
+                ),
+                "PAYMENTS AND OTHER CREDITS",
+                fmt(["03/02", "SAMPLE PAYMENT", "-15.00"], widths, "llr"),
+                "PURCHASE",
+                fmt(["03/03", "SAMPLE SHOP", "24.50"], widths, "llr"),
+                fmt(["", "SECOND LINE", ""], widths, "llr"),
+                fmt(["", "Year To Date", ""], widths, "llr"),
+                fmt(["", "Fees Charged in 2026", "11.00"], widths, "llr"),
+                fmt(["", "Interest Charged in 2026", "2.00"], widths, "llr"),
+                "Page 2 of 2 Statement Date: 03/31/2026",
+                "31 Days in Billing Period",
+            ],
+        ],
+        font_size=7.0,
+        line_height=9.0,
+    )
+    doc = _extract(path)
+    if activity_page_only:
+        doc = doc.select_pages([2])
+    assert layout_b_parser.detect(doc) <= registry.DETECT_THRESHOLD
+    selected = registry.select(doc)
+    assert selected.id == "layout_h_credit"
+    parsed = selected.parse(doc)
+    assert (parsed.period_start, parsed.period_end) == (date(2026, 3, 1), date(2026, 3, 31))
+    assert [(row.description, row.amount_minor, row.kind_hint) for row in parsed.transactions] == [
+        ("SAMPLE PAYMENT", -1500, "payment_or_refund"),
+        ("SAMPLE SHOP SECOND LINE", 2450, "purchase"),
+    ]
+
+
+def test_i_keeps_the_complete_tight_header_and_ignores_amounts_in_categories() -> None:
+    words = _row_words(
+        100,
+        9,
+        [
+            ("Trans.", 40),
+            ("Post", 110),
+            ("Date", 134),
+            ("Description", 160),
+            ("Amount", 330),
+            ("Category", 420),
+        ],
+    )
+    words += _row_words(116, 9, [("Date", 40)])
+    words += _row_words(
+        134,
+        9,
+        [
+            ("01/05/26", 60),
+            ("01/06/26", 110),
+            ("SAMPLE REFUND", 160),
+            ("$", 330),
+            ("\u2212", 337),
+            ("12.12", 344),
+            ("45.00", 420),
+            ("Tier", 451),
+        ],
+    )
+    words += _row_words(143, 9, [("01/07/26", 160), ("REFERENCE", 207)])
+    words += _row_words(152, 9, [("01/08/26", 60), ("UNPOSTED ITEM", 160), ("15.00", 420)])
+    words += _row_words(161, 9, [("VOID DETAIL", 160)])
+    page = PageText(1, "Activity Period: Jan 1 - Jan 31, 2026", tuple(words), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+
+    selected = registry.select(doc)
+    assert selected.id == "layout_i_credit"
+    (txn,) = selected.parse(doc).transactions
+    assert (txn.transaction_date, txn.posted_date) == (date(2026, 1, 5), date(2026, 1, 6))
+    assert (txn.amount_minor, txn.description, txn.issuer_category) == (
+        -1212,
+        "SAMPLE REFUND 01/07/26 REFERENCE",
+        "45.00 Tier",
+    )
+
+
+def test_header_scan_accepts_zero_cells_in_debit_credit_columns() -> None:
+    words = _row_words(
+        100,
+        9,
+        [
+            ("Date", 40),
+            ("Description", 100),
+            ("Debit", 250),
+            ("Credit", 340),
+        ],
+    )
+    words += _row_words(
+        125, 9, [("01/05/26", 40), ("SAMPLE REFUND", 100), ("0.00", 250), ("12.34", 340)]
+    )
+    words += _row_words(
+        145, 9, [("01/06/26", 40), ("NO ACTIVITY", 100), ("0.00", 250), ("0.00", 340)]
+    )
+    words += _row_words(
+        165, 9, [("01/07/26", 40), ("SAMPLE SHOP", 100), ("3.21", 250), ("0.00", 340)]
+    )
+    page = PageText(1, "Activity Period: Jan 1 - Jan 31, 2026", tuple(words), 50)
+    doc = ExtractedDoc("x", 1, (page,), True)
+    parsed = build_statement(doc, scan_document(doc), parser_id="test")
+    assert [txn.amount_minor for txn in parsed.transactions] == [-1234, 321]
+
+    words[-1] = _w("4.32", 340, 360, top=165)
+    with pytest.raises(ParserError, match="both the debit and credit"):
+        scan_document(ExtractedDoc("x", 1, (PageText(1, page.text, tuple(words), 50),), True))

@@ -182,6 +182,8 @@ def test_both_debit_and_credit_populated_raises_parser_error() -> None:
     cells = {"debit": "10.00", "credit": "5.00"}
     with pytest.raises(ParserError, match="both"):
         _row_amount_minor(cells, roles)
+    assert _row_amount_minor({"debit": "0.00", "credit": "5.00"}, roles) == -500
+    assert _row_amount_minor({"debit": "10.00", "credit": "0.00"}, roles) == 1000
 
 
 # --------------------------------------------------------------------------------------------

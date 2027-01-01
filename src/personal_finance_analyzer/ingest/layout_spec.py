@@ -50,6 +50,7 @@ from personal_finance_analyzer.ingest.layout import (
     infer_year,
     parse_date,
     parse_money,
+    signed_debit_credit,
 )
 
 _SCHEMA_PATH = Path(__file__).with_name("layout_spec.schema.json")
@@ -503,11 +504,11 @@ def _resolve_amount_and_flow(
         credit_text = band_values.get(credit_col.name, "") if credit_col is not None else ""
         debit = parse_money(debit_text) if debit_text.strip() else None
         credit = parse_money(credit_text) if credit_text.strip() else None
-        if debit is not None:
-            return debit.magnitude_minor, "outflow"
-        if credit is not None:
-            return -credit.magnitude_minor, "inflow"
-        return None
+        minor = signed_debit_credit(
+            debit.magnitude_minor if debit is not None else None,
+            credit.magnitude_minor if credit is not None else None,
+        )
+        return None if minor is None else (minor, "inflow" if minor < 0 else "outflow")
 
     amount_col = next((c for c in money_cols if (c.role or "amount") == "amount"), None)
     if amount_col is None:
@@ -588,6 +589,7 @@ class SpecParser:
                 mask = raw_mask[-4:] if raw_mask else None
 
         rows_out: list[dict[str, Any]] = []
+        previous: dict[str, Any] | None = None
         current_pattern: SectionPattern | None = None
         current_section: str | None = None
         excluding = False
@@ -628,6 +630,7 @@ class SpecParser:
                                 heading_matched = True
                                 break
                 if heading_matched:
+                    previous = None
                     continue
                 if excluding:
                     # A row inside an excluded table is never continuation text either.
@@ -641,19 +644,23 @@ class SpecParser:
                     # A dateless row matching `fx` (§2c) sets the previous transaction's foreign
                     # currency fields and never touches its description; only when it doesn't
                     # match do we fall through to the plain multiline-continuation merge.
-                    if rows_out and spec.fx is not None and self._apply_fx_line(rows_out[-1], text):
+                    if (
+                        previous is not None
+                        and spec.fx is not None
+                        and self._apply_fx_line(previous, text)
+                    ):
                         continue
                     # A continuation line for the previous transaction's multiline description
                     # (no date, not a heading/excluded/terminator row): take the whole row, words
                     # ordered left to right, not just whatever fell in the description band —
                     # a continuation printed from the left margin can span the date band too.
-                    if rows_out and desc_col is not None and desc_col.multiline and text:
-                        last = rows_out[-1]
-                        last["description"] = f"{last['description']} {text}".strip()
+                    if previous is not None and desc_col is not None and desc_col.multiline:
+                        previous["description"] = f"{previous['description']} {text}".strip()
                     continue
 
                 resolved = _resolve_amount_and_flow(band_values, money_cols, spec.sign)
                 if resolved is None:
+                    previous = None
                     continue
                 amount_minor, flow = resolved
                 kind_hint = _kind_hint_for_flow(current_pattern, flow)
@@ -690,6 +697,7 @@ class SpecParser:
                         "fx_rate": None,
                     }
                 )
+                previous = rows_out[-1]
 
         transactions = tuple(
             RawTransaction(

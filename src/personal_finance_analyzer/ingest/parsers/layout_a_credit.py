@@ -97,7 +97,7 @@ class LayoutACredit:
     """Parser for Layout A — sectioned, dual-date credit-card statements."""
 
     id = "layout_a_credit"
-    version = "1.0.0"
+    version = "1.1.0"
     account_type = "credit"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -219,6 +219,9 @@ class LayoutACredit:
             amount_text = fields["amount"]
 
             if not amount_text:
+                if _parse_full_date(fields["posting_date"]) is not None:
+                    flush_pending()
+                    continue
                 # Continuation row: no amount, merge its description into the pending row.
                 if pending is None:
                     warnings.append(f"orphan continuation row in section {current_section!r}")

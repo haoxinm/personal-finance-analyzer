@@ -236,6 +236,12 @@ def test_e_reference_and_account_never_leak_into_description() -> None:
     assert parsed.account_hint.mask == "2642"
 
 
+def test_e_omits_the_zero_interest_row_but_keeps_the_section_total() -> None:
+    parsed = layout_e_credit.parser.parse(_doc("layout_e_credit", "normal"))
+    assert not any(t.kind_hint == "interest" for t in parsed.transactions)
+    assert ("Interest Charged", 0) in parsed.section_totals
+
+
 @pytest.mark.parametrize(
     ("layout_id", "expected"),
     [
