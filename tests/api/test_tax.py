@@ -186,6 +186,23 @@ def test_w2_detail_contents(client: TestClient, user_id: int) -> None:
     assert [t["amount_minor"] for t in fed] == [1187640]
 
 
+@pytest.mark.parametrize("model", [IncomeItem, TaxItem])
+def test_document_sources_include_llm_items_on_parsed_forms(
+    client: TestClient, session: Session, user_id: int, model: type[IncomeItem] | type[TaxItem]
+) -> None:
+    document_id = _upload(client, "tax_w2", "normal", user_id).json()["document"]["id"]
+    item = session.scalar(select(model).join(TaxForm).where(TaxForm.document_id == document_id))
+    assert item is not None
+    item.origin = "llm"
+    session.commit()
+
+    (document,) = client.get("/api/tax/documents").json()
+    assert document["extraction_methods"] == ["llm", "parser"]
+    detail = client.get(f"/api/tax/documents/{document_id}").json()
+    assert detail["extraction_methods"] == ["llm", "parser"]
+    assert detail["forms"][0]["extraction_method"] == "parser"
+
+
 def test_duplicate_upload_is_a_noop(client: TestClient, user_id: int) -> None:
     first = _upload(client, "tax_w2", "normal", user_id).json()
     second = _upload(client, "tax_w2", "normal", user_id)

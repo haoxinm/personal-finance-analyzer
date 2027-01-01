@@ -929,8 +929,13 @@ def list_tax_documents(
     session: Session, *, user_ids: list[int] | None, tax_year: int | None
 ) -> list[TaxDocument]:
     """Tax documents (any status), newest year first then newest id first."""
-    stmt = select(TaxDocument).order_by(
-        TaxDocument.tax_year.desc().nulls_last(), TaxDocument.id.desc()
+    stmt = (
+        select(TaxDocument)
+        .options(
+            selectinload(TaxDocument.forms).selectinload(TaxForm.income_items),
+            selectinload(TaxDocument.forms).selectinload(TaxForm.tax_items),
+        )
+        .order_by(TaxDocument.tax_year.desc().nulls_last(), TaxDocument.id.desc())
     )
     if user_ids is not None:
         stmt = stmt.where(TaxDocument.user_id.in_(user_ids))

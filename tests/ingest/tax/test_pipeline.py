@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
+import pypdfium2
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -211,6 +213,39 @@ def test_no_text_layer_is_unsupported(session: Session, tmp_path: Path) -> None:
     result = import_tax_document(session, pdf, user_id=uid, original_name="scan.pdf")
     assert result.status == "unsupported"
     assert result.error is not None and "text layer" in result.error
+
+
+def test_partial_import_reports_unreadable_pages(session: Session, tmp_path: Path) -> None:
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path / "mixed.pdf"
+    with (
+        pypdfium2.PdfDocument(generated_pdf("tax_w2", "normal")) as source,
+        pypdfium2.PdfDocument(generated_pdf("tax_1099_int", "normal")) as image_source,
+        pypdfium2.PdfDocument.new() as mixed,
+    ):
+        mixed.import_pages(source)
+        with closing(image_source[0]) as page, closing(page.render(scale=1)) as bitmap:
+            image = bitmap.to_pil().copy()
+        scan_path = tmp_path / "scanned.pdf"
+        scan_canvas = canvas.Canvas(str(scan_path), pagesize=image.size)
+        scan_canvas.drawImage(ImageReader(image), 0, 0)
+        scan_canvas.save()
+        with pypdfium2.PdfDocument(scan_path) as scan:
+            mixed.import_pages(scan)
+        mixed.save(path)
+
+    user_id = _user(session)
+    result = import_tax_document(session, path, user_id=user_id, original_name=path.name)
+    assert (result.status, result.inserted_forms) == ("parsed", 1)
+    assert (
+        "No text could be read on PDF page 2. Check the PDF and import any missing forms separately."
+        in result.warnings
+    )
+    duplicate = import_tax_document(session, path, user_id=user_id, original_name=path.name)
+    assert duplicate.status == "duplicate"
+    assert duplicate.warnings == result.warnings
 
 
 @pytest.mark.parametrize("needs_ocr", [False, True])

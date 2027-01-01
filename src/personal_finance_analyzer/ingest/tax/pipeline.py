@@ -719,6 +719,7 @@ def _import(
     # call must never happen while a database write transaction is open.
     failure: tuple[str, str] | None = None
     outcome: ParseOutcome | None = None
+    parsed_text = extracted
     if not extracted.has_text_layer:
         failure = (STATUS_UNSUPPORTED, _TAX_NO_TEXT)
     else:
@@ -738,6 +739,7 @@ def _import(
         try:
             with parsing_with_pii_terms(pii_terms):
                 outcome = parse_document(alternate, tax_year=tax_year)
+            parsed_text = alternate
             if read_locally is ocr_pdf:
                 ocr_warnings = (*outcome.document.warnings, OCR_WARNING)
                 outcome = replace(
@@ -796,6 +798,13 @@ def _import(
     )
 
     warnings = list(parsed.warnings)
+    unreadable = [str(page.page_number) for page in parsed_text.pages if not page.text.strip()]
+    if unreadable:
+        page_label = "page" if len(unreadable) == 1 else "pages"
+        warnings.append(
+            f"No text could be read on PDF {page_label} {', '.join(unreadable)}. "
+            "Check the PDF and import any missing forms separately."
+        )
     for form in kept_forms:
         for w in form.warnings:
             if w not in warnings:

@@ -91,6 +91,12 @@ def _method(value: str) -> Literal["parser", "llm", "manual"]:
     return _origin(value)
 
 
+def _has_llm_items(form: TaxForm) -> bool:
+    return any(i.origin == "llm" for i in form.income_items) or any(
+        t.origin == "llm" for t in form.tax_items
+    )
+
+
 def _income_item(item: IncomeItem) -> schemas.IncomeItemOut:
     return schemas.IncomeItemOut(
         id=item.id,
@@ -135,8 +141,7 @@ def _form_fields(form: TaxForm) -> dict[str, object]:
         "is_corrected": form.is_corrected,
         "extraction_method": _method(form.extraction_method),
         "is_user_edited": form.is_user_edited,
-        "needs_review": any(i.origin == "llm" for i in form.income_items)
-        or any(t.origin == "llm" for t in form.tax_items),
+        "needs_review": _has_llm_items(form),
     }
 
 
@@ -145,13 +150,16 @@ def _document(doc: TaxDocument) -> schemas.TaxDocument:
     # whole documents folder per row would walk (and hash) a network share once per missing file;
     # opening the PDF does that search, on demand (`_stored_pdf`).
     stored = _stored_pdf(doc, search=False)
+    methods = {_method(f.extraction_method) for f in doc.forms}
+    if "llm" not in methods and any(_has_llm_items(f) for f in doc.forms):
+        methods.add("llm")
     return schemas.TaxDocument(
         id=doc.id,
         user_id=doc.user_id,
         original_name=doc.original_name,
         parser_id=doc.parser_id,
         parser_version=doc.parser_version,
-        extraction_methods=sorted({_method(f.extraction_method) for f in doc.forms}),
+        extraction_methods=sorted(methods),
         joint_return=any(f.form_type == "1040" and f.filing_status == "mfj" for f in doc.forms),
         tax_year=doc.tax_year,
         status=doc.status,
