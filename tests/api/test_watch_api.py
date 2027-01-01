@@ -52,6 +52,48 @@ def test_status_when_nothing_has_run(client: TestClient) -> None:
     assert body["running"] is False and body["last_scan"] is None and body["next_scan_at"] is None
 
 
+def test_problem_summary_detects_replacements_at_the_same_count(
+    client: TestClient, session: Session, alex: User
+) -> None:
+    blair = add_person(session, "Blair")
+    own = WatchedFile(
+        path="private.pdf", size_bytes=1, mtime_ns=1, outcome="failed", user_id=alex.id
+    )
+    other = WatchedFile(
+        path="other.pdf", size_bytes=1, mtime_ns=1, outcome="ignored", user_id=blair.id
+    )
+    session.add_all([own, other])
+    session.commit()
+
+    def summary(user_id: int) -> dict[str, object]:
+        return client.get("/api/watch/problems", params={"user_id": user_id}).json()
+
+    before = summary(alex.id)
+    assert before["total"] == summary(blair.id)["total"] == 1
+    assert set(before) == {"total", "version"}
+    own.last_seen = "2026-03-01T00:00:00+00:00"
+    other.mtime_ns = 2
+    session.commit()
+    assert summary(alex.id) == before
+
+    own.mtime_ns = 2
+    session.commit()
+    updated = summary(alex.id)
+    assert updated["total"] == before["total"]
+    assert updated["version"] != before["version"]
+
+    own.dismissed_at = "2026-03-02T00:00:00+00:00"
+    session.add(
+        WatchedFile(
+            path="replacement.pdf", size_bytes=1, mtime_ns=2, outcome="failed", user_id=alex.id
+        )
+    )
+    session.commit()
+    replacement = summary(alex.id)
+    assert replacement["total"] == updated["total"]
+    assert replacement["version"] != updated["version"]
+
+
 def test_scan_now_imports_and_the_status_and_lists_report_it(
     client: TestClient, app_instance: FastAPI, alex: User, session: Session
 ) -> None:

@@ -95,6 +95,24 @@ describe("TaxImportScreen", () => {
     expect(await screen.findByTestId("upload-outcomes")).toHaveTextContent(
       /Already imported/,
     );
+    await userEvent.type(screen.getByLabelText(/Tax year override/), "2024");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Upload for user" }), "1");
+    expect(screen.getByLabelText(/Tax year override/)).toHaveValue(null);
+    expect(screen.queryByTestId("upload-outcomes")).not.toBeInTheDocument();
+  });
+
+  it("clears the year and upload outcome when switching profiles", async () => {
+    mockGet(FULL);
+    post.mockResolvedValue({ data: importResponse(), error: undefined });
+    renderScreen("/tax/import?user=1");
+    await dropZoneReady();
+    await userEvent.type(screen.getByLabelText(/Tax year override/), "2024");
+    await userEvent.upload(screen.getByLabelText("Choose tax form PDFs"), pdf("w2.pdf"));
+    expect(await screen.findByTestId("upload-outcomes")).toHaveTextContent("w2.pdf");
+
+    await userEvent.click(screen.getByRole("radio", { name: USERS[1]!.name }));
+    expect(screen.getByLabelText(/Tax year override/)).toHaveValue(null);
+    expect(screen.queryByTestId("upload-outcomes")).not.toBeInTheDocument();
   });
 
   it("sends the tax year override", async () => {
@@ -111,10 +129,16 @@ describe("TaxImportScreen", () => {
 
   it("lists skipped-from files and warnings", async () => {
     mockGet({ "/users": [USERS[0]] });
+    const ocrWarning = "Local OCR was used. Check the extracted figures against the PDF.";
     post.mockImplementation(() =>
       ok(
         importResponse({
-          document: document({ id: 7 }),
+          document: document({
+            id: 7,
+            parser_id: "tax_w2",
+            parser_version: "1",
+            warnings: [ocrWarning],
+          }),
           status: "parsed",
           inserted_forms: 1,
           skipped_from: [
@@ -140,6 +164,7 @@ describe("TaxImportScreen", () => {
     expect(
       within(list).getByText("Payer name was inferred from the page header."),
     ).toBeInTheDocument();
+    expect(within(list).getByText("Imported with tax_w2 v1 · Local OCR")).toBeInTheDocument();
   });
 
   it("links a failed file's manual entry to the Documents tab", async () => {

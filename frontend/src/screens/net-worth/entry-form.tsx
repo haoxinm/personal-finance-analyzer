@@ -146,18 +146,27 @@ export function BalanceEntryForm({ users, selectedUserId, entries }: BalanceEntr
       className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6"
     >
       {askUser ? (
-        <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-6">
+        <fieldset disabled={upsert.isPending} className="flex flex-col gap-1 sm:col-span-2 lg:col-span-6">
           <span className={LABEL}>Who is this for?</span>
           <UserSwitcher
             users={users}
             value={userId}
-            onChange={(id) => setChosenUserId(id)}
+            onChange={(id) => {
+              setChosenUserId(id);
+              setCategory("checking");
+              setAccount("");
+              setYear(String(now.getFullYear()));
+              setMonth(now.getMonth() + 1);
+              setBalance("");
+              setNote("");
+              setErrors({});
+            }}
             allowAll={false}
             variant="select"
             aria-label="Account owner"
             className="w-full sm:w-56"
           />
-        </div>
+        </fieldset>
       ) : null}
       {errors["user"] ? <p role="alert" className="text-xs text-destructive sm:col-span-2 lg:col-span-6">{errors["user"]}</p> : null}
 

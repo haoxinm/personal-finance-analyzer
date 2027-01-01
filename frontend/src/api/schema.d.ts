@@ -2169,6 +2169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/watch/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Problem Summary
+         * @description Summarize active problems without exposing paths or document data.
+         */
+        get: operations["problem_summary_api_watch_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/watch/status": {
         parameters: {
             query?: never;
@@ -5776,6 +5796,13 @@ export interface components {
             items: components["schemas"]["WatchFile"][];
             /** Total */
             total: number;
+        };
+        /** WatchProblemSummary */
+        WatchProblemSummary: {
+            /** Total */
+            total: number;
+            /** Version */
+            version: string;
         };
         /** WatchScanStarted */
         WatchScanStarted: {
@@ -10508,6 +10535,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackupRestoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    problem_summary_api_watch_problems_get: {
+        parameters: {
+            query?: {
+                user_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchProblemSummary"];
                 };
             };
             /** @description Validation Error */

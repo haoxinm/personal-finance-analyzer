@@ -51,7 +51,7 @@ type Route =
   | "/users"
   | "/accounts"
   | "/statements"
-  | "/watch/files"
+  | "/watch/problems"
   | "/taxonomy"
   | "/analytics/summary"
   | "/analytics/timeseries"
@@ -262,7 +262,7 @@ describe("DashboardScreen", () => {
       mockGet({
         ...base,
         "/statements": [{ id: 1, status: "parsed", attention: [], attention_dismissed: ["reconciliation_mismatch", "layout_drift"] }],
-        "/watch/files": { items: [], total: 0 },
+        "/watch/problems": { total: 0, version: "empty" },
       });
       render(<DashboardScreen />, { wrapper });
       await screen.findByText("No data yet");
@@ -273,7 +273,7 @@ describe("DashboardScreen", () => {
       mockGet({
         ...base,
         "/statements": [{ id: 1, status: "parsed", attention: ["sign_flip"], attention_dismissed: [] }],
-        "/watch/files": { items: [], total: 0 },
+        "/watch/problems": { total: 0, version: "empty" },
       });
       render(<DashboardScreen />, { wrapper });
       await screen.findByText("No data yet");
@@ -281,7 +281,7 @@ describe("DashboardScreen", () => {
     });
 
     it("shows no hint when nothing needs attention", async () => {
-      mockGet({ ...base, "/statements": [{ id: 1, status: "parsed", attention: [] }], "/watch/files": { items: [], total: 0 } });
+      mockGet({ ...base, "/statements": [{ id: 1, status: "parsed", attention: [] }], "/watch/problems": { total: 0, version: "empty" } });
       render(<DashboardScreen />, { wrapper });
       await screen.findByText("No data yet");
       expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
@@ -295,7 +295,7 @@ describe("DashboardScreen", () => {
           { id: 2, status: "parsed", attention: [] },
           { id: 3, status: "parsed", attention: ["all_duplicates", "pdf_missing"] },
         ],
-        "/watch/files": { items: [], total: 2 },
+        "/watch/problems": { total: 2, version: "two-problems" },
       });
       render(<DashboardScreen />, { wrapper });
       expect(await screen.findByRole("link", { name: "1 statement needs attention" })).toHaveAttribute(
@@ -308,9 +308,21 @@ describe("DashboardScreen", () => {
       );
     });
 
+    it("shows a replacement folder problem after hiding the previous set at the same count", async () => {
+      mockGet({ ...base, "/watch/problems": { total: 1, version: "original" } });
+      const { unmount } = render(<DashboardScreen />, { wrapper });
+      await userEvent.click(await screen.findByRole("button", { name: "Hide" }));
+      expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+      unmount();
+
+      mockGet({ ...base, "/watch/problems": { total: 1, version: "replacement" } });
+      render(<DashboardScreen />, { wrapper });
+      expect(await screen.findByRole("link", { name: "1 folder file could not be imported" })).toBeInTheDocument();
+    });
+
     it("stays quiet, not an error screen, when the lookups fail", async () => {
       (apiClient.GET as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
-        path === "/statements" || path === "/watch/files"
+        path === "/statements" || path === "/watch/problems"
           ? Promise.resolve({ data: undefined, error: { detail: "down" } })
           : Promise.resolve({
               data: path === "/users" ? [{ id: 1, name: "Alex", is_default: true }] : [],

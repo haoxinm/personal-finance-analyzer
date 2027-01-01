@@ -8,6 +8,7 @@ runs in the background; `POST /watch/scan` returns at once and the page polls `G
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -88,6 +89,38 @@ def _file(record: WatchedFile) -> schemas.WatchFile:
     )
 
 
+def _active_problems(user_id: int | None) -> ColumnElement[bool]:
+    where = and_(WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None))
+    return where if user_id is None else and_(where, WatchedFile.user_id == user_id)
+
+
+@router.get("/watch/problems", response_model=schemas.WatchProblemSummary)
+def problem_summary(
+    session: SessionDep, user_id: Annotated[int | None, Query()] = None
+) -> schemas.WatchProblemSummary:
+    """Summarize active problems without exposing paths or document data."""
+    rows = session.execute(
+        select(
+            WatchedFile.id,
+            WatchedFile.first_seen,
+            WatchedFile.size_bytes,
+            WatchedFile.mtime_ns,
+            WatchedFile.outcome,
+            WatchedFile.code,
+            WatchedFile.user_id,
+        )
+        .where(_active_problems(user_id))
+        .order_by(WatchedFile.id)
+    )
+    digest = sha256()
+    total = 0
+    for row in rows:
+        # last_seen changes on every scan, even when the problem is unchanged.
+        digest.update(json.dumps(tuple(row)).encode())
+        total += 1
+    return schemas.WatchProblemSummary(total=total, version=digest.hexdigest())
+
+
 @router.get("/watch/status", response_model=schemas.WatchStatus)
 def get_status(request: Request) -> schemas.WatchStatus:
     return _status(_service(request).status())
@@ -121,9 +154,7 @@ def list_files(
         where = WatchedFile.outcome.in_(("imported", "known"))
         order = (WatchedFile.last_seen.desc(), WatchedFile.id.desc())
     elif view == "problems":
-        where = and_(
-            WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None)
-        )
+        where = _active_problems(None)
         order = (WatchedFile.last_seen.desc(), WatchedFile.id.desc())
     else:
         where = and_(

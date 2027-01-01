@@ -25,6 +25,26 @@ function mock(summary: unknown, entries: unknown = [entry()]) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("NetWorthSection", () => {
+  it("clears account and balance drafts when the user changes", async () => {
+    mock(SUMMARY);
+    const user = userEvent.setup();
+    const section = (userId: number | null) => <NetWorthSection userId={userId} users={USERS} currency="USD" />;
+    const { rerender } = render(section(1), { wrapper: Wrapper });
+    await user.type(screen.getByLabelText("Account name"), "Alex checking");
+    await user.type(screen.getByLabelText("Balance (USD)"), "100");
+
+    rerender(section(2));
+    expect(screen.getByLabelText("Account name")).toHaveValue("");
+    expect(screen.getByLabelText("Balance (USD)")).toHaveValue("");
+
+    rerender(section(null));
+    await user.type(screen.getByLabelText("Account name"), "Alex savings");
+    await user.type(screen.getByLabelText("Balance (USD)"), "200");
+    await user.selectOptions(screen.getByLabelText("Account owner"), "2");
+    expect(screen.getByLabelText("Account name")).toHaveValue("");
+    expect(screen.getByLabelText("Balance (USD)")).toHaveValue("");
+  });
+
   it("shows a loading state, then the snapshot, charts and tables", async () => {
     mock(SUMMARY);
     render(<NetWorthSection userId={1} users={USERS} currency="USD" />, { wrapper: Wrapper });

@@ -168,6 +168,7 @@ export function NetWorthSection({ userId, users, currency }: NetWorthSectionProp
         </CardHeader>
         <CardContent>
           <BalanceEntryForm
+            key={userId ?? "all"}
             users={users}
             selectedUserId={userId}
             entries={entries ?? []}

@@ -2349,3 +2349,8 @@ class WatchFile(_Model):
 class WatchFileList(_Model):
     items: list[WatchFile]
     total: int
+
+
+class WatchProblemSummary(_Model):
+    total: int
+    version: str

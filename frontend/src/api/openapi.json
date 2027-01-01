@@ -8564,6 +8564,56 @@
         }
       }
     },
+    "/watch/problems": {
+      "get": {
+        "tags": [
+          "folder-imports"
+        ],
+        "summary": "Problem Summary",
+        "description": "Summarize active problems without exposing paths or document data.",
+        "operationId": "problem_summary_api_watch_problems_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchProblemSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/watch/status": {
       "get": {
         "tags": [
@@ -18786,6 +18836,24 @@
           "total"
         ],
         "title": "WatchFileList"
+      },
+      "WatchProblemSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "version"
+        ],
+        "title": "WatchProblemSummary"
       },
       "WatchScanStarted": {
         "properties": {

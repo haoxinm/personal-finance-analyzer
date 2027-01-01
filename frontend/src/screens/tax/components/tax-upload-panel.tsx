@@ -80,7 +80,7 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
   const upload = useUploadTaxDocument();
   // The drop zone needs one concrete user; with "All users" selected the user picks one here.
   const [uploadUser, setUploadUser] = React.useState<number | null>(null);
-  const targetUserId = selectedUserId ?? uploadUser ?? users[0]?.id ?? null;
+  const targetUserId = selectedUserId ?? users.find((user) => user.id === uploadUser)?.id ?? users[0]?.id ?? null;
   const [taxYear, setTaxYear] = React.useState("");
   const [outcomes, setOutcomes] = React.useState<UploadOutcome[]>([]);
   const [uploading, setUploading] = React.useState(false);
@@ -118,17 +118,21 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="tax-upload">
       {selectedUserId === null && users.length > 1 ? (
-        <label className="flex items-center gap-2 text-sm">
+        <fieldset disabled={uploading} className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Upload for</span>
           <UserSwitcher
             users={users}
             value={targetUserId}
-            onChange={setUploadUser}
+            onChange={(id) => {
+              setUploadUser(id);
+              setTaxYear("");
+              setOutcomes([]);
+            }}
             allowAll={false}
             variant="select"
             aria-label="Upload for user"
           />
-        </label>
+        </fieldset>
       ) : null}
       {users.length > 1 ? (
         <p className="text-sm text-muted-foreground">

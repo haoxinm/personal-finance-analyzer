@@ -194,12 +194,11 @@ export function useImportAttention(userId?: number, enabled = true) {
     enabled,
     queryKey: ["dashboard", "watch-problems", userId ?? null],
     queryFn: async () => {
-      const query = { view: "problems" as const, limit: 1, user_id: userId };
-      const { data, error } = await apiClient.GET("/watch/files", {
-        params: { query },
+      const { data, error } = await apiClient.GET("/watch/problems", {
+        params: { query: { user_id: userId } },
       });
       throwIfError(error);
-      return data?.total ?? 0;
+      return data ?? { total: 0, version: "" };
     },
     refetchInterval: 60_000,
   });
@@ -216,14 +215,14 @@ export function useImportAttention(userId?: number, enabled = true) {
       }
     }
     const flagged = new Set(pairs.map((pair) => pair.split(":")[0])).size;
-    const folder = problems.data ?? 0;
+    const folder = problems.data?.total ?? 0;
     return {
       statements: flagged,
       folderProblems: folder,
       total: flagged + folder,
-      signature: `${userId ?? "all"}|${[...pairs].sort().join(",")}|${folder}`,
+      signature: `${[...pairs].sort().join(",")}|${problems.data?.version ?? ""}`,
     };
-  }, [statements.data, problems.data, userId]);
+  }, [statements.data, problems.data]);
   return { ...attention, isLoading: statements.isLoading || problems.isLoading };
 }
 

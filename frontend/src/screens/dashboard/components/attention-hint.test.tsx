@@ -53,6 +53,28 @@ describe("AttentionHint", () => {
 });
 
 describe("AttentionHint Hide", () => {
+  it("stores each user's dismissal independently", async () => {
+    window.localStorage.clear();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const hint = (userId: number | null) => (
+      <MemoryRouter>
+        <AttentionHint userId={userId} attention={{ statements: 0, folderProblems: 1, signature: "same" }} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(hint(1));
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    rerender(hint(2));
+    expect(screen.getByTestId("attention-hint")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    rerender(hint(null));
+    expect(screen.getByTestId("attention-hint")).toBeInTheDocument();
+    rerender(hint(1));
+    expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    rerender(hint(2));
+    expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    window.localStorage.clear();
+  });
+
   it("hides until the signature changes", async () => {
     window.localStorage.clear();
     const { default: userEvent } = await import("@testing-library/user-event");

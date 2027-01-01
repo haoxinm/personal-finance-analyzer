@@ -14,35 +14,43 @@ function plural(count: number, one: string, many: string): string {
  */
 const STORAGE_KEY = "attention-hint-hidden";
 
-function readHidden(): string | null {
+function readHidden(storageKey: string): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(storageKey);
   } catch {
     return null;
   }
 }
 
-export function AttentionHint({
-  attention,
-  onDismissAll,
-  dismissing = false,
-  userId,
-}: {
+interface AttentionHintProps {
   attention: Pick<ImportAttention, "statements" | "folderProblems"> & { signature?: string };
   /** Dismiss every flag behind this hint; the button only shows when given. */
   onDismissAll?: () => void;
   dismissing?: boolean;
   userId?: number | null;
-}) {
+}
+
+export function AttentionHint(props: AttentionHintProps) {
+  const storageKey = `${STORAGE_KEY}:${props.userId ?? "all"}`;
+  return <ScopedAttentionHint key={storageKey} storageKey={storageKey} {...props} />;
+}
+
+function ScopedAttentionHint({
+  attention,
+  onDismissAll,
+  dismissing = false,
+  userId,
+  storageKey,
+}: AttentionHintProps & { storageKey: string }) {
   const userQuery = userId === undefined ? "" : `?user=${userId ?? "all"}`;
   const signature = attention.signature ?? `${attention.statements}|${attention.folderProblems}`;
-  const [hidden, setHidden] = React.useState<string | null>(readHidden);
+  const [hidden, setHidden] = React.useState(() => readHidden(storageKey));
   if (attention.statements === 0 && attention.folderProblems === 0) return null;
   if (hidden === signature) return null;
   const hide = () => {
     setHidden(signature);
     try {
-      window.localStorage.setItem(STORAGE_KEY, signature);
+      window.localStorage.setItem(storageKey, signature);
     } catch {
       /* storage unavailable: hidden for this visit only */
     }
