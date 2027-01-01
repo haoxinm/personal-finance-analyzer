@@ -1,3 +1,6 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { ToastContextProvider } from "@/components/ui/toast-provider";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +9,8 @@ import type { components } from "@/api/client";
 import { Toaster } from "@/components/ui/toaster";
 
 import { RulesTab } from "./rules-tab";
-import { type ApiHandler, setMockHandlers, TestProviders } from "./test-utils";
+import { EditPopover } from "@/screens/transactions/edit-popover";
+import { type ApiHandler, createTestQueryClient, setMockHandlers, TestProviders } from "./test-utils";
 
 vi.mock("@/api/client", async () => {
   const { dynamicMockFetch } = await import("./test-utils");
@@ -72,6 +76,67 @@ function setUpHandlers(overrides: Partial<Record<string, ApiHandler>> = {}) {
 describe("RulesTab", () => {
   beforeEach(() => {
     setUpHandlers();
+  });
+
+  it("finds exact, contains and regex rules for a transaction without putting its merchant in the URL", async () => {
+    setUpHandlers({ "GET /rules": () => [
+      { ...RULES[0], id: 31, pattern: "example shop", match_type: "exact" },
+      { ...RULES[0], id: 32, pattern: "example", match_type: "contains" },
+      { ...RULES[0], id: 33, pattern: "^example.*shop$", match_type: "regex" },
+      { ...RULES[0], id: 34, pattern: "another", match_type: "contains" },
+    ] });
+    render(<QueryClientProvider client={createTestQueryClient()}><MemoryRouter initialEntries={[{ pathname: "/spending/rules", state: { ruleMerchant: "example shop" } }]}><ToastContextProvider><RulesTab /></ToastContextProvider></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("example shop")).toBeInTheDocument();
+    expect(screen.getByText("example")).toBeInTheDocument();
+    expect(screen.getByText("^example.*shop$")).toBeInTheDocument();
+    expect(screen.queryByText("another")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Pattern")).toHaveValue("example shop");
+  });
+
+  it("opens matching rules from a transaction, edits the kind and applies to other rows", async () => {
+    const user = userEvent.setup();
+    let rule = { ...RULES[0]!, pattern: "example", kind: null as Rule["kind"] };
+    const applied: boolean[] = [];
+    setUpHandlers({
+      "PATCH /rules/1": async (request) => { const body = await request.json() as { kind: Rule["kind"] }; rule = { ...rule, kind: body.kind }; return rule; },
+      "GET /apply-preview": () => ({ matches: 1, user_count: 1, kind_changes: 1, all_users: false }),
+      "POST /apply": () => { applied.push(true); return { updated: 1, undo: NO_UNDO }; },
+      "GET /rules": () => [rule],
+    });
+    const transaction = { id: 7, statement_id: 1, account_id: 1, user_id: 1, posted_date: "2026-01-01", transaction_date: null, description_raw: "Example Shop", description_clean: "Example Shop", amount_minor: 1200, currency: "USD", kind: "purchase", category_key: null, subcategory_key: null, merchant_key: "example shop", notes: null, needs_review: false, source: "parsed", excluded: false };
+    function Editor() {
+      const navigate = useNavigate();
+      return <EditPopover transaction={transaction as never} categories={TAXONOMY} onClose={() => undefined} onSave={() => undefined} onManageRule={(merchant) => navigate("/spending/rules", { state: { ruleMerchant: merchant, ruleUserId: transaction.user_id } })} />;
+    }
+    render(<QueryClientProvider client={createTestQueryClient()}><MemoryRouter initialEntries={["/spending/transactions"]}><ToastContextProvider><Routes><Route path="/spending/transactions" element={<Editor />} /><Route path="/spending/rules" element={<RulesTab />} /></Routes></ToastContextProvider></MemoryRouter></QueryClientProvider>);
+    await user.click(screen.getByRole("button", { name: "Edit or create a rule for this merchant" }));
+    expect(await screen.findByText("example")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.selectOptions(screen.getByLabelText("Edit kind override"), "fee");
+    await user.click(screen.getByRole("button", { name: "Save and apply…" }));
+    await waitFor(() => expect(rule.kind).toBe("fee"));
+    await user.click(await screen.findByRole("button", { name: "Yes, apply to 1" }));
+    await waitFor(() => expect(applied).toEqual([true]));
+  });
+
+  it("limits matching rules to the transaction owner and creates a rule for that person", async () => {
+    const user = userEvent.setup();
+    let createdOwner: number | null | undefined;
+    setUpHandlers({
+      "GET /rules": () => [
+        { ...RULES[0], id: 41, pattern: "example", user_id: 1 },
+        { ...RULES[0], id: 42, pattern: "example shop", user_id: 2 },
+      ],
+      "POST /rules": async (request) => { const body = await request.json() as { user_id?: number | null }; createdOwner = body.user_id; return { ...RULES[0], id: 43, pattern: "example shop", existing_matches: 0 }; },
+    });
+    render(<QueryClientProvider client={createTestQueryClient()}><MemoryRouter initialEntries={[{ pathname: "/spending/rules", state: { ruleMerchant: "example shop", ruleUserId: 1 } }]}><ToastContextProvider><RulesTab /></ToastContextProvider></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("example")).toBeInTheDocument();
+    expect(screen.queryByText("example shop", { selector: "span" })).not.toBeInTheDocument();
+    await user.clear(screen.getByRole("textbox", { name: "Search rules" }));
+    expect(screen.queryByText("example shop", { selector: "span" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Category / subcategory"), "food::coffee_shops");
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    await waitFor(() => expect(createdOwner).toBe(1));
   });
 
   it("lists existing rules with their source badge", async () => {
@@ -244,14 +309,12 @@ describe("RulesTab precedence and retroactive apply", () => {
       "one-time edits to a transaction > your own rules (lower priority number wins; ties go to the older rule) > built-in rules > issuer category and merchant cache > LLM",
     );
     expect(screen.getByTestId("precedence-note")).toHaveTextContent(
-      "A transaction you edited by hand is never changed by a rule until you choose",
+      "Your edits are kept unless you explicitly include them when applying a rule",
     );
     expect(screen.getByTestId("precedence-note")).toHaveTextContent(
       "one click uses a lower one for that transaction only",
     );
-    expect(screen.getByTestId("precedence-note")).toHaveTextContent(
-      "until you choose “Revert to automatic”",
-    );
+    expect(screen.getByTestId("precedence-note")).toHaveTextContent("Clearing or deleting a kind override does not restore previous kinds");
   });
 
   it("offers to apply a new rule to the transactions it matches, and applies it on request", async () => {
@@ -283,11 +346,11 @@ describe("RulesTab precedence and retroactive apply", () => {
     expect(applied).toEqual([]);
   });
 
-  it("makes no offer when the new rule matches nothing already imported", async () => {
+  it("offers to check existing rows even when the default preview is empty", async () => {
     const user = userEvent.setup();
     await createCostcoRule(user, 0);
     await waitFor(() => expect(screen.getByLabelText("Pattern")).toHaveValue(""));
-    expect(screen.queryByTestId("apply-offer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("apply-offer")).toBeInTheDocument();
   });
 
   it("applies an existing user rule from its row, but offers no such action on a built-in one", async () => {
@@ -336,6 +399,22 @@ describe("RulesTab precedence and retroactive apply", () => {
     expect(applied).toEqual([]);
   });
 
+  it("previews and explicitly applies to edited and non-spend matches", async () => {
+    const user = userEvent.setup();
+    const applied: string[] = [];
+    setUpHandlers({
+      "GET /apply-preview": (req) => ({ matches: new URL(req.url).searchParams.get("include_user_edits") === "true" ? 3 : 0, user_count: 1, kind_changes: 1, all_users: false }),
+      "POST /apply": (req) => { applied.push(new URL(req.url).searchParams.get("include_user_edits") ?? ""); return { updated: 3, undo: NO_UNDO }; },
+    });
+    render(<RulesTab />, { wrapper: TestProviders });
+    await screen.findByText("starbucks");
+    await user.click(screen.getByRole("button", { name: "Apply to existing" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("checkbox", { name: /Include manually edited/ }));
+    await user.click(await within(dialog).findByRole("button", { name: "Yes, apply to 3" }));
+    await waitFor(() => expect(applied).toEqual(["true"]));
+  });
+
   it("says so and asks nothing when the rule would change nothing", async () => {
     const user = userEvent.setup();
     setUpHandlers({
@@ -351,8 +430,10 @@ describe("RulesTab precedence and retroactive apply", () => {
     await screen.findByText("starbucks");
 
     await user.click(screen.getByRole("button", { name: "Apply to existing" }));
-    expect(await screen.findByText("Nothing to update")).toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("No existing transactions would change");
+    expect(within(dialog).getByRole("checkbox", { name: /Include manually edited/ })).not.toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "Yes, apply to 0" })).toBeDisabled();
   });
 
   it("offers Undo after applying, and sends the server's undo token back", async () => {

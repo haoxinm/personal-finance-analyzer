@@ -12,7 +12,7 @@ export interface UserAvatarProps {
 
 const SIZE = { sm: "h-5 w-5 text-[11px]", md: "h-7 w-7 text-sm", lg: "h-9 w-9 text-base" } as const;
 
-/** Decorative coloured initial (circle for a person, rounded square "∗" for All users). */
+/** Decorative coloured initial (person initial or a distinct "∗" group marker for All users). */
 export function UserAvatar({ userId, name, size = "md", className }: UserAvatarProps) {
   return (
     <span
@@ -21,7 +21,9 @@ export function UserAvatar({ userId, name, size = "md", className }: UserAvatarP
       className={cn(
         "inline-flex shrink-0 items-center justify-center font-semibold leading-none",
         SIZE[size],
-        userId === null ? "rounded-md bg-foreground text-background" : cn("rounded-full", userAvatarClass(userId)),
+        userId === null
+          ? "rounded-full bg-foreground text-background"
+          : cn("rounded-full", userAvatarClass(userId)),
         className,
       )}
     >

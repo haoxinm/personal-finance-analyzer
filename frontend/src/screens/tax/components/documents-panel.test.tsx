@@ -984,3 +984,26 @@ describe("read pages with the LLM", () => {
     expect(new Set(ids).size).toBe(2);
   });
 });
+
+it("shows mixed sources and links joint filers to the owner's year", () => {
+  renderPanel([
+    document({ parser_id: "tax_return", parser_version: "2", form_types: ["1040"], joint_return: true }),
+    document({ id: 2, extraction_methods: ["manual", "llm"] }),
+  ]);
+  expect(screen.getByText("tax_return v2")).toBeInTheDocument();
+  expect(screen.getByText("LLM · Manual entry")).toBeInTheDocument();
+  expect(screen.getByText(/Joint return\. Keep one copy/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Review filing status/ }))
+    .toHaveAttribute("href", "/tax/estimate?user=1&year=2024");
+});
+
+it("keeps local OCR in the source label after dismissing the warning", async () => {
+  const warning = "Local OCR was used. Check the extracted figures against the PDF.";
+  renderPanel([
+    document({ parser_id: "tax_w2", parser_version: "1", warnings: [warning] }),
+  ]);
+  expect(screen.getByText(warning)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  expect(screen.getByTestId("tax-document-source")).toHaveTextContent("tax_w2 v1 · Local OCR");
+});

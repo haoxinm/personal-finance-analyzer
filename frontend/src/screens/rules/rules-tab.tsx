@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useLocation } from "react-router-dom";
 
 import type { components } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +18,7 @@ import {
   useUpdateRule,
 } from "./hooks";
 import { useApplyRuleFlow } from "./use-apply-rule-flow";
-import { MAX_PATTERN_LENGTH, type RuleMatchType, validatePattern } from "./rule-matching";
+import { MAX_PATTERN_LENGTH, type RuleMatchType, validatePattern, ruleMatchesText } from "./rule-matching";
 import { useRuleMatchPreview } from "./use-rule-match-preview";
 
 type Rule = components["schemas"]["Rule"];
@@ -112,8 +113,8 @@ function CategorySubcategorySelect({
   );
 }
 
-function RuleCreateForm({ options }: { options: CategoryOption[] }) {
-  const [form, setForm] = React.useState<RuleFormState>(EMPTY_FORM);
+function RuleCreateForm({ options, initialPattern = "", ownerId }: { options: CategoryOption[]; initialPattern?: string; ownerId?: number }) {
+  const [form, setForm] = React.useState<RuleFormState>({ ...EMPTY_FORM, pattern: initialPattern, matchType: initialPattern ? "exact" : "contains" });
   // A just-created rule that would change transactions already imported: offer to apply it.
   const [offer, setOffer] = React.useState<{
     id: number;
@@ -133,21 +134,23 @@ function RuleCreateForm({ options }: { options: CategoryOption[] }) {
     if (!canSubmit) return;
     const [categoryKey, subcategoryKey] = form.categorySubcategory.split("::");
     if (!categoryKey || !subcategoryKey) return;
-    createRule.mutate(
-      {
+    const body = {
         pattern: form.pattern.trim(),
         match_type: form.matchType,
         category_key: categoryKey,
         subcategory_key: subcategoryKey,
         kind: form.kind === "" ? null : form.kind,
-      },
+        ...(ownerId !== undefined ? { user_id: ownerId } : {}),
+      };
+    createRule.mutate(
+      body,
       {
         onSuccess: (rule) => {
           toast({ title: "Rule created", variant: "success" });
           setForm(EMPTY_FORM);
           const matches = rule?.existing_matches ?? 0;
           setOffer(
-            rule && matches > 0
+            rule
               ? { id: rule.id, pattern: rule.pattern, kind: rule.kind ?? null, matches }
               : null,
           );
@@ -223,7 +226,7 @@ function RuleCreateForm({ options }: { options: CategoryOption[] }) {
           <span>
             &ldquo;{offer.pattern}&rdquo; also matches {offer.matches} transaction
             {offer.matches === 1 ? "" : "s"} you already have. Rules only apply to new imports unless
-            you apply them. Transactions you categorized yourself are never changed.
+            you apply them. Your own edits are kept unless you explicitly include them.
           </span>
           <Button
             type="button"
@@ -246,6 +249,7 @@ function RuleCreateForm({ options }: { options: CategoryOption[] }) {
 function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
   const [editing, setEditing] = React.useState(false);
   const [pattern, setPattern] = React.useState(rule.pattern);
+  const [kind, setKind] = React.useState<Kind | "">(rule.kind ?? "");
   const [categorySubcategory, setCategorySubcategory] = React.useState(
     `${rule.category_key}::${rule.subcategory_key}`,
   );
@@ -258,19 +262,21 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
 
   function startEdit() {
     setPattern(rule.pattern);
+    setKind(rule.kind ?? "");
     setCategorySubcategory(`${rule.category_key}::${rule.subcategory_key}`);
     setEditing(true);
   }
 
-  function save() {
+  function save(andApply = false) {
     const [categoryKey, subcategoryKey] = categorySubcategory.split("::");
     if (!categoryKey || !subcategoryKey || pattern.trim().length === 0) return;
     updateRule.mutate(
-      { id: rule.id, body: { pattern: pattern.trim(), category_key: categoryKey, subcategory_key: subcategoryKey } },
+      { id: rule.id, body: { pattern: pattern.trim(), category_key: categoryKey, subcategory_key: subcategoryKey, kind: kind || null } },
       {
-        onSuccess: () => {
+        onSuccess: (updated) => {
           toast({ title: "Rule updated", variant: "success" });
           setEditing(false);
+          if (andApply && updated) applyFlow.start(updated);
         },
         onError: (err) => {
           toast({
@@ -307,9 +313,18 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
             options={options}
           />
         </div>
+        <label className="flex max-w-xs flex-col gap-1 text-xs">Kind override
+          <select aria-label="Edit kind override" value={kind} onChange={(event) => setKind(event.target.value as Kind | "")} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+            <option value="">No kind override</option>
+            {KINDS.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
         <div className="flex gap-2">
-          <Button size="sm" onClick={save} disabled={updateRule.isPending}>
+          <Button size="sm" onClick={() => save(false)} disabled={updateRule.isPending}>
             Save
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => save(true)} disabled={updateRule.isPending || applyFlow.busy}>
+            Save and apply…
           </Button>
           <Button size="sm" variant="outline" onClick={() => setEditing(false)}>
             Cancel
@@ -379,13 +394,26 @@ function filterRules(rules: readonly Rule[], search: string): Rule[] {
 }
 
 export function RulesTab() {
+  const location = useLocation();
+  const routeState: unknown = location.state;
+  const merchant = routeState !== null && typeof routeState === "object" &&
+    "ruleMerchant" in routeState && typeof routeState.ruleMerchant === "string"
+    ? routeState.ruleMerchant : "";
+  const ownerId = routeState !== null && typeof routeState === "object" && "ruleUserId" in routeState && typeof routeState.ruleUserId === "number" ? routeState.ruleUserId : undefined;
   const rulesQuery = useRules();
   const options = useCategoryOptions();
-  const [search, setSearch] = React.useState("");
+  const [search, setSearch] = React.useState(merchant);
   const [page, setPage] = React.useState(1);
 
   const allRules = React.useMemo(() => rulesQuery.data ?? [], [rulesQuery.data]);
-  const filtered = React.useMemo(() => filterRules(allRules, search), [allRules, search]);
+  const filtered = React.useMemo(() => {
+    const visible = merchant
+      ? allRules.filter((rule) => rule.user_id == null || rule.user_id === ownerId)
+      : allRules;
+    return merchant && search === merchant
+      ? visible.filter((rule) => ruleMatchesText(rule.match_type as RuleMatchType, rule.pattern, merchant))
+      : filterRules(visible, search);
+  }, [allRules, search, merchant, ownerId]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const clampedPage = Math.min(page, pageCount);
   const start = (clampedPage - 1) * PAGE_SIZE;
@@ -396,9 +424,10 @@ export function RulesTab() {
       <Card>
         <CardHeader>
           <CardTitle>New rule</CardTitle>
+          {merchant ? <p className="text-xs text-muted-foreground">{ownerId === undefined ? "New rules here apply to all people." : "New rules here apply to this transaction’s person."} Check the preview before applying.</p> : null}
         </CardHeader>
         <CardContent>
-          <RuleCreateForm options={options} />
+          <RuleCreateForm options={options} initialPattern={merchant} ownerId={ownerId} />
         </CardContent>
       </Card>
 
@@ -409,16 +438,13 @@ export function RulesTab() {
             Order of precedence: one-time edits to a transaction &gt; your own rules (lower priority
             number wins; ties go to the older rule) &gt; built-in rules &gt; issuer category and merchant
             cache &gt; LLM. A rule applies to future imports; use &ldquo;Apply to existing&rdquo; to change
-            transactions you already have. A transaction you edited by hand is never changed by a rule
-            until you choose &ldquo;Revert to automatic&rdquo; for it (in its editor, or in bulk on
-            Transactions); then the rules decide again.
+            transactions you already have. Your edits are kept unless you explicitly include them when applying a rule.
             When these sources disagree about a transaction, Review and the transaction editor show
             each one as a suggestion chip: the higher one still wins by default, and one click uses
             a lower one for that transaction only.
             Rules only see purchases, fees and interest: rows detected as a payment or transfer are
             filed under Payments &amp; transfers before rules run, so correct a misdetected one by
-            editing its kind. A kind override stays on the transactions it already changed if you
-            delete the rule.
+            editing its kind. Clearing or deleting a kind override does not restore previous kinds. To correct existing rows, choose the desired kind and apply the rule with the option to include payments and transfers.
           </p>
         </CardHeader>
         <CardContent className={cn(rulesQuery.data && rulesQuery.data.length > 0 ? "" : undefined)}>

@@ -190,17 +190,19 @@ function DismissedRow({
  * last ran and will run next, a "Scan now" button, what was imported, and what needs attention
  * with a Retry per file. Turning it on is a setting (Settings, Folder imports).
  */
-export function FolderImportsPanel({ onReimportStatement }: { onReimportStatement?: (statementId: number) => void } = {}) {
+export function FolderImportsPanel({ onReimportStatement, userId = null, canShowAll = false }: { onReimportStatement?: (statementId: number) => void; userId?: number | null; canShowAll?: boolean } = {}) {
+  const [showAllFiles, setShowAllFiles] = React.useState(false);
+  const scopedUserId = canShowAll && showAllFiles ? null : userId;
   const queryClient = useQueryClient();
   const status = useWatchStatus();
-  const recent = useWatchFiles("recent");
-  const problems = useWatchFiles("problems");
-  const dismissed = useWatchFiles("dismissed");
+  const recent = useWatchFiles("recent", scopedUserId);
+  const problems = useWatchFiles("problems", scopedUserId);
+  const dismissed = useWatchFiles("dismissed", scopedUserId);
   const scan = useScanNow();
   const retry = useRetryWatchFile();
   const dismiss = useDismissWatchFile();
   const undismiss = useUndismissWatchFile();
-  const dismissAll = useDismissAllWatchFiles();
+  const dismissAll = useDismissAllWatchFiles(scopedUserId);
   const toast = useSafeToast();
   const [confirmingDismissAll, setConfirmingDismissAll] = React.useState(false);
   const [pendingDismiss, setPendingDismiss] = React.useState<ReadonlySet<number>>(new Set());
@@ -291,6 +293,7 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
     if (finishedAt !== seenFinish.current) {
       seenFinish.current = finishedAt;
       void queryClient.invalidateQueries({ queryKey: ["watch"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "watch-problems"] });
       if (importedCount > 0) void queryClient.invalidateQueries();
     }
   }, [finishedAt, importedCount, queryClient]);
@@ -353,8 +356,8 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
               name of a person in the app.
             </p>
             <p className="text-xs text-muted-foreground" data-testid="folder-imports-last-scan">
-              Last scan: {formatTime(data.last_scan?.finished_at ?? data.last_scan?.started_at)}.{" "}
-              {lastScanSummary(data)}
+              {scopedUserId !== null ? "Last scan across all people: " : "Last scan: "}{formatTime(data.last_scan?.finished_at ?? data.last_scan?.started_at)}.{" "}
+              {scopedUserId === null ? lastScanSummary(data) : ""}
               {data.enabled ? ` Next scan: ${formatTime(data.next_scan_at)}.` : ""}
             </p>
             {data.problem ? (
@@ -364,6 +367,15 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
             ) : null}
           </div>
         )}
+
+        {canShowAll && userId !== null ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{showAllFiles ? "Showing all folder files, including unassigned files." : "Showing folder files for the selected person."}</span>
+            <Button size="sm" variant="outline" onClick={() => { setConfirmingDismissAll(false); setShowAllFiles((value) => !value); }}>
+              {showAllFiles ? "Show selected person only" : "Show all folder files"}
+            </Button>
+          </div>
+        ) : null}
 
         <section aria-label="Files that need attention" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -407,7 +419,11 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
               </Button>
             </div>
           ) : null}
-          {problemItems.length === 0 ? (
+          {problems.isPending ? (
+            <p className="text-xs text-muted-foreground">Loading files…</p>
+          ) : problems.isError ? (
+            <p role="alert" className="text-xs text-destructive">Could not load files needing attention.</p>
+          ) : problemItems.length === 0 ? (
             <p className="text-xs text-muted-foreground">Nothing needs attention.</p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -424,6 +440,7 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
               ))}
             </ul>
           )}
+          {dismissed.isError ? <p role="alert" className="text-xs text-destructive">Could not load dismissed files.</p> : null}
           {dismissedItems.length > 0 ? (
             <details
               className="rounded-md border border-dashed p-3"
@@ -462,7 +479,11 @@ export function FolderImportsPanel({ onReimportStatement }: { onReimportStatemen
 
         <section aria-label="Recent folder imports" className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">Recent imports</h3>
-          {recentItems.length === 0 ? (
+          {recent.isPending ? (
+            <p className="text-xs text-muted-foreground">Loading imports…</p>
+          ) : recent.isError ? (
+            <p role="alert" className="text-xs text-destructive">Could not load recent folder imports.</p>
+          ) : recentItems.length === 0 ? (
             <p className="text-xs text-muted-foreground">Nothing has been imported from the folder yet.</p>
           ) : (
             <ul className="flex flex-col gap-2">

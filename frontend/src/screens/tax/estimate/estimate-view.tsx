@@ -48,7 +48,7 @@ export function EstimateView({ userId, year, users, onSelectUser }: EstimateView
 
   return (
     <div className="flex flex-col gap-4" data-testid="estimate-view">
-      {estimate ? <WarningsList warnings={estimate.warnings} users={users} /> : null}
+      {estimate ? <WarningsList scope={`estimate:${userId}:${year}`} warnings={estimate.warnings} users={users} /> : null}
       {estimateQuery.isLoading ? (
         <LoadingState rows={2} />
       ) : estimateQuery.error ? (

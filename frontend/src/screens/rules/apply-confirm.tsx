@@ -7,6 +7,7 @@ export interface PendingApply {
   pattern: string;
   kind: string | null;
   preview: RuleApplyPreview;
+  includeUserEdits?: boolean;
 }
 
 function plural(count: number, noun: string): string {
@@ -18,11 +19,13 @@ export function ApplyConfirm({
   busy,
   onConfirm,
   onCancel,
+  onIncludeChange,
 }: {
   pending: PendingApply;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  onIncludeChange?: (checked: boolean) => void;
 }) {
   const { preview } = pending;
   return (
@@ -31,10 +34,11 @@ export function ApplyConfirm({
       aria-label="Confirm apply rule"
       className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
     >
-      <p>
-        Apply &ldquo;{pending.pattern}&rdquo; to <strong>{plural(preview.matches, "existing transaction")}</strong>
-        ? Each one gets the rule&rsquo;s category and is no longer flagged for review.
-      </p>
+      {preview.matches === 0 ? (
+        <p>No existing transactions would change. Matching rows may already have this result, belong to a higher-priority rule, or be protected edits or payments. You can opt in to include protected rows below.</p>
+      ) : (
+        <p>Apply &ldquo;{pending.pattern}&rdquo; to <strong>{plural(preview.matches, "existing transaction")}</strong>? Each one gets the rule&rsquo;s category and is no longer flagged for review.</p>
+      )}
       {preview.all_users ? (
         <p data-testid="apply-scope">
           This rule has no owner, so it applies to every user&rsquo;s transactions
@@ -49,11 +53,12 @@ export function ApplyConfirm({
           {pending.kind ? ` to ${pending.kind}` : ""}, which moves them in or out of spend totals.
         </p>
       ) : null}
-      <p className="text-muted-foreground">
-        Transactions you categorized yourself are never changed. You can undo this right after.
-      </p>
+      <label className="flex items-start gap-2"><input type="checkbox" checked={pending.includeUserEdits ?? false} disabled={busy} onChange={(event) => onIncludeChange?.(event.target.checked)} />
+        Include manually edited transactions and payments or transfers. This may change spend totals.
+      </label>
+      <p className="text-muted-foreground">You can undo this right after.</p>
       <div className="flex gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={onConfirm}>
+        <Button type="button" size="sm" disabled={busy || preview.matches === 0} onClick={onConfirm}>
           {busy ? "Applying…" : `Yes, apply to ${preview.matches.toLocaleString()}`}
         </Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>

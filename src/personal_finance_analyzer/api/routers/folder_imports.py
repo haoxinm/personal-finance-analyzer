@@ -8,6 +8,7 @@ runs in the background; `POST /watch/scan` returns at once and the page polls `G
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -88,6 +89,38 @@ def _file(record: WatchedFile) -> schemas.WatchFile:
     )
 
 
+def _active_problems(user_id: int | None) -> ColumnElement[bool]:
+    where = and_(WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None))
+    return where if user_id is None else and_(where, WatchedFile.user_id == user_id)
+
+
+@router.get("/watch/problems", response_model=schemas.WatchProblemSummary)
+def problem_summary(
+    session: SessionDep, user_id: Annotated[int | None, Query()] = None
+) -> schemas.WatchProblemSummary:
+    """Summarize active problems without exposing paths or document data."""
+    rows = session.execute(
+        select(
+            WatchedFile.id,
+            WatchedFile.first_seen,
+            WatchedFile.size_bytes,
+            WatchedFile.mtime_ns,
+            WatchedFile.outcome,
+            WatchedFile.code,
+            WatchedFile.user_id,
+        )
+        .where(_active_problems(user_id))
+        .order_by(WatchedFile.id)
+    )
+    digest = sha256()
+    total = 0
+    for row in rows:
+        # last_seen changes on every scan, even when the problem is unchanged.
+        digest.update(json.dumps(tuple(row)).encode())
+        total += 1
+    return schemas.WatchProblemSummary(total=total, version=digest.hexdigest())
+
+
 @router.get("/watch/status", response_model=schemas.WatchStatus)
 def get_status(request: Request) -> schemas.WatchStatus:
     return _status(_service(request).status())
@@ -107,34 +140,40 @@ def list_files(
     session: SessionDep,
     view: Annotated[Literal["recent", "problems", "dismissed"], Query()] = "recent",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    user_id: Annotated[int | None, Query()] = None,
 ) -> schemas.WatchFileList:
     """``recent``: the newest imports (and files that were already in the app). ``problems``:
     files that need attention (failed, or not in a folder the app imports from) and were not
-    dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first)."""
+    dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).
+
+    Omit ``user_id`` to include all people and unassigned files.
+    """
     where: ColumnElement[bool]
     order: tuple[ColumnElement[Any], ...]
     if view == "recent":
         where = WatchedFile.outcome.in_(("imported", "known"))
         order = (WatchedFile.last_seen.desc(), WatchedFile.id.desc())
     elif view == "problems":
-        where = and_(
-            WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None)
-        )
+        where = _active_problems(None)
         order = (WatchedFile.last_seen.desc(), WatchedFile.id.desc())
     else:
         where = and_(
             WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_not(None)
         )
         order = (WatchedFile.dismissed_at.desc(), WatchedFile.id.desc())
+    if user_id is not None:
+        where = and_(where, WatchedFile.user_id == user_id)
     total = session.scalar(select(func.count()).select_from(WatchedFile).where(where)) or 0
     rows = session.scalars(select(WatchedFile).where(where).order_by(*order).limit(limit)).all()
     return schemas.WatchFileList(items=[_file(r) for r in rows], total=total)
 
 
 @router.post("/watch/files/dismiss-all", response_model=schemas.WatchDismissAllResponse)
-def dismiss_all_files(session: SessionDep) -> schemas.WatchDismissAllResponse:
-    """Dismiss every problem that is showing. They show again if their file changes."""
-    return schemas.WatchDismissAllResponse(dismissed=scanner.dismiss_all(session))
+def dismiss_all_files(
+    session: SessionDep, user_id: Annotated[int | None, Query()] = None
+) -> schemas.WatchDismissAllResponse:
+    """Dismiss active problems for ``user_id`` or every active problem when it is omitted."""
+    return schemas.WatchDismissAllResponse(dismissed=scanner.dismiss_all(session, user_id=user_id))
 
 
 @router.post("/watch/files/{file_id}/dismiss", status_code=204, response_class=Response)

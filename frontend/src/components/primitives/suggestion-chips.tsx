@@ -53,8 +53,6 @@ export function SuggestionChips({
       role="group"
       aria-label="Suggested categories"
       data-testid="suggestion-chips"
-      // Lets a screen with document-level key shortcuts (Review) leave Enter to a focused chip.
-      data-suggestion-chips=""
       data-conflict={conflict ? "true" : "false"}
       className={cn(
         "flex flex-col gap-2 rounded-md border p-2",

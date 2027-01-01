@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.config import load_file_settings, load_settings
 from personal_finance_analyzer.core.paths import documents_dir
-from personal_finance_analyzer.db.models import User
+from personal_finance_analyzer.db.models import User, WatchedFile
 from personal_finance_analyzer.watch.scanner import FolderScanner
 from personal_finance_analyzer.watch.service import WatchService
 from tests.watch.support import add_bank, add_person, put_pdf_bytes, put_statement, put_tax
@@ -50,6 +50,48 @@ def test_status_when_nothing_has_run(client: TestClient) -> None:
     assert body["interval_seconds"] == 60
     assert body["documents_dir"] == str(documents_dir())
     assert body["running"] is False and body["last_scan"] is None and body["next_scan_at"] is None
+
+
+def test_problem_summary_detects_replacements_at_the_same_count(
+    client: TestClient, session: Session, alex: User
+) -> None:
+    blair = add_person(session, "Blair")
+    own = WatchedFile(
+        path="private.pdf", size_bytes=1, mtime_ns=1, outcome="failed", user_id=alex.id
+    )
+    other = WatchedFile(
+        path="other.pdf", size_bytes=1, mtime_ns=1, outcome="ignored", user_id=blair.id
+    )
+    session.add_all([own, other])
+    session.commit()
+
+    def summary(user_id: int) -> dict[str, object]:
+        return client.get("/api/watch/problems", params={"user_id": user_id}).json()
+
+    before = summary(alex.id)
+    assert before["total"] == summary(blair.id)["total"] == 1
+    assert set(before) == {"total", "version"}
+    own.last_seen = "2026-03-01T00:00:00+00:00"
+    other.mtime_ns = 2
+    session.commit()
+    assert summary(alex.id) == before
+
+    own.mtime_ns = 2
+    session.commit()
+    updated = summary(alex.id)
+    assert updated["total"] == before["total"]
+    assert updated["version"] != before["version"]
+
+    own.dismissed_at = "2026-03-02T00:00:00+00:00"
+    session.add(
+        WatchedFile(
+            path="replacement.pdf", size_bytes=1, mtime_ns=2, outcome="failed", user_id=alex.id
+        )
+    )
+    session.commit()
+    replacement = summary(alex.id)
+    assert replacement["total"] == updated["total"]
+    assert replacement["version"] != updated["version"]
 
 
 def test_scan_now_imports_and_the_status_and_lists_report_it(
@@ -160,7 +202,56 @@ def test_deleting_a_folder_imported_tax_document_keeps_the_pdf_unless_asked(
 def test_the_file_list_is_limited_and_validated(client: TestClient) -> None:
     assert client.get("/api/watch/files", params={"limit": 0}).status_code == 422
     assert client.get("/api/watch/files", params={"view": "nope"}).status_code == 422
+    assert client.get("/api/watch/files", params={"user_id": "unknown"}).status_code == 422
     assert client.get("/api/watch/files", params={"limit": 1}).json() == {"items": [], "total": 0}
+
+
+@pytest.mark.parametrize(
+    ("view", "outcomes", "dismissed"),
+    [
+        ("recent", ("imported", "known"), False),
+        ("problems", ("failed", "ignored"), False),
+        ("dismissed", ("failed", "ignored"), True),
+    ],
+)
+def test_watch_lists_scope_items_and_totals_before_the_limit(
+    client: TestClient,
+    session: Session,
+    alex: User,
+    view: str,
+    outcomes: tuple[str, str],
+    dismissed: bool,
+) -> None:
+    blair = add_person(session, "Blair")
+    for index, user_id in enumerate((alex.id, alex.id, blair.id, None), start=1):
+        seen = f"2026-03-0{index}T00:00:00+00:00"
+        session.add(
+            WatchedFile(
+                path=f"synthetic-{index}.pdf",
+                size_bytes=1,
+                mtime_ns=1,
+                outcome=outcomes[index % 2],
+                user_id=user_id,
+                last_seen=seen,
+                dismissed_at=seen if dismissed else None,
+            )
+        )
+    session.commit()
+
+    params = {"view": view, "limit": 1}
+    own = client.get("/api/watch/files", params={**params, "user_id": alex.id}).json()
+    assert own["total"] == 2
+    assert [item["path"] for item in own["items"]] == ["synthetic-2.pdf"]
+
+    other = client.get("/api/watch/files", params={**params, "user_id": blair.id}).json()
+    assert other["total"] == 1
+    assert [item["path"] for item in other["items"]] == ["synthetic-3.pdf"]
+
+    everyone = client.get("/api/watch/files", params=params).json()
+    assert everyone["total"] == 4
+    assert [(item["path"], item["user_id"]) for item in everyone["items"]] == [
+        ("synthetic-4.pdf", None)
+    ]
 
 
 def test_a_second_scan_request_while_one_runs_does_not_start_another(
@@ -340,6 +431,35 @@ def test_dismiss_all_counts_what_it_dismissed(
     assert client.post("/api/watch/files/dismiss-all").json() == {"dismissed": 2}
     assert _problems(client) == [] and len(_problems(client, "dismissed")) == 2
     assert client.post("/api/watch/files/dismiss-all").json() == {"dismissed": 0}
+
+
+def test_scoped_dismiss_all_leaves_other_people_and_unassigned_problems_active(
+    client: TestClient, session: Session, alex: User
+) -> None:
+    blair = add_person(session, "Blair")
+    for index, (outcome, user_id) in enumerate(
+        (("failed", alex.id), ("ignored", alex.id), ("failed", blair.id), ("ignored", None)),
+        start=1,
+    ):
+        session.add(
+            WatchedFile(
+                path=f"synthetic-{index}.pdf",
+                size_bytes=1,
+                mtime_ns=1,
+                outcome=outcome,
+                user_id=user_id,
+            )
+        )
+    session.commit()
+
+    url = "/api/watch/files/dismiss-all"
+    assert client.post(url, params={"user_id": alex.id}).json() == {"dismissed": 2}
+    assert client.post(url, params={"user_id": alex.id}).json() == {"dismissed": 0}
+    assert {item["user_id"] for item in _problems(client)} == {blair.id, None}
+    assert {item["user_id"] for item in _problems(client, "dismissed")} == {alex.id}
+
+    assert client.post(url).json() == {"dismissed": 2}
+    assert _problems(client) == []
 
 
 def test_the_dismiss_endpoints_need_the_api_token(app_instance: FastAPI) -> None:

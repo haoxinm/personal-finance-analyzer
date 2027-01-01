@@ -34,3 +34,13 @@ def test_strong_tier_beats_weak_and_majority_wins() -> None:
 
 def test_implausible_year_is_ignored() -> None:
     assert detect_tax_year(doc_from_lines(["Tax Year 1999"])) is None
+
+
+def test_year_in_its_form_heading_column() -> None:
+    doc = doc_from_lines(
+        [
+            "Payer's street address".ljust(35) + "2024",
+            "Payer's information".ljust(35) + "Form 1099-INT",
+        ]
+    )
+    assert detect_tax_year(doc) == 2024

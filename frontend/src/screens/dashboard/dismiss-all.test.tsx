@@ -47,7 +47,7 @@ describe("useDismissAllAttention", () => {
         },
       },
     });
-    expect(post.mock.calls.some(([path]) => path === "/watch/files/dismiss-all")).toBe(true);
+    expect(post).toHaveBeenCalledWith("/watch/files/dismiss-all", { params: { query: { user_id: 7 } } });
   });
 
   it("runs both calls even when one rejects, then reports the failure", async () => {

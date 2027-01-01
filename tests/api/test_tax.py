@@ -173,6 +173,9 @@ def test_upload_each_fixture_type(
 def test_w2_detail_contents(client: TestClient, user_id: int) -> None:
     body = _upload(client, "tax_w2", "normal", user_id).json()
     detail = client.get(f"/api/tax/documents/{body['document']['id']}").json()
+    assert detail["parser_id"] == body["document"]["parser_id"] == "tax_w2"
+    assert detail["parser_version"]
+    assert detail["extraction_methods"] == ["parser"]
     (form,) = detail["forms"]
     assert form["role"] == "source"
     assert form["payer_name"] == "Pinecrest Logistics LLC"
@@ -181,6 +184,23 @@ def test_w2_detail_contents(client: TestClient, user_id: int) -> None:
     assert [w["amount_minor"] for w in wages] == [8543210]
     fed = [t for t in form["tax_items"] if t["category"] == "federal_income_tax_withheld"]
     assert [t["amount_minor"] for t in fed] == [1187640]
+
+
+@pytest.mark.parametrize("model", [IncomeItem, TaxItem])
+def test_document_sources_include_llm_items_on_parsed_forms(
+    client: TestClient, session: Session, user_id: int, model: type[IncomeItem] | type[TaxItem]
+) -> None:
+    document_id = _upload(client, "tax_w2", "normal", user_id).json()["document"]["id"]
+    item = session.scalar(select(model).join(TaxForm).where(TaxForm.document_id == document_id))
+    assert item is not None
+    item.origin = "llm"
+    session.commit()
+
+    (document,) = client.get("/api/tax/documents").json()
+    assert document["extraction_methods"] == ["llm", "parser"]
+    detail = client.get(f"/api/tax/documents/{document_id}").json()
+    assert detail["extraction_methods"] == ["llm", "parser"]
+    assert detail["forms"][0]["extraction_method"] == "parser"
 
 
 def test_duplicate_upload_is_a_noop(client: TestClient, user_id: int) -> None:

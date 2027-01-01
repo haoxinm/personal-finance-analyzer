@@ -73,10 +73,10 @@ export function useCreateCategory() {
 export function useUpdateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ key, name }: { key: string; name: string }) => {
+    mutationFn: async ({ pathKey, name, key }: { pathKey: string; name?: string; key?: string }) => {
       const { data, error } = await apiClient.PATCH("/taxonomy/categories/{key}", {
-        params: { path: { key } },
-        body: { name },
+        params: { path: { key: pathKey } },
+        body: { name, key },
       });
       throwIfError(error);
       return data;
@@ -143,6 +143,29 @@ export function useArchiveCategory() {
   });
 }
 
+export function useRestoreCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (key: string) => {
+      const { data, error } = await apiClient.POST("/taxonomy/categories/{key}/restore", { params: { path: { key } } });
+      throwIfError(error);
+      return data;
+    },
+    onSuccess: () => void invalidateTaxonomyDependents(queryClient),
+  });
+}
+
+export function useDeleteCategoryPermanently() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (key: string) => {
+      const { error } = await apiClient.DELETE("/taxonomy/categories/{key}/permanent", { params: { path: { key } } });
+      throwIfError(error);
+    },
+    onSuccess: () => void invalidateTaxonomyDependents(queryClient),
+  });
+}
+
 export function useMergeCategory() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -185,14 +208,16 @@ export function useUpdateSubcategory() {
       id,
       name,
       categoryKey,
+      key,
     }: {
       id: number;
       name?: string;
       categoryKey?: string;
+      key?: string;
     }) => {
       const { data, error } = await apiClient.PATCH("/taxonomy/subcategories/{subcategory_id}", {
         params: { path: { subcategory_id: id } },
-        body: { name, category_key: categoryKey },
+        body: { name, category_key: categoryKey, key },
       });
       throwIfError(error);
       return data;
@@ -216,6 +241,29 @@ export function useArchiveSubcategory() {
     onSuccess: () => {
       void invalidateTaxonomyDependents(queryClient);
     },
+  });
+}
+
+export function useRestoreSubcategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const { data, error } = await apiClient.POST("/taxonomy/subcategories/{subcategory_id}/restore", { params: { path: { subcategory_id: id } } });
+      throwIfError(error);
+      return data;
+    },
+    onSuccess: () => void invalidateTaxonomyDependents(queryClient),
+  });
+}
+
+export function useDeleteSubcategoryPermanently() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const { error } = await apiClient.DELETE("/taxonomy/subcategories/{subcategory_id}/permanent", { params: { path: { subcategory_id: id } } });
+      throwIfError(error);
+    },
+    onSuccess: () => void invalidateTaxonomyDependents(queryClient),
   });
 }
 

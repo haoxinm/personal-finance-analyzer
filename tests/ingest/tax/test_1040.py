@@ -146,6 +146,23 @@ def test_unrelated_documents_score_zero() -> None:
     assert PARSER.detect(doc_from_pages([[]])) == 0.0
 
 
+def test_margin_note_does_not_turn_a_blank_line_number_into_dollars() -> None:
+    doc = doc_from_pages(
+        [
+            [
+                "Form 1040 U.S. Individual Income Tax Return 2024",
+                "Filing Status [X] Single",
+                "Note 8 Additional income from Schedule 1, line 10".ljust(60) + "8",
+                "9 This is your total income    9    35,000.00",
+                "Note 11 This is your adjusted gross income".ljust(60) + "11 35,000.00",
+            ]
+        ]
+    )
+    (form,) = PARSER.parse(doc).forms
+    assert "other" not in _income(form)
+    assert form.agi_minor == 3_500_000
+
+
 # --------------------------------------------------------------------------------------------
 # Goldens
 # --------------------------------------------------------------------------------------------

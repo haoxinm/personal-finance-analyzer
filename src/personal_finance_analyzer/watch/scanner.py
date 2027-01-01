@@ -679,14 +679,15 @@ def undismiss(session: Session, record_id: int) -> bool:
     return True
 
 
-def dismiss_all(session: Session) -> int:
-    """Dismiss every problem that is not dismissed yet; returns how many were."""
+def dismiss_all(session: Session, *, user_id: int | None = None) -> int:
+    """Dismiss active problems in the requested person scope and return the number dismissed."""
     now = utcnow_iso()
-    records = session.scalars(
-        select(WatchedFile).where(
-            WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None)
-        )
-    ).all()
+    query = select(WatchedFile).where(
+        WatchedFile.outcome.in_(("failed", "ignored")), WatchedFile.dismissed_at.is_(None)
+    )
+    if user_id is not None:
+        query = query.where(WatchedFile.user_id == user_id)
+    records = session.scalars(query).all()
     for record in records:
         record.dismissed_at = now
     session.commit()

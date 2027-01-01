@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { Breakdown, NetWorthHeadline } from "./breakdown";
-import { SNAPSHOT, USERS } from "./test-utils";
+import { SNAPSHOT, SUMMARY, USERS } from "./test-utils";
 
 describe("NetWorthHeadline", () => {
   it("shows net worth and an up change in words", () => {
@@ -11,6 +11,22 @@ describe("NetWorthHeadline", () => {
     expect(screen.getByTestId("net-worth-change")).toHaveTextContent("Up $200.00 vs Feb 2025");
     expect(screen.getByText("Net worth excl. retirement").parentElement).toHaveTextContent("$8,200.00");
     expect(screen.getByTestId("retirement-total")).toHaveTextContent("$7,500.00");
+  });
+
+  it("orders the headline metrics and compares each with the previous entered period", () => {
+    render(<NetWorthHeadline snapshot={SNAPSHOT} previous={SUMMARY.series[0]} currency="USD" />);
+    const headline = screen.getByTestId("net-worth-headline");
+    const cards = Array.from(headline.children);
+    expect(cards.map((card) => card.querySelector("p")?.textContent)).toEqual([
+      "Net worth excl. retirement", "Net worth incl. retirement · Mar 2025",
+      "Assets excl. retirement", "Assets incl. retirement", "Retirement total", "Credit card owed",
+    ]);
+    expect(cards[0]).toHaveTextContent("Up $400.00 vs Feb 2025");
+    expect(cards[1]).toHaveTextContent("Up $200.00 vs Feb 2025");
+    expect(cards[2]).toHaveTextContent("Up $300.00 vs Feb 2025");
+    expect(cards[3]).toHaveTextContent("Up $800.00 vs Feb 2025");
+    expect(cards[4]).toHaveTextContent("Up $500.00 vs Feb 2025");
+    expect(cards[5]).toHaveTextContent("Down $100.00 vs Feb 2025");
   });
 
   it("renders a negative net worth with a minus sign and a down change", () => {

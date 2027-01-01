@@ -173,6 +173,7 @@ def _statement_response(
         account_id=statement.account_id,
         issuer_id=statement.issuer_id,
         parser_id=statement.parser_id,
+        parser_version=statement.parser_version,
         layout_spec_id=statement.layout_spec_id,
         page_count=statement.page_count,
         selected_pages=load_pages(statement.selected_pages),

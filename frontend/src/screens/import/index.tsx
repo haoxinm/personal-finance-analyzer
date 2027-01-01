@@ -480,7 +480,7 @@ function ImportScreen() {
         onRequestHandled={requestHandled}
       />
 
-      <FolderImportsPanel onReimportStatement={reimportExisting} />
+      <FolderImportsPanel key={sel.selectedUserId ?? "all"} userId={sel.selectedUserId} canShowAll={users.length <= 1} onReimportStatement={reimportExisting} />
     </Page>
   );
 }

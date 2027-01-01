@@ -332,4 +332,95 @@ describe("TaxonomyTab editor", () => {
     expect(await screen.findByText("merged into Groceries")).toBeInTheDocument();
     expect(screen.getByText("merged into another subcategory")).toBeInTheDocument();
   });
+
+  it("offers an alternate key when a move collides", async () => {
+    const calls = setUp({
+      "GET /taxonomy": () => TAXONOMY.map((category) => category.key === "travel" ? {
+        ...category,
+        subcategories: [...category.subcategories, { id: 9, key: "dining", name: "Dining Elsewhere", pending: false, protected: false, origin: "user" }],
+      } : category),
+      "PATCH /taxonomy": async (req) => {
+        const body = (await req.clone().json()) as { key?: string; name?: string };
+        calls.push({ method: req.method, path: new URL(req.url).pathname, search: new URL(req.url).search, body });
+        if (!body.key) {
+          return jsonResponse(409, { detail: { code: "taxonomy_conflict", message: "travel already has a subcategory with key dining; choose a new key to move it" } });
+        }
+        return jsonResponse(200, { id: 2, key: body.key, name: body.name ?? "Dining", archived: false });
+      },
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await screen.findByText("Dining");
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Move Dining to" }), "Travel");
+    const keyInput = await screen.findByLabelText("New key for destination");
+    await userEvent.type(keyInput, "restaurants");
+    await userEvent.click(screen.getByRole("button", { name: "Move with new key" }));
+    await waitFor(() => expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(2));
+
+  });
+
+  it("restores archived built-in categories and subcategories", async () => {
+    const food = TAXONOMY[0]!;
+    const dining = food.subcategories[1]!;
+    const archivedFood = { ...food, archived: true, subcategories: [] };
+    const activeFood = { ...food, subcategories: [{ ...dining, archived: true }] };
+    let rows: Category[] = [archivedFood];
+    const restoreCategory = vi.fn(() => {
+      rows = [activeFood];
+      return activeFood;
+    });
+    const restoreSubcategory = vi.fn(() => {
+      rows = [food];
+      return dining;
+    });
+    setMockHandlers({
+      "GET /taxonomy": (req) => new URL(req.url).searchParams.has("include_archived") ? rows : [],
+      "POST /taxonomy/categories/food/restore": restoreCategory,
+      "POST /taxonomy/subcategories/2/restore": restoreSubcategory,
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(screen.getByLabelText("Show archived"));
+    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreCategory).toHaveBeenCalledOnce());
+
+    await screen.findByText("Dining", { exact: true });
+    expect(screen.queryByRole("button", { name: "Delete permanently" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreSubcategory).toHaveBeenCalledOnce());
+  });
+
+  it("asks before permanently deleting an archived category", async () => {
+    const archived: Category = { ...TAXONOMY[1]!, key: "old_travel", name: "Old Travel", archived: true };
+    const calls = setUp({
+      "GET /taxonomy": () => [archived],
+      "DELETE /taxonomy/categories": () => jsonResponse(204, undefined),
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByRole("heading", { name: /Delete .* permanently\?/ })).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "DELETE" && call.path.includes("permanent"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(calls.some((call) => call.method === "DELETE" && call.path.includes("permanent"))).toBe(false);
+  });
+
+  it("keeps restore and delete available for reassigned rows while hiding them for merged rows", async () => {
+    const travel = TAXONOMY[1]!;
+    const general = travel.subcategories[0]!;
+    const mergedCategory = { ...travel, key: "old_travel", name: "Old Travel", archived: true, merged: true, subcategories: [] };
+    const reassigned = { ...general, id: 5, key: "trips", name: "Trips", archived: true, merged: false, merged_into: String(general.id) };
+    const mergedSubcategory = { ...reassigned, id: 6, key: "tours", name: "Tours", merged: true };
+    setUp({
+      "GET /taxonomy": (req) => new URL(req.url).searchParams.has("include_archived")
+        ? [mergedCategory, { ...travel, subcategories: [general, reassigned, mergedSubcategory] }]
+        : [travel],
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(screen.getByLabelText("Show archived"));
+    await screen.findByText("Old Travel", { exact: true });
+    await screen.findByText("Tours", { exact: true });
+    expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByRole("heading", { name: "Delete “Trips” permanently?" })).toBeInTheDocument();
+  });
 });

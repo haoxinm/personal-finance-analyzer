@@ -289,3 +289,17 @@ describe("TaxOverviewScreen", () => {
     );
   });
 });
+
+it("dismisses a warning for this user and year until restored", async () => {
+  mockGet({ ...FULL, "/tax/summary": [summary({ income_basis: "return", warnings: ["Check corrected forms"] })] });
+  const first = renderScreen("/tax?user=1");
+  await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByTestId("basis-banner")).not.toBeInTheDocument();
+  first.unmount();
+  const other = renderScreen("/tax?user=2");
+  expect(await screen.findByText("Check corrected forms")).toBeInTheDocument();
+  other.unmount();
+  renderScreen("/tax?user=1");
+  await userEvent.click(await screen.findByRole("button", { name: /Show dismissed notices/ }));
+  expect(screen.getByText("Check corrected forms")).toBeInTheDocument();
+});

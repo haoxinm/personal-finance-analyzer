@@ -34,7 +34,7 @@ from personal_finance_analyzer.ingest.layout import cluster_rows
 from personal_finance_analyzer.ingest.tax.common import MAX_TAX_YEAR, MIN_TAX_YEAR, check_warning
 from personal_finance_analyzer.ingest.tax.normalize import normalize_doc
 from personal_finance_analyzer.ingest.tax.orchestrator import ParseOutcome
-from personal_finance_analyzer.ingest.tax.segment import find_anchors
+from personal_finance_analyzer.ingest.tax.segment import find_anchors, return_page_anchor
 from personal_finance_analyzer.ingest.tax.year import detect_tax_year
 
 logger = get_logger("ingest.tax.fallback")
@@ -71,15 +71,21 @@ def _page_evidence(page: PageText) -> str | None:
     """``"form"`` when `page` shows a W-2 / 1099 form heading, ``"other"`` when it shows another
     form (Form 1040), else `None`. A mention inside running text does not count."""
     if page.words:
-        families = {a.family for a in find_anchors(cluster_rows(page.words), page.page_number)}
+        rows = cluster_rows(page.words)
+        anchors = find_anchors(rows, page.page_number)
+        if return_page_anchor(rows, anchors) is not None:
+            return "other"
+        families = {a.family for a in anchors}
         if any(f == "w2" or f.startswith("1099") for f in families):
             return "form"
         if "1040" in families:
             return "other"
         return None
+    if _FORM_1040_LINE.search(page.text):
+        return "other"
     if _FORM_LINE.search(page.text):
         return "form"
-    return "other" if _FORM_1040_LINE.search(page.text) else None
+    return None
 
 
 def _whole_file_regions(doc: ExtractedDoc) -> tuple[UnparsedRegion, ...]:
@@ -111,7 +117,11 @@ def fallback_targets(
     user's / detected year). Pure; the year is not range-checked."""
     det = outcome.document if outcome is not None else None
     if det is not None:
-        return det.unparsed, det.tax_year
+        blocked = other_form_pages(extracted)
+        return (
+            tuple(r for r in det.unparsed if r.kind != "1040" and blocked.isdisjoint(r.pages)),
+            det.tax_year,
+        )
     regions = _whole_file_regions(extracted)
     year = tax_year if tax_year is not None else detect_tax_year(normalize_doc(extracted))
     return regions, year

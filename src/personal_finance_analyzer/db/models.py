@@ -251,6 +251,8 @@ class Subcategory(Base):
     is_dynamic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="active")
     # active | pending_approval | merged | archived
+    # Previous live status for children archived along with their parent.
+    status_before_category_archive: Mapped[str | None] = mapped_column(String, nullable=True)
     merged_into: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("subcategories.id"), nullable=True
     )

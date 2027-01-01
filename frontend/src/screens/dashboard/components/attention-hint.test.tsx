@@ -39,6 +39,12 @@ describe("AttentionHint", () => {
     expect(screen.queryByRole("link", { name: /statement/ })).not.toBeInTheDocument();
   });
 
+  it("retains the selected person in links to the import cards", () => {
+    render(<MemoryRouter><AttentionHint userId={7} attention={{ statements: 1, folderProblems: 1 }} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: /statement needs attention/ })).toHaveAttribute("href", "/spending/import?user=7#imported-statements");
+    expect(screen.getByRole("link", { name: /folder file could not be imported/ })).toHaveAttribute("href", "/spending/import?user=7#folder-imports");
+  });
+
   it("shows both links when both apply", () => {
     renderHint(1, 1);
     expect(screen.getAllByRole("link")).toHaveLength(2);
@@ -47,6 +53,28 @@ describe("AttentionHint", () => {
 });
 
 describe("AttentionHint Hide", () => {
+  it("stores each user's dismissal independently", async () => {
+    window.localStorage.clear();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const hint = (userId: number | null) => (
+      <MemoryRouter>
+        <AttentionHint userId={userId} attention={{ statements: 0, folderProblems: 1, signature: "same" }} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(hint(1));
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    rerender(hint(2));
+    expect(screen.getByTestId("attention-hint")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    rerender(hint(null));
+    expect(screen.getByTestId("attention-hint")).toBeInTheDocument();
+    rerender(hint(1));
+    expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    rerender(hint(2));
+    expect(screen.queryByTestId("attention-hint")).not.toBeInTheDocument();
+    window.localStorage.clear();
+  });
+
   it("hides until the signature changes", async () => {
     window.localStorage.clear();
     const { default: userEvent } = await import("@testing-library/user-event");

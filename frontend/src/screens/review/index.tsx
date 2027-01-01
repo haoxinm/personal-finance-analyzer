@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { usePatchTransaction, useSettings, useTaxonomy } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
@@ -60,6 +60,7 @@ import type { Transaction } from "./types";
  * `Subcategory.id` (see `use-pending-subcategories.ts`).
  */
 export default function ReviewScreen() {
+  const navigate = useNavigate();
   const sel = useSelectedUser();
   // In compare mode only the active pane handles the document-level shortcuts.
   const shortcutsEnabled = usePaneShortcutsEnabled();
@@ -118,24 +119,15 @@ export default function ReviewScreen() {
 
   React.useEffect(() => {
     if (!shortcutsEnabled) return;
-    function isTypingTarget(target: EventTarget | null): boolean {
-      if (!(target instanceof HTMLElement)) return false;
-      return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
-    }
-
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
       // The edit dialog owns the keyboard (its selects and buttons would otherwise trigger j/k/Enter/1-9).
       if (editingRef.current) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTypingTarget(event.target)) return;
-      // Enter on a focused suggestion chip is that chip's own click, not "accept the proposal".
-      if (
-        event.key === "Enter" &&
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-suggestion-chips]")
-      ) {
-        return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (target.closest("input, textarea, select") || target.isContentEditable) return;
+        if (event.key === "Enter" && target.closest("button, a[href], [role='button']")) return;
       }
 
       if (event.key === "j") {
@@ -284,6 +276,7 @@ export default function ReviewScreen() {
       {editing ? (
         <EditPopover
           transaction={editing}
+          onManageRule={(merchant) => navigate("/spending/rules", { state: { ruleMerchant: merchant, ruleUserId: editing.user_id } })}
           categories={categories}
           onSave={(patch) => void saveEdit(patch)}
           onClose={() => setEditing(null)}

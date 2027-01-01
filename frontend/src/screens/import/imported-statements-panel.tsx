@@ -27,6 +27,7 @@ import { StatementSortControl } from "./statement-sort-control";
 import {
   PDF_MISSING_REASON,
   attentionNotes,
+  statementSource,
   formatPeriod,
   hasNoTransactions,
   periodsOverlap,
@@ -380,6 +381,11 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
           <Badge variant="outline" title="You changed the period the statement was read with">
             Corrected
           </Badge>
+        ) : null}
+        {parsed ? (
+          <span data-testid="statement-source" className="break-all">
+            {statementSource(statement, ctx.specs)}
+          </span>
         ) : null}
         <span data-testid="transaction-count">{transactionCountText(statement)}</span>
       </div>

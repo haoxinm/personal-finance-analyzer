@@ -15,6 +15,7 @@ import {
 } from "../hooks";
 import {
   TAX_PRIVACY_NOTE,
+  taxDocumentSource,
   errorMessage,
   skippedFromMessages,
 } from "../logic";
@@ -45,6 +46,9 @@ function outcomeFor(file: File, r: TaxImportResponse): UploadOutcome {
     );
   }
   const details = [...skipped, ...r.warnings];
+  if (r.document.status === "parsed" && r.document.parser_id) {
+    details.unshift(`Imported with ${taxDocumentSource(r.document)}`);
+  }
   switch (r.status) {
     case "parsed":
       return {
@@ -76,7 +80,7 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
   const upload = useUploadTaxDocument();
   // The drop zone needs one concrete user; with "All users" selected the user picks one here.
   const [uploadUser, setUploadUser] = React.useState<number | null>(null);
-  const targetUserId = selectedUserId ?? uploadUser ?? users[0]?.id ?? null;
+  const targetUserId = selectedUserId ?? users.find((user) => user.id === uploadUser)?.id ?? users[0]?.id ?? null;
   const [taxYear, setTaxYear] = React.useState("");
   const [outcomes, setOutcomes] = React.useState<UploadOutcome[]>([]);
   const [uploading, setUploading] = React.useState(false);
@@ -114,23 +118,33 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="tax-upload">
       {selectedUserId === null && users.length > 1 ? (
-        <label className="flex items-center gap-2 text-sm">
+        <fieldset disabled={uploading} className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Upload for</span>
           <UserSwitcher
             users={users}
             value={targetUserId}
-            onChange={setUploadUser}
+            onChange={(id) => {
+              setUploadUser(id);
+              setTaxYear("");
+              setOutcomes([]);
+            }}
             allowAll={false}
             variant="select"
             aria-label="Upload for user"
           />
-        </label>
+        </fieldset>
+      ) : null}
+      {users.length > 1 ? (
+        <p className="text-sm text-muted-foreground">
+          For a joint return, upload the 1040 once under either spouse. Link the other person
+          in the tax estimate for that year. Upload each W-2 and 1099 under its recipient.
+        </p>
       ) : null}
       <FileDropZone
         onFiles={(f) => void onFiles(f)}
         disabled={uploading || targetUserId === null || yearInvalid}
         title="Drag tax forms here, or click to browse"
-        hint="W-2, 1099 and 1040 PDFs with a text layer. Scanned forms can’t be read."
+        hint="W-2, 1099 and 1040 PDFs. Searchable copies work best. Local OCR requires Tesseract."
         inputLabel="Choose tax form PDFs"
       />
       <label className="flex items-center gap-2 text-xs text-muted-foreground">

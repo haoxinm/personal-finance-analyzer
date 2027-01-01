@@ -39,6 +39,26 @@ export function NetWorthSection({ userId, users, currency }: NetWorthSectionProp
   }, [period, summary]);
 
   const snapshot = summary?.snapshot ?? null;
+  const previousPoint = snapshot?.previous_period
+    ? summary?.series.find((point) => point.period === snapshot.previous_period)
+    : undefined;
+  // Sparse histories can put the previous entered period outside the capped chart series.
+  const previousQuery = useNetWorthSummary({
+    userId, currency, period: snapshot?.previous_period ?? undefined,
+    enabled: Boolean(snapshot?.previous_period && !previousPoint && !summaryQuery.isPlaceholderData),
+  });
+  const previousSnapshot = previousQuery.data?.snapshot;
+  const previous = previousPoint ?? (
+    previousSnapshot && previousSnapshot.period === snapshot?.previous_period && !previousQuery.isPlaceholderData
+      ? {
+          period: previousSnapshot.period,
+          assets_minor: previousSnapshot.assets_minor,
+          liabilities_minor: previousSnapshot.liabilities_minor,
+          net_worth_minor: previousSnapshot.net_worth_minor,
+          by_category: Object.fromEntries(previousSnapshot.categories.map((category) => [category.category, category.balance_minor])),
+        }
+      : undefined
+  );
   // Data problems that change a figure (e.g. one account entered twice in a month under names that
   // differ only in letter case): the server says which balance it used.
   const warnings = summary?.warnings ?? [];
@@ -70,7 +90,7 @@ export function NetWorthSection({ userId, users, currency }: NetWorthSectionProp
         className={cn("flex flex-col gap-4", summaryQuery.isPlaceholderData && "opacity-60")}
         aria-busy={summaryQuery.isPlaceholderData}
       >
-        <NetWorthHeadline snapshot={snapshot} currency={currency} />
+        <NetWorthHeadline snapshot={snapshot} currency={currency} previous={previous} />
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="overflow-x-auto">
             <Breakdown snapshot={snapshot} users={users} currency={currency} />
@@ -148,6 +168,7 @@ export function NetWorthSection({ userId, users, currency }: NetWorthSectionProp
         </CardHeader>
         <CardContent>
           <BalanceEntryForm
+            key={userId ?? "all"}
             users={users}
             selectedUserId={userId}
             entries={entries ?? []}

@@ -21,7 +21,9 @@ export default function TaxImportScreen() {
       />
       <Card>
         <CardContent className="pt-4">
-          <TaxUploadPanel users={sel.users} selectedUserId={sel.selectedUserId} />
+          {sel.isLoading ? null : (
+            <TaxUploadPanel key={sel.selectedUserId ?? "all"} users={sel.users} selectedUserId={sel.selectedUserId} />
+          )}
         </CardContent>
       </Card>
     </Page>

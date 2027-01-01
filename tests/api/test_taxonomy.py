@@ -81,6 +81,8 @@ def test_merge_endpoint_remaps_a_hand_edited_transaction_instead_of_resetting_it
         f"/api/taxonomy/subcategories/{source.id}/merge", json={"into_id": target.id}
     )
     assert merged.status_code == 200
+    assert merged.json()["archived"] is True
+    assert merged.json()["merged"] is True
 
     session.expire_all()
     row = session.get(Transaction, txn.id)
@@ -143,6 +145,38 @@ def test_category_crud_roundtrip(client: TestClient) -> None:
     assert client.get("/api/taxonomy/categories/pets/impact").json()["transactions"] == 0
 
 
+def test_key_only_patch_and_move_name_collision_workflow(client: TestClient) -> None:
+    created = client.post(
+        "/api/taxonomy/categories", json={"name": "Key-only", "subcategory_names": ["One", "Two"]}
+    )
+    assert created.status_code == 201
+    category = created.json()
+    renamed_key = client.patch(
+        f"/api/taxonomy/categories/{category['key']}", json={"key": "key_only_custom"}
+    )
+    assert renamed_key.status_code == 200 and renamed_key.json()["key"] == "key_only_custom"
+
+    one, two = category["subcategories"]
+    sub_key = client.patch(f"/api/taxonomy/subcategories/{one['id']}", json={"key": "first_custom"})
+    assert sub_key.status_code == 200 and sub_key.json()["key"] == "first_custom"
+
+    target = client.post(
+        "/api/taxonomy/categories", json={"name": "Key target", "subcategory_names": ["Two"]}
+    ).json()
+    blocked = client.patch(
+        f"/api/taxonomy/subcategories/{two['id']}",
+        json={"category_key": target["key"], "key": "second_custom"},
+    )
+    assert blocked.status_code == 409
+    assert "already has a subcategory named" in blocked.json()["detail"]["message"]
+    moved = client.patch(
+        f"/api/taxonomy/subcategories/{two['id']}",
+        json={"category_key": target["key"], "key": "second_custom", "name": "Second"},
+    )
+    assert moved.status_code == 200
+    assert moved.json()["key"] == "second_custom" and moved.json()["name"] == "Second"
+
+
 def test_archive_in_use_category_returns_409_with_counts_then_reassigns(
     client: TestClient, session: Session
 ) -> None:
@@ -164,6 +198,7 @@ def test_archive_in_use_category_returns_409_with_counts_then_reassigns(
         params={"reassign_category": "others", "reassign_subcategory": "uncategorized"},
     )
     assert done.status_code == 200 and done.json()["archived"] is True
+    assert done.json()["merged"] is False
     assert "cash" not in [c["key"] for c in _taxonomy(client)]
     assert "cash" in [c["key"] for c in _taxonomy(client, include_archived=True)]
     session.expire_all()
@@ -178,6 +213,7 @@ def test_merge_category_endpoint(client: TestClient) -> None:
         "/api/taxonomy/categories/insurance/merge", json={"into_key": "maintenance"}
     )
     assert merged.status_code == 200 and merged.json()["archived"] is True
+    assert merged.json()["merged"] is True
     assert (
         client.post(
             "/api/taxonomy/categories/others/merge", json={"into_key": "travel"}
@@ -199,6 +235,8 @@ def test_archive_subcategory_endpoint(client: TestClient, session: Session) -> N
         f"/api/taxonomy/subcategories/{sub.id}", params={"reassign_to_id": other.id}
     )
     assert response.status_code == 200 and response.json()["archived"] is True
+    assert response.json()["merged"] is False
+    assert response.json()["merged_into"] == str(other.id)
     assert client.delete("/api/taxonomy/subcategories/999999").status_code == 404
     unc = session.execute(
         select(Subcategory).where(Subcategory.key == "uncategorized")

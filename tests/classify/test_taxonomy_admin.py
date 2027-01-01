@@ -72,6 +72,145 @@ def test_create_category_defaults_to_a_general_subcategory(session: Session) -> 
     assert cat.sort_order == top
 
 
+def test_custom_category_and_subcategory_keys_rename_without_changing_ids(session: Session) -> None:
+    cat = admin.create_category(session, "Ledger", ["Sample"])
+    sub = _sub(session, cat.key, "sample")
+    old_cat_id, old_sub_id = cat.id, sub.id
+    admin.update_category(session, cat.key, key="household")
+    admin.update_subcategory(session, sub.id, key="fixed_costs")
+    assert _cat(session, "household").id == old_cat_id
+    assert _sub(session, "household", "fixed_costs").id == old_sub_id
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.update_category(session, "others", key="misc")
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.update_subcategory(session, _sub(session, "others", "uncategorized").id, key="misc")
+
+
+def test_move_collision_accepts_new_key_and_keeps_old_tombstone(session: Session) -> None:
+    source = admin.create_category(session, "Source", ["Food", "Other"])
+    target = admin.create_category(session, "Target", ["Food"])
+    moving = _sub(session, source.key, "food")
+    admin.update_subcategory(session, moving.id, category_key=target.key, key="meals", name="Meals")
+    assert _sub(session, target.key, "meals").id == moving.id
+    old = _sub(session, source.key, "food")
+    assert old.status == "merged" and old.merged_into == moving.id
+
+
+def test_move_same_name_collision_requires_rename(session: Session) -> None:
+    source = admin.create_category(session, "Source", ["Food", "Other"])
+    target = admin.create_category(session, "Target", ["Food"])
+    moving = _sub(session, source.key, "food")
+    with pytest.raises(admin.TaxonomyConflict, match="already has a subcategory named"):
+        admin.update_subcategory(session, moving.id, category_key=target.key, key="meals")
+    moved = admin.update_subcategory(
+        session, moving.id, category_key=target.key, key="meals", name="Meals"
+    )
+    assert (moved.category_id, moved.key, moved.label) == (
+        _cat(session, target.key).id,
+        "meals",
+        "Meals",
+    )
+
+
+def test_restore_and_permanently_delete_unused_custom_rows(session: Session) -> None:
+    cat = admin.create_category(session, "Temporary", ["One", "Two"])
+    subs = list(session.scalars(select(Subcategory).where(Subcategory.category_id == cat.id)))
+    admin.archive_category(session, cat.key)
+    restored = admin.restore_category(session, cat.key)
+    assert restored.status == "active"
+    assert all(sub.status == "active" for sub in subs)
+    admin.archive_category(session, cat.key)
+    admin.delete_custom_category(session, cat.key)
+    assert session.get(Category, cat.id) is None
+
+    cat2 = admin.create_category(session, "Another", ["Keep", "Remove"])
+    removable = _sub(session, cat2.key, "remove")
+    admin.archive_subcategory(session, removable.id)
+    admin.restore_subcategory(session, removable.id)
+    admin.archive_subcategory(session, removable.id)
+    admin.delete_custom_subcategory(session, removable.id)
+    assert session.get(Subcategory, removable.id) is None
+
+
+def test_category_restore_preserves_prior_child_status_and_reassignments(session: Session) -> None:
+    cat = admin.create_category(session, "Temporary", ["Live", "Pending", "Retired"])
+    live = _sub(session, cat.key, "live")
+    pending = _sub(session, cat.key, "pending")
+    retired = _sub(session, cat.key, "retired")
+    target = _sub(session, "others", "uncategorized")
+    pending.status = "pending_approval"
+    admin.archive_subcategory(session, retired.id, reassign_to_id=target.id)
+    txn, _, _ = _seed_usage(session, cat.key, live.key)
+
+    admin.archive_category(
+        session, cat.key, reassign_category="others", reassign_subcategory=target.key
+    )
+    admin.restore_category(session, cat.key)
+
+    assert (live.status, pending.status, retired.status) == (
+        "active",
+        "pending_approval",
+        "archived",
+    )
+    assert live.merged_into is None and pending.merged_into is None
+    assert retired.merged_into == target.id
+    assert txn.subcategory_id == target.id
+
+
+def test_category_restore_skips_clashing_children(session: Session) -> None:
+    cat = admin.create_category(session, "Temporary", ["Live", "Other"])
+    live = _sub(session, cat.key, "live")
+    other = _sub(session, cat.key, "other")
+    # Legacy duplicate labels can have distinct keys.
+    other.label = "LIVE"
+    admin.archive_category(session, cat.key)
+    admin.restore_category(session, cat.key)
+
+    assert live.status == "active"
+    assert other.status == "archived"
+    with pytest.raises(admin.TaxonomyInvalid, match="already exists here"):
+        admin.restore_subcategory(session, other.id)
+
+    admin.update_subcategory(session, live.id, name="Renamed")
+    admin.archive_category(session, cat.key)
+    admin.restore_category(session, cat.key)
+    assert other.status == "archived"
+    assert admin.restore_subcategory(session, other.id).status == "active"
+
+
+def test_permanent_delete_protects_builtin_and_referenced_data(session: Session) -> None:
+    with pytest.raises(admin.TaxonomyProtected):
+        admin.delete_custom_category(session, "others")
+    cat = admin.create_category(session, "Used", ["One", "Two"])
+    txn, sub_id, _rule_id = _seed_usage(session, cat.key, "one")
+    admin.archive_category(
+        session, cat.key, reassign_category="others", reassign_subcategory="uncategorized"
+    )
+    admin.delete_custom_category(session, cat.key)
+    assert session.get(Transaction, txn.id) is not None
+    assert session.get(Transaction, txn.id).subcategory_id != sub_id
+
+
+def test_permanent_delete_preserves_merged_history_and_moved_in_builtin_rows(
+    session: Session,
+) -> None:
+    merged_source = admin.create_category(session, "Merged source", ["One", "Two"])
+    merged_target = admin.create_category(session, "Merged target", ["Other"])
+    admin.merge_category(session, merged_source.key, merged_target.key)
+    with pytest.raises(admin.TaxonomyConflict, match="merged categories retain taxonomy history"):
+        admin.delete_custom_category(session, merged_source.key)
+
+    custom_target = admin.create_category(session, "Custom destination", ["Other"])
+    builtin_source = _cat(session, "insurance")
+    seed_sub = _sub(session, "insurance", "auto")
+    admin.merge_category(session, builtin_source.key, custom_target.key)
+    assert session.get(Subcategory, seed_sub.id) is not None
+    admin.archive_category(session, custom_target.key)
+    with pytest.raises(admin.TaxonomyConflict, match="built-in subcategories"):
+        admin.delete_custom_category(session, custom_target.key)
+    assert session.get(Subcategory, seed_sub.id) is not None
+
+
 def test_create_category_with_names_and_unique_key_suffix(session: Session) -> None:
     first = admin.create_category(session, "Pet Care", ["Vet", "Food & Treats"])
     assert taxonomy.load_snapshot(session).subcategories_for(first.key) == ("vet", "food_treats")

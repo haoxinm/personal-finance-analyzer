@@ -881,6 +881,40 @@ export interface paths {
         patch: operations["update_category_api_taxonomy_categories__key__patch"];
         trace?: never;
     };
+    "/taxonomy/categories/{key}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Category */
+        post: operations["restore_category_api_taxonomy_categories__key__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/categories/{key}/permanent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Category Permanently */
+        delete: operations["delete_category_permanently_api_taxonomy_categories__key__permanent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/taxonomy/categories/{key}/merge": {
         parameters: {
             query?: never;
@@ -931,6 +965,40 @@ export interface paths {
         head?: never;
         /** Update Subcategory */
         patch: operations["update_subcategory_api_taxonomy_subcategories__subcategory_id__patch"];
+        trace?: never;
+    };
+    "/taxonomy/subcategories/{subcategory_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Subcategory */
+        post: operations["restore_subcategory_api_taxonomy_subcategories__subcategory_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taxonomy/subcategories/{subcategory_id}/permanent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Subcategory Permanently */
+        delete: operations["delete_subcategory_permanently_api_taxonomy_subcategories__subcategory_id__permanent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/taxonomy/subcategories/{subcategory_id}/approve": {
@@ -1207,8 +1275,9 @@ export interface paths {
         /**
          * Apply Rule
          * @description Apply a user rule to the transactions that already exist (rules otherwise only affect
-         *     future classification). Never overwrites a hand-corrected transaction or one a
-         *     higher-priority rule claims; `updated` is how many rows changed. `undo` is a token for
+         *     future classification). By default, hand-corrected and non-spend rows are skipped;
+         *     `include_user_edits` explicitly includes them. Higher-priority rules still win; `updated`
+         *     is how many rows changed. `undo` is a token for
          *     `POST /review/undo` that puts those rows back (rows edited since are skipped).
          */
         post: operations["apply_rule_api_rules__rule_id__apply_post"];
@@ -2100,6 +2169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/watch/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Problem Summary
+         * @description Summarize active problems without exposing paths or document data.
+         */
+        get: operations["problem_summary_api_watch_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/watch/status": {
         parameters: {
             query?: never;
@@ -2150,6 +2239,8 @@ export interface paths {
          * @description ``recent``: the newest imports (and files that were already in the app). ``problems``:
          *     files that need attention (failed, or not in a folder the app imports from) and were not
          *     dismissed. ``dismissed``: the problems the user dismissed (newest dismissal first).
+         *
+         *     Omit ``user_id`` to include all people and unassigned files.
          */
         get: operations["list_files_api_watch_files_get"];
         put?: never;
@@ -2171,7 +2262,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss All Files
-         * @description Dismiss every problem that is showing. They show again if their file changes.
+         * @description Dismiss active problems for ``user_id`` or every active problem when it is omitted.
          */
         post: operations["dismiss_all_files_api_watch_files_dismiss_all_post"];
         delete?: never;
@@ -2569,6 +2660,8 @@ export interface components {
             archived?: boolean | null;
             /** Dynamic */
             dynamic?: boolean | null;
+            /** Merged */
+            merged?: boolean;
         };
         /** CategoryCreate */
         CategoryCreate: {
@@ -2606,6 +2699,8 @@ export interface components {
         CategoryUpdate: {
             /** Name */
             name?: string | null;
+            /** Key */
+            key?: string | null;
         };
         /** ClassifyPreviewRow */
         ClassifyPreviewRow: {
@@ -3839,6 +3934,8 @@ export interface components {
         };
         /** Rule */
         Rule: {
+            /** User Id */
+            user_id?: number | null;
             /** Id */
             id: number;
             /** Pattern */
@@ -3885,6 +3982,8 @@ export interface components {
         };
         /** RuleCreate */
         RuleCreate: {
+            /** User Id */
+            user_id?: number | null;
             /** Pattern */
             pattern: string;
             /**
@@ -4041,6 +4140,8 @@ export interface components {
             issuer_id?: number | null;
             /** Parser Id */
             parser_id?: string | null;
+            /** Parser Version */
+            parser_version?: string | null;
             /** Layout Spec Id */
             layout_spec_id?: number | null;
             /**
@@ -4192,6 +4293,8 @@ export interface components {
             issuer_id?: number | null;
             /** Parser Id */
             parser_id?: string | null;
+            /** Parser Version */
+            parser_version?: string | null;
             /** Layout Spec Id */
             layout_spec_id?: number | null;
             /**
@@ -4349,6 +4452,8 @@ export interface components {
             archived?: boolean | null;
             /** Sort Order */
             sort_order?: number | null;
+            /** Merged */
+            merged?: boolean;
         };
         /** SubcategoryCreate */
         SubcategoryCreate: {
@@ -4378,6 +4483,8 @@ export interface components {
             name?: string | null;
             /** Category Key */
             category_key?: string | null;
+            /** Key */
+            key?: string | null;
         };
         /** TaxCategoryAmount */
         TaxCategoryAmount: {
@@ -4397,6 +4504,17 @@ export interface components {
         TaxDocument: {
             /** Id */
             id: number;
+            /** Parser Id */
+            parser_id?: string | null;
+            /** Parser Version */
+            parser_version?: string | null;
+            /** Extraction Methods */
+            extraction_methods?: ("parser" | "llm" | "manual")[] | null;
+            /**
+             * Joint Return
+             * @default false
+             */
+            joint_return: boolean;
             /** User Id */
             user_id: number;
             /** Original Name */
@@ -4437,6 +4555,17 @@ export interface components {
         TaxDocumentDetail: {
             /** Id */
             id: number;
+            /** Parser Id */
+            parser_id?: string | null;
+            /** Parser Version */
+            parser_version?: string | null;
+            /** Extraction Methods */
+            extraction_methods?: ("parser" | "llm" | "manual")[] | null;
+            /**
+             * Joint Return
+             * @default false
+             */
+            joint_return: boolean;
             /** User Id */
             user_id: number;
             /** Original Name */
@@ -5375,6 +5504,8 @@ export interface components {
             statement_id: number;
             /** Account Id */
             account_id: number;
+            /** User Id */
+            user_id?: number | null;
             /**
              * Posted Date
              * Format: date
@@ -5665,6 +5796,13 @@ export interface components {
             items: components["schemas"]["WatchFile"][];
             /** Total */
             total: number;
+        };
+        /** WatchProblemSummary */
+        WatchProblemSummary: {
+            /** Total */
+            total: number;
+            /** Version */
+            version: string;
         };
         /** WatchScanStarted */
         WatchScanStarted: {
@@ -7535,6 +7673,66 @@ export interface operations {
             };
         };
     };
+    restore_category_api_taxonomy_categories__key__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_category_permanently_api_taxonomy_categories__key__permanent_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     merge_category_api_taxonomy_categories__key__merge_post: {
         parameters: {
             query?: never;
@@ -7661,6 +7859,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Subcategory"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_subcategory_api_taxonomy_subcategories__subcategory_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subcategory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subcategory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_subcategory_permanently_api_taxonomy_subcategories__subcategory_id__permanent_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subcategory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -8247,7 +8505,9 @@ export interface operations {
     };
     preview_apply_rule_api_rules__rule_id__apply_preview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_user_edits?: boolean;
+            };
             header?: never;
             path: {
                 rule_id: number;
@@ -8278,7 +8538,9 @@ export interface operations {
     };
     apply_rule_api_rules__rule_id__apply_post: {
         parameters: {
-            query?: never;
+            query?: {
+                include_user_edits?: boolean;
+            };
             header?: never;
             path: {
                 rule_id: number;
@@ -10286,6 +10548,37 @@ export interface operations {
             };
         };
     };
+    problem_summary_api_watch_problems_get: {
+        parameters: {
+            query?: {
+                user_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchProblemSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_status_api_watch_status_get: {
         parameters: {
             query?: never;
@@ -10331,6 +10624,7 @@ export interface operations {
             query?: {
                 view?: "recent" | "problems" | "dismissed";
                 limit?: number;
+                user_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -10360,7 +10654,9 @@ export interface operations {
     };
     dismiss_all_files_api_watch_files_dismiss_all_post: {
         parameters: {
-            query?: never;
+            query?: {
+                user_id?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10374,6 +10670,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchDismissAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

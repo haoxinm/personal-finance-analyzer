@@ -45,6 +45,7 @@ from personal_finance_analyzer.ingest.layout import (
     extract_period_and_balances,
     infer_column_bands,
     infer_year,
+    is_page_marker,
     locate_table_bands,
     parse_date,
     parse_money,
@@ -390,6 +391,8 @@ def _parse_table_band(
     pending_delta = 0
 
     for row, kind in zip(table_band.rows, table_band.row_kinds, strict=True):
+        if is_page_marker(row.text):
+            continue
         if kind == "section":
             current_section = row.text.strip() or None
             previous = None

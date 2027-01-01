@@ -610,3 +610,21 @@ export function errorMessage(
   }
   return e instanceof Error && e.message ? e.message : fallback;
 }
+
+// The import stores this warning as the document's record of local OCR usage.
+const OCR_WARNING = "Local OCR was used. Check the extracted figures against the PDF.";
+
+export function taxDocumentSource(d: TaxDocument): string {
+  const methods = d.extraction_methods ?? [];
+  const sources: string[] = [];
+  if (d.parser_id && d.parser_id !== "manual" && d.parser_id !== "llm_tax") {
+    const version = d.parser_version && d.parser_version !== "multi" ? ` v${d.parser_version}` : "";
+    sources.push(d.parser_id === "multi" ? "Multiple tax parsers" : `${d.parser_id}${version}`);
+  } else if (methods.includes("parser")) {
+    sources.push("Tax parser");
+  }
+  if (d.warnings.includes(OCR_WARNING)) sources.push("Local OCR");
+  if (methods.includes("llm") || d.parser_id === "llm_tax") sources.push("LLM");
+  if (methods.includes("manual") || d.parser_id === "manual") sources.push("Manual entry");
+  return sources.join(" · ") || "Source unavailable";
+}

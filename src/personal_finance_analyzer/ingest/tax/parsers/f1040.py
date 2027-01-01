@@ -199,6 +199,7 @@ _SCHEDULE_HEADING = re.compile(r"^\s*SCHEDULE\s+([\w-]+)", re.IGNORECASE)
 _LINE_REF = re.compile(r"^\d{1,2}[a-z]?$")
 #: Prefix marking a neutralised right-hand line reference (see `_prepare_page`).
 REF_PREFIX = "ref:"
+_LINE_REPEAT_GAP = 100.0
 _ROW_GAP = 10.0
 _GLYPH = 8.0
 
@@ -351,6 +352,20 @@ def _row_money(row: Row, hit: LabelHit, line: str) -> ParsedMoney | None:
     words = row.words
     after = [i for i, w in enumerate(words) if w.x0 >= hit.label_x1 - 0.5]
     refs = [i for i in after if words[i].text == REF_PREFIX + line]
+    if not refs:
+        # Margin annotations can precede the left line number, obscuring the row's lead.
+        leading_x = next((w.x1 for w in words if w.x1 <= hit.label_x0 and w.text == line), None)
+        if leading_x is not None:
+            repeat = next(
+                (
+                    i
+                    for i in after
+                    if words[i].text == line and words[i].x0 - leading_x >= _LINE_REPEAT_GAP
+                ),
+                None,
+            )
+            if repeat is not None:
+                refs.append(repeat)
     if refs:
         for word in words[refs[-1] + 1 :]:
             money = parse_money(word.text)
@@ -552,7 +567,7 @@ class F1040Parser:
     """`TaxFormParser` for software-generated Form 1040 (tax years 2022-2025)."""
 
     id = "tax_1040"
-    version = "1"
+    version = "2"
     form_types: tuple[FormType, ...] = ("1040",)
 
     def detect(self, doc: ExtractedDoc) -> float:

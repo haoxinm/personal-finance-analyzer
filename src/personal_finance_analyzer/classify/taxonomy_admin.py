@@ -397,9 +397,19 @@ def create_category(
     return cat
 
 
-def update_category(session: Session, category_key: str, *, name: str | None = None) -> Category:
-    """Rename a category (label only; the key never changes). Allowed on protected rows."""
+def update_category(
+    session: Session, category_key: str, *, name: str | None = None, key: str | None = None
+) -> Category:
+    """Rename a category label or a custom key without changing ID-based references."""
     cat = _category(session, category_key)
+    if key is not None and key != cat.key:
+        if cat.protected or cat.origin != "user":
+            raise TaxonomyProtected(f"category {category_key!r} key cannot be renamed")
+        if not _KEY_RE.fullmatch(key):
+            raise TaxonomyInvalid("key must use lowercase letters, digits and underscores")
+        if session.scalar(select(Category.id).where(Category.key == key)) is not None:
+            raise TaxonomyConflict(f"category key {key!r} already exists")
+        cat.key = key
     if name is not None:
         label = _clean_label(name)
         if cat.status == ACTIVE:
@@ -407,6 +417,75 @@ def update_category(session: Session, category_key: str, *, name: str | None = N
         cat.label = label
     session.flush()
     return cat
+
+
+def restore_category(session: Session, category_key: str) -> Category:
+    cat = _category(session, category_key)
+    if cat.status != "archived":
+        raise TaxonomyConflict("only an archived category can be restored")
+    _check_category_label_free(session, cat.label, except_id=cat.id)
+    cat.status = ACTIVE
+    # Data reassigned during archive stays with its target. Restore taxonomy rows only.
+    cat.merged_into = None
+    live_labels = {sub.label.casefold() for sub in _live_subs(session, cat.id)}
+    # Older archives did not record which children were live. Restore those children individually.
+    for sub in session.scalars(
+        select(Subcategory)
+        .where(
+            Subcategory.category_id == cat.id,
+            Subcategory.status == "archived",
+            Subcategory.status_before_category_archive.in_(_LIVE),
+        )
+        .order_by(Subcategory.sort_order, Subcategory.id)
+    ):
+        previous_status = sub.status_before_category_archive
+        sub.status_before_category_archive = None
+        label = sub.label.casefold()
+        if previous_status is None or label in live_labels:
+            continue
+        sub.status = previous_status
+        sub.merged_into = None
+        live_labels.add(label)
+    session.flush()
+    return cat
+
+
+def delete_custom_category(session: Session, category_key: str) -> None:
+    cat = _category(session, category_key)
+    if cat.origin != "user" or cat.protected:
+        raise TaxonomyProtected("built-in categories cannot be permanently deleted")
+    if cat.status == ACTIVE:
+        raise TaxonomyConflict("archive the category before permanently deleting it")
+    if cat.status == "merged":
+        raise TaxonomyConflict(
+            "merged categories retain taxonomy history and cannot be permanently deleted"
+        )
+    subs = list(session.scalars(select(Subcategory).where(Subcategory.category_id == cat.id)))
+    for sub in subs:
+        if sub.origin != "user":
+            raise TaxonomyConflict(
+                "category contains built-in subcategories and cannot be permanently deleted"
+            )
+        if sub.status == "merged":
+            raise TaxonomyConflict(
+                "category has merged subcategory history that cannot be permanently deleted"
+            )
+        if subcategory_impact(session, sub.id).in_use:
+            raise TaxonomyConflict(
+                "category still has data references; archive with reassignment instead"
+            )
+        if (
+            session.scalar(select(Subcategory.id).where(Subcategory.merged_into == sub.id))
+            is not None
+        ):
+            raise TaxonomyConflict("category has taxonomy history that still points to it")
+    if session.scalar(select(Category.id).where(Category.merged_into == cat.id)) is not None:
+        raise TaxonomyConflict("category has taxonomy history that still points to it")
+    for sub in subs:
+        session.delete(sub)
+    session.flush()
+    session.delete(cat)
+    session.flush()
 
 
 def reorder_categories(session: Session, keys: list[str]) -> list[Category]:
@@ -464,6 +543,7 @@ def archive_category(
         if target is not None:
             remap_subcategory(session, sub.id, target.id)
             sub.merged_into = target.id
+        sub.status_before_category_archive = sub.status
         sub.status = "archived"
     cat.status = "archived"
     if target is not None:
@@ -548,6 +628,7 @@ def update_subcategory(
     *,
     name: str | None = None,
     category_key: str | None = None,
+    key: str | None = None,
 ) -> Subcategory:
     """Rename a subcategory and/or move it to another category.
 
@@ -556,12 +637,18 @@ def update_subcategory(
     taken. Protected subcategories can be renamed but not moved.
     """
     sub = _subcategory(session, subcategory_id)
+    old_key = sub.key
     if sub.status not in _LIVE:
         raise TaxonomyConflict(f"subcategory {sub.key!r} is {sub.status}")
     if name is not None:
         label = _clean_label(name)
         _check_sub_label_free(session, sub.category_id, label, except_id=sub.id)
         sub.label = label
+    if key is not None and key != old_key:
+        if sub.protected or sub.origin != "user":
+            raise TaxonomyProtected(f"subcategory {old_key!r} key cannot be renamed")
+        if not _KEY_RE.fullmatch(key):
+            raise TaxonomyInvalid("key must use lowercase letters, digits and underscores")
     if category_key is not None:
         target = _active_category(session, category_key)
         if target.id != sub.category_id:
@@ -571,7 +658,7 @@ def update_subcategory(
                 raise TaxonomyConflict("cannot move the last subcategory out of a category")
             clash = session.execute(
                 select(Subcategory).where(
-                    Subcategory.category_id == target.id, Subcategory.key == sub.key
+                    Subcategory.category_id == target.id, Subcategory.key == old_key
                 )
             ).scalar_one_or_none()
             if clash is not None:
@@ -580,20 +667,44 @@ def update_subcategory(
                     # holds the key. Fold it into the moving row and drop it.
                     _absorb_tombstone(session, clash, sub)
                 else:
-                    raise TaxonomyConflict(
-                        f"{category_key!r} already has a subcategory with key {sub.key!r}"
-                    )
-            _check_sub_label_free(session, target.id, sub.label, except_id=sub.id)
+                    if key is None or key == old_key:
+                        raise TaxonomyConflict(
+                            f"{category_key!r} already has a subcategory with key {old_key!r}; choose a new key to move it"
+                        )
+            destination_key = key or old_key
+            collision = session.scalar(
+                select(Subcategory.id).where(
+                    Subcategory.category_id == target.id, Subcategory.key == destination_key
+                )
+            )
+            if collision is not None and (clash is None or collision != clash.id):
+                raise TaxonomyConflict(
+                    f"{category_key!r} already has a subcategory with key {destination_key!r}"
+                )
+            named_clash = session.scalar(
+                select(Subcategory.id).where(
+                    Subcategory.category_id == target.id,
+                    Subcategory.status.in_(_LIVE),
+                    func.lower(Subcategory.label) == sub.label.casefold(),
+                    Subcategory.id != sub.id,
+                )
+            )
+            if named_clash is not None:
+                raise TaxonomyConflict(
+                    f"{category_key!r} already has a subcategory named {sub.label!r}; "
+                    "choose another name before moving"
+                )
             old = (sub.category_id, sub.label, sub.origin, sub.sort_order)
             max_order = session.execute(
                 select(func.max(Subcategory.sort_order)).where(Subcategory.category_id == target.id)
             ).scalar()
+            sub.key = destination_key
             _reparent(session, sub, target.id)
             sub.sort_order = int(max_order if max_order is not None else -1) + 1
             session.add(
                 Subcategory(
                     category_id=old[0],
-                    key=sub.key,
+                    key=old_key,
                     label=old[1],
                     origin=old[2],
                     status="merged",
@@ -601,6 +712,28 @@ def update_subcategory(
                     sort_order=old[3],
                 )
             )
+        elif key is not None and key != old_key:
+            if (
+                session.scalar(
+                    select(Subcategory.id).where(
+                        Subcategory.category_id == sub.category_id, Subcategory.key == key
+                    )
+                )
+                is not None
+            ):
+                raise TaxonomyConflict(f"subcategory key {key!r} already exists in this category")
+            sub.key = key
+    elif key is not None and key != old_key:
+        if (
+            session.scalar(
+                select(Subcategory.id).where(
+                    Subcategory.category_id == sub.category_id, Subcategory.key == key
+                )
+            )
+            is not None
+        ):
+            raise TaxonomyConflict(f"subcategory key {key!r} already exists in this category")
+        sub.key = key
     session.flush()
     return sub
 
@@ -669,6 +802,37 @@ def approve_subcategory(session: Session, subcategory_id: int) -> Subcategory:
     sub.status = ACTIVE
     session.flush()
     return sub
+
+
+def restore_subcategory(session: Session, subcategory_id: int) -> Subcategory:
+    sub = _subcategory(session, subcategory_id)
+    if sub.status != "archived":
+        raise TaxonomyConflict("only an archived subcategory can be restored")
+    cat = session.get(Category, sub.category_id)
+    if cat is None or cat.status != ACTIVE:
+        raise TaxonomyConflict("restore the parent category first")
+    _check_sub_label_free(session, cat.id, sub.label, except_id=sub.id)
+    sub.status = ACTIVE
+    sub.merged_into = None
+    sub.status_before_category_archive = None
+    session.flush()
+    return sub
+
+
+def delete_custom_subcategory(session: Session, subcategory_id: int) -> None:
+    sub = _subcategory(session, subcategory_id)
+    if sub.origin != "user" or sub.protected:
+        raise TaxonomyProtected("built-in subcategories cannot be permanently deleted")
+    if sub.status in _LIVE:
+        raise TaxonomyConflict("archive the subcategory before permanently deleting it")
+    if subcategory_impact(session, sub.id).in_use:
+        raise TaxonomyConflict(
+            "subcategory still has data references; reassign them before deletion"
+        )
+    if session.scalar(select(Subcategory.id).where(Subcategory.merged_into == sub.id)) is not None:
+        raise TaxonomyConflict("subcategory has taxonomy history that still points to it")
+    session.delete(sub)
+    session.flush()
 
 
 def archive_subcategory(

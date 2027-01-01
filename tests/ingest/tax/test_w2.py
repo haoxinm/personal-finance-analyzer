@@ -14,6 +14,7 @@ from personal_finance_analyzer.ingest.tax.parsers.w2 import PARSER
 from tests.ingest.tax_support import (
     assert_matches_golden,
     doc_from_lines,
+    doc_from_pages,
     extract_doc,
     generated_pdf,
     load_golden,
@@ -86,6 +87,27 @@ def test_two_employers_gives_two_forms() -> None:
 
 def test_three_copies_collapse_to_one_form() -> None:
     assert len(_parse("copies").forms) == 1
+
+
+def test_copy_captions_keep_the_most_complete_w2() -> None:
+    form_lines = [
+        "Form W-2 Wage and Tax Statement 2024",
+        "Employer identification number",
+        "99-0000001",
+        "Employer's name",
+        "Pinecrest Logistics LLC",
+        "1 Wages, tips, other compensation   23,400.00",
+    ]
+    first = ["Copy B", *form_lines, "2 Federal income tax withheld   650.00"]
+    parsed = PARSER.parse(
+        doc_from_pages(
+            [first, ["Copy 2", *form_lines], ["Copy C", *form_lines], ["Copy 2", *form_lines]]
+        )
+    )
+    (form,) = parsed.forms
+    assert form.income[0].amount_minor == 2_340_000
+    assert [item.amount_minor for item in form.taxes] == [65_000]
+    assert parsed.warnings == ()
 
 
 def test_identical_w2_without_ein_or_copy_marker_is_not_collapsed() -> None:
@@ -214,6 +236,25 @@ def test_state_amount_without_readable_code_warns() -> None:
     assert state.jurisdiction == "XX"
     assert state.amount_minor == 150_000
     assert len(form.warnings) == 1
+
+
+def test_state_amount_from_positioned_overlay_above_label() -> None:
+    label = "15 State Employer state ID       16 State wages          17 State income tax"
+    value = "CA  A012345".ljust(label.index("State wages")) + "10,000.00"
+    value = value.ljust(label.index("State income tax")) + "500.00"
+    doc = doc_from_lines(
+        [
+            "W-2 Wage and Tax Statement 2024",
+            "Employee's social security number",
+            "1 Wages, tips, other compensation   10,000.00",
+            value,
+            label,
+        ]
+    )
+    (form,) = PARSER.parse(doc).forms
+    assert [(tax.box, tax.jurisdiction, tax.amount_minor) for tax in form.taxes] == [
+        ("17", "CA", 50_000)
+    ]
 
 
 # --- box 12 ------------------------------------------------------------------------------------------

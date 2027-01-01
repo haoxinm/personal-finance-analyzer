@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.api.services import gateway
+from personal_finance_analyzer.classify import taxonomy_admin
 from personal_finance_analyzer.db.models import MerchantMap, Rule, Transaction
 from tests.api.seed import add_txn, base, category_ids
 
@@ -154,6 +155,43 @@ def test_undo_puts_back_the_previous_version_of_an_existing_rule(
     rule = session.execute(select(Rule).where(Rule.pattern == "trader joes")).scalar_one()
     assert (rule.category_id, rule.subcategory_id) == grocery  # back to the first accept's rule
     assert session.get(MerchantMap, "trader joes") is None  # accepting never writes a pin
+
+
+def test_transaction_category_edit_preserves_exact_rule_kind(
+    client: TestClient, session: Session
+) -> None:
+    seed = base(session)
+    txn = _pending(session, 1, seed, merchant_key="trader joes")
+    session.commit()
+    rule = client.post(
+        "/api/rules",
+        json={
+            "user_id": seed[0].id,
+            "pattern": txn.merchant_key,
+            "match_type": "exact",
+            "category_key": GROCERY[0],
+            "subcategory_key": GROCERY[1],
+            "kind": "adjustment",
+        },
+    )
+    assert rule.status_code == 201, rule.text
+    rule_id = rule.json()["id"]
+
+    edited = client.patch(
+        f"/api/transactions/{txn.id}",
+        json={"category_key": "fuel", "subcategory_key": "gasoline", "create_rule": True},
+    )
+    assert edited.status_code == 200, edited.text
+    session.expire_all()
+    saved_rule = session.get(Rule, rule_id)
+    assert saved_rule is not None and saved_rule.kind_override == "adjustment"
+    assert (saved_rule.category_id, saved_rule.subcategory_id) == category_ids(
+        session, "fuel", "gasoline"
+    )
+
+    cleared = client.patch(f"/api/rules/{rule_id}", json={"kind": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["kind"] is None
 
 
 def test_accept_rejects_unknown_category_and_missing_transaction(
@@ -498,6 +536,43 @@ def test_undo_rejects_a_token_with_unknown_enums_or_taxonomy_ids(
     assert mismatched.status_code == 400
     half = client.post("/api/review/undo", json=_forged(txn.id, category_id=1))
     assert half.status_code == 400
+
+
+def test_undo_restores_transaction_and_rule_after_their_old_subcategory_moved(
+    client: TestClient, session: Session
+) -> None:
+    seed = base(session)
+    txn = _pending(session, 1, seed, merchant_key="market")
+    subcategory = taxonomy_admin.create_subcategory(session, GROCERY[0], "Specialty markets")
+    old_pair = (GROCERY[0], subcategory.key)
+    subcategory_id = subcategory.id
+    session.commit()
+
+    _accept(client, txn.id, create_rule=True, category=old_pair)
+    accepted = _accept(client, txn.id, create_rule=True, category=("fuel", "gasoline"))
+    taxonomy_admin.update_subcategory(
+        session, subcategory_id, category_key="restaurant", key="food_markets"
+    )
+    session.commit()
+    invalid = client.post(
+        "/api/review/undo",
+        json=_forged(
+            txn.id,
+            category_id=category_ids(session, "fuel", "gasoline")[0],
+            subcategory_id=subcategory_id,
+        ),
+    )
+    assert invalid.status_code == 400
+
+    undone = _undo(client, accepted["undo"])
+    assert undone["restored"] == 1
+    assert undone["remapped"] == [txn.id]
+    assert undone["rule_skipped"] is False
+    session.expire_all()
+    live_pair = category_ids(session, "restaurant", "food_markets")
+    rule = session.execute(select(Rule).where(Rule.pattern == "market")).scalar_one()
+    assert (txn.category_id, txn.subcategory_id) == live_pair
+    assert (rule.category_id, rule.subcategory_id) == live_pair
 
 
 def test_undo_only_touches_the_users_exact_rule_for_the_accepted_merchant(

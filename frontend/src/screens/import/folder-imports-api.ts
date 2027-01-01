@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { apiClient, throwIfError, type components } from "@/api/client";
 
@@ -12,6 +12,11 @@ export type WatchFile = components["schemas"]["WatchFile"];
 export type WatchView = "recent" | "problems" | "dismissed";
 
 const WATCH_KEY = ["watch"] as const;
+
+function invalidateWatch(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+  void queryClient.invalidateQueries({ queryKey: ["dashboard", "watch-problems"] });
+}
 
 /** Poll quickly while a scan runs (so "Scanning..." ends promptly), slowly otherwise. */
 export function useWatchStatus() {
@@ -27,12 +32,13 @@ export function useWatchStatus() {
   });
 }
 
-export function useWatchFiles(view: WatchView) {
+export function useWatchFiles(view: WatchView, userId: number | null = null) {
   return useQuery({
-    queryKey: [...WATCH_KEY, "files", view],
+    queryKey: [...WATCH_KEY, "files", view, userId],
     queryFn: async () => {
+      const query = { view, limit: view === "recent" ? 10 : 100, user_id: userId ?? undefined };
       const { data, error } = await apiClient.GET("/watch/files", {
-        params: { query: { view, limit: view === "recent" ? 10 : 100 } },
+        params: { query },
       });
       throwIfError(error);
       return data ?? { items: [], total: 0 };
@@ -54,7 +60,7 @@ export function useScanNow() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData([...WATCH_KEY, "status"], data.status);
-      void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+      invalidateWatch(queryClient);
     },
     onError: (error: unknown) => {
       toast({ title: "Could not start a scan", description: errorMessage(error), variant: "destructive" });
@@ -74,7 +80,7 @@ export function useRetryWatchFile() {
       throwIfError(error);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+      invalidateWatch(queryClient);
     },
     onError: (error: unknown) => {
       toast({ title: "Could not retry", description: errorMessage(error), variant: "destructive" });
@@ -95,7 +101,7 @@ export function useDismissWatchFile() {
       throwIfError(error);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+      invalidateWatch(queryClient);
     },
     onError: (error: unknown) => {
       toast({ title: "Could not dismiss", description: errorMessage(error), variant: "destructive" });
@@ -115,7 +121,7 @@ export function useUndismissWatchFile() {
       throwIfError(error);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+      invalidateWatch(queryClient);
     },
     onError: (error: unknown) => {
       toast({ title: "Could not show it again", description: errorMessage(error), variant: "destructive" });
@@ -123,17 +129,18 @@ export function useUndismissWatchFile() {
   });
 }
 
-export function useDismissAllWatchFiles() {
+export function useDismissAllWatchFiles(userId: number | null = null) {
   const queryClient = useQueryClient();
   const toast = useSafeToast();
   return useMutation({
     mutationFn: async () => {
-      const { data, error } = await apiClient.POST("/watch/files/dismiss-all");
+      const query = { user_id: userId ?? undefined };
+      const { data, error } = await apiClient.POST("/watch/files/dismiss-all", { params: { query } });
       throwIfError(error);
       return data?.dismissed ?? 0;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: WATCH_KEY });
+      invalidateWatch(queryClient);
     },
     onError: (error: unknown) => {
       toast({ title: "Could not dismiss", description: errorMessage(error), variant: "destructive" });
