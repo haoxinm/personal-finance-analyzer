@@ -427,13 +427,25 @@ def restore_category(session: Session, category_key: str) -> Category:
     cat.status = ACTIVE
     # Data reassigned during archive stays with its target. Restore taxonomy rows only.
     cat.merged_into = None
-    for sub in session.execute(
-        select(Subcategory).where(
-            Subcategory.category_id == cat.id, Subcategory.status == "archived"
+    live_labels = {sub.label.casefold() for sub in _live_subs(session, cat.id)}
+    # Older archives did not record which children were live. Restore those children individually.
+    for sub in session.scalars(
+        select(Subcategory)
+        .where(
+            Subcategory.category_id == cat.id,
+            Subcategory.status == "archived",
+            Subcategory.status_before_category_archive.in_(_LIVE),
         )
-    ).scalars():
-        sub.status = ACTIVE
+        .order_by(Subcategory.sort_order, Subcategory.id)
+    ):
+        previous_status = sub.status_before_category_archive
+        sub.status_before_category_archive = None
+        label = sub.label.casefold()
+        if previous_status is None or label in live_labels:
+            continue
+        sub.status = previous_status
         sub.merged_into = None
+        live_labels.add(label)
     session.flush()
     return cat
 
@@ -531,6 +543,7 @@ def archive_category(
         if target is not None:
             remap_subcategory(session, sub.id, target.id)
             sub.merged_into = target.id
+        sub.status_before_category_archive = sub.status
         sub.status = "archived"
     cat.status = "archived"
     if target is not None:
@@ -801,6 +814,7 @@ def restore_subcategory(session: Session, subcategory_id: int) -> Subcategory:
     _check_sub_label_free(session, cat.id, sub.label, except_id=sub.id)
     sub.status = ACTIVE
     sub.merged_into = None
+    sub.status_before_category_archive = None
     session.flush()
     return sub
 

@@ -359,6 +359,36 @@ describe("TaxonomyTab editor", () => {
 
   });
 
+  it("restores archived built-in categories and subcategories", async () => {
+    const food = TAXONOMY[0]!;
+    const dining = food.subcategories[1]!;
+    const archivedFood = { ...food, archived: true, subcategories: [] };
+    const activeFood = { ...food, subcategories: [{ ...dining, archived: true }] };
+    let rows: Category[] = [archivedFood];
+    const restoreCategory = vi.fn(() => {
+      rows = [activeFood];
+      return activeFood;
+    });
+    const restoreSubcategory = vi.fn(() => {
+      rows = [food];
+      return dining;
+    });
+    setMockHandlers({
+      "GET /taxonomy": (req) => new URL(req.url).searchParams.has("include_archived") ? rows : [],
+      "POST /taxonomy/categories/food/restore": restoreCategory,
+      "POST /taxonomy/subcategories/2/restore": restoreSubcategory,
+    });
+    render(<TaxonomyTab />, { wrapper: TestProviders });
+    await userEvent.click(screen.getByLabelText("Show archived"));
+    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreCategory).toHaveBeenCalledOnce());
+
+    await screen.findByText("Dining", { exact: true });
+    expect(screen.queryByRole("button", { name: "Delete permanently" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreSubcategory).toHaveBeenCalledOnce());
+  });
+
   it("asks before permanently deleting an archived category", async () => {
     const archived: Category = { ...TAXONOMY[1]!, key: "old_travel", name: "Old Travel", archived: true };
     const calls = setUp({

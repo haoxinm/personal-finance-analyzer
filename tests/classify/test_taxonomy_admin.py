@@ -132,6 +132,52 @@ def test_restore_and_permanently_delete_unused_custom_rows(session: Session) -> 
     assert session.get(Subcategory, removable.id) is None
 
 
+def test_category_restore_preserves_prior_child_status_and_reassignments(session: Session) -> None:
+    cat = admin.create_category(session, "Temporary", ["Live", "Pending", "Retired"])
+    live = _sub(session, cat.key, "live")
+    pending = _sub(session, cat.key, "pending")
+    retired = _sub(session, cat.key, "retired")
+    target = _sub(session, "others", "uncategorized")
+    pending.status = "pending_approval"
+    admin.archive_subcategory(session, retired.id, reassign_to_id=target.id)
+    txn, _, _ = _seed_usage(session, cat.key, live.key)
+
+    admin.archive_category(
+        session, cat.key, reassign_category="others", reassign_subcategory=target.key
+    )
+    admin.restore_category(session, cat.key)
+
+    assert (live.status, pending.status, retired.status) == (
+        "active",
+        "pending_approval",
+        "archived",
+    )
+    assert live.merged_into is None and pending.merged_into is None
+    assert retired.merged_into == target.id
+    assert txn.subcategory_id == target.id
+
+
+def test_category_restore_skips_clashing_children(session: Session) -> None:
+    cat = admin.create_category(session, "Temporary", ["Live", "Other"])
+    live = _sub(session, cat.key, "live")
+    other = _sub(session, cat.key, "other")
+    # Legacy duplicate labels can have distinct keys.
+    other.label = "LIVE"
+    admin.archive_category(session, cat.key)
+    admin.restore_category(session, cat.key)
+
+    assert live.status == "active"
+    assert other.status == "archived"
+    with pytest.raises(admin.TaxonomyInvalid, match="already exists here"):
+        admin.restore_subcategory(session, other.id)
+
+    admin.update_subcategory(session, live.id, name="Renamed")
+    admin.archive_category(session, cat.key)
+    admin.restore_category(session, cat.key)
+    assert other.status == "archived"
+    assert admin.restore_subcategory(session, other.id).status == "active"
+
+
 def test_permanent_delete_protects_builtin_and_referenced_data(session: Session) -> None:
     with pytest.raises(admin.TaxonomyProtected):
         admin.delete_custom_category(session, "others")

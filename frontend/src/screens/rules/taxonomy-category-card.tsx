@@ -330,13 +330,15 @@ function SubcategoryRow({
             </Button>
           </span>
         ) : null}
-        {archived && subcategory.origin === "user" ? (
+        {archived ? (
           <span className="ml-auto flex gap-2">
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => restoreSubcategory.mutate(subcategory.id, {
+            <Button size="sm" variant="outline" disabled={busy || restoreSubcategory.isPending || category.archived === true} onClick={() => restoreSubcategory.mutate(subcategory.id, {
               onSuccess: () => toast({ title: `Restored "${subcategory.name}"`, variant: "success" }),
               onError: fail(`Could not restore "${subcategory.name}"`),
             })}>Restore</Button>
-            <Button size="sm" variant="destructive" disabled={busy} onClick={() => { setDeleteError(null); setDeleteOpen(true); }}>Delete permanently</Button>
+            {subcategory.origin === "user" ? (
+              <Button size="sm" variant="destructive" disabled={busy} onClick={() => { setDeleteError(null); setDeleteOpen(true); }}>Delete permanently</Button>
+            ) : null}
           </span>
         ) : null}
       </div>
@@ -552,13 +554,15 @@ export function CategoryCard({
             </span>
           </div>
         ) : null}
-        {archived && category.origin === "user" ? (
+        {archived ? (
           <span className="ml-auto flex gap-2">
             <Button size="sm" variant="outline" disabled={restoreCategory.isPending} onClick={() => restoreCategory.mutate(category.key, {
               onSuccess: () => toast({ title: `Restored "${category.name}"`, variant: "success" }),
               onError: (err) => toast({ title: `Could not restore "${category.name}"`, description: taxonomyErrorMessage(err), variant: "destructive" }),
             })}>Restore</Button>
-            <Button size="sm" variant="destructive" disabled={deleteCategory.isPending} onClick={() => { setDeleteError(null); setDeleteOpen(true); }}>Delete permanently</Button>
+            {category.origin === "user" ? (
+              <Button size="sm" variant="destructive" disabled={deleteCategory.isPending} onClick={() => { setDeleteError(null); setDeleteOpen(true); }}>Delete permanently</Button>
+            ) : null}
           </span>
         ) : null}
       </CardHeader>
