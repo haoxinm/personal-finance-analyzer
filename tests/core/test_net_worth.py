@@ -10,12 +10,18 @@ from personal_finance_analyzer.core.net_worth import (
 
 
 def test_categories() -> None:
-    assert BALANCE_CATEGORIES == ("checking", "savings", "investment", "credit_card")
+    assert BALANCE_CATEGORIES == ("checking", "savings", "investment", "retirement", "credit_card")
 
 
 @pytest.mark.parametrize(
     ("category", "expected"),
-    [("checking", 500), ("savings", 500), ("investment", 500), ("credit_card", -500)],
+    [
+        ("checking", 500),
+        ("savings", 500),
+        ("investment", 500),
+        ("retirement", 500),
+        ("credit_card", -500),
+    ],
 )
 def test_signed_balance(category: str, expected: int) -> None:
     assert signed_balance(category, 500) == expected

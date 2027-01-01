@@ -51,7 +51,8 @@ function candidateKey(c: ExtractorCandidate): string {
 }
 
 function candidateLabel(c: ExtractorCandidate): string {
-  const parts = [c.score != null ? `${c.label} (${Math.round(c.score * 100)}% match)` : c.label];
+  const label = c.score != null ? `${c.label} (${Math.round(c.score * 100)}% match)` : c.label;
+  const parts = [c.kind === "parser" && c.parser_id ? `${c.parser_id} · ${label}` : label];
   if (c.recorded) parts.push("recorded");
   if (c.remembered) parts.push("remembered");
   return parts.join(" · ");
@@ -104,6 +105,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const { event: classifyEvent } = useJobProgress(classifyJobId);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   const confirmRef = React.useRef<HTMLDivElement>(null);
+  const optionsRef = React.useRef<HTMLDetailsElement>(null);
 
   const titleId = `reimport-title-${statement.id}`;
   const candidates = candidatesQuery.data;
@@ -115,7 +117,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
   const sameLabel = recordedSpec
     ? `${recordedSpec.name} (v${recordedSpec.version})`
     : statement.parser_id && statement.parser_id !== "llm" && labelFor(statement.parser_id)
-      ? `built-in parser ${labelFor(statement.parser_id)}`
+      ? `${statement.parser_id} · ${labelFor(statement.parser_id)}`
       : extractorDisplayName(statement.parser_id);
   const showLlm = llmConfigured && !recordedIsLlm;
   const noRows = hasNoTransactions(statement);
@@ -132,6 +134,10 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
     selected !== undefined
       ? selected.kind === "llm"
       : selectedKey === "llm" || (selectedKey === "same" && recordedIsLlm && recordedSpec === undefined);
+
+  React.useEffect(() => {
+    if ((usesLlm || suggestFlip || noRows) && optionsRef.current) optionsRef.current.open = true;
+  }, [usesLlm, suggestFlip, noRows]);
 
   // Pages: the saved selection, editable. Sent only when changed.
   const trimmedPages = pageText.trim();
@@ -259,17 +265,17 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
         Re-import {statement.original_name || `statement ${statement.id}`}
       </h4>
       <p className="text-xs text-muted-foreground">
-        Rebuilds this statement&rsquo;s transactions from the saved PDF. Your category edits, notes and corrections
-        to dates, amounts and descriptions are kept unless you choose to discard them. Transactions you added by
-        hand are always kept.
+        Rebuilds this statement&rsquo;s transactions from the saved PDF. Category edits, notes and corrections
+        are restored when they match a rebuilt row unambiguously. Unmatched edits are reported. You can choose to
+        discard edits instead. Transactions you added by hand are always kept.
       </p>
 
       {showForm ? (
         <>
-          <label className="flex max-w-md flex-col gap-1 text-xs font-medium text-muted-foreground">
+          <label className="flex w-full max-w-md min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
             Extractor
             <select
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+              className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground"
               value={selectedKey}
               onChange={(e) => setChoice(e.target.value)}
               disabled={running || candidatesQuery.isPending}
@@ -291,7 +297,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
                       .filter((t) => statement.layout_spec_id != null || t.id !== statement.parser_id)
                       .map((t) => (
                       <option key={t.id} value={`parser:${t.id}`} title={t.id}>
-                        {templateLabel(t)}
+                        {t.id} · {templateLabel(t)}
                       </option>
                     ))}
                   </optgroup>
@@ -307,9 +313,10 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
               )}
             </select>
           </label>
+          <p className="text-xs text-muted-foreground">This extractor choice applies only to this statement. It does not change the issuer’s default.</p>
           {noRows ? (
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              The recorded extractor found no transactions here, so the best other match is preselected.
+              No transactions were found. Choose an extractor and check the selected pages before trying again.
             </p>
           ) : null}
           {usesLlm ? (
@@ -324,76 +331,82 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
             Map a new layout
           </Link>
 
-          <label className="flex max-w-xs flex-col gap-1 text-xs font-medium text-muted-foreground">
-            Pages{statement.page_count ? ` (of ${statement.page_count})` : ""}
-            <input
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-              value={pageText}
-              onChange={(e) => setPageText(e.target.value)}
-              placeholder="e.g. 1-3,5"
-              disabled={running}
-              aria-invalid={pagesInvalid || undefined}
-              aria-describedby={pagesInvalid ? pagesErrorId : undefined}
-            />
-          </label>
-          {pdfMissing ? (
-            <PdfNotFoundNote />
-          ) : pagesQuery.data && pagesQuery.data.length > 0 ? (
-            <PagePicker
-              total={pagesQuery.data.length}
-              pages={pickerPages}
-              selected={pickerSelected}
-              onChange={(next) => setPageText(formatPageRanges(next))}
-              imageUrl={(pageNumber, width) => pageImageUrl(statement.id, pageNumber, width)}
-              renderViewer={(pageNumber, close) => (
-                <StatementPageViewerDialog statementId={statement.id} initialPage={pageNumber} onClose={close} />
-              )}
-              showRangeInput={false}
-              emptyMessage={null}
-              className="max-w-3xl"
-            />
-          ) : null}
-          {pagesInvalid ? (
-            <p id={pagesErrorId} role="alert" className="-mt-2 text-xs text-destructive">
-              Enter page numbers like 1-3,5
-              {statement.page_count ? ` (between 1 and ${statement.page_count})` : ""}.
-            </p>
-          ) : null}
+          {pagesInvalid ? <p role="status" className="text-xs text-destructive">Check the page range in advanced options before starting.</p> : null}
+          <details ref={optionsRef} className="space-y-3">
+            <summary className="cursor-pointer text-xs underline underline-offset-4">
+              Pages and advanced options · {trimmedPages || "all pages"}{flip ? " · signs flipped" : ""}{discard ? " · edits will be discarded" : " · keep matching edits"}
+            </summary>
+            <label className="flex max-w-xs flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Pages{statement.page_count ? ` (of ${statement.page_count})` : ""}
+              <input
+                className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                value={pageText}
+                onChange={(e) => setPageText(e.target.value)}
+                placeholder="e.g. 1-3,5"
+                disabled={running}
+                aria-invalid={pagesInvalid || undefined}
+                aria-describedby={pagesInvalid ? pagesErrorId : undefined}
+              />
+            </label>
+            {pdfMissing ? (
+              <PdfNotFoundNote />
+            ) : pagesQuery.data && pagesQuery.data.length > 0 ? (
+              <PagePicker
+                total={pagesQuery.data.length}
+                pages={pickerPages}
+                selected={pickerSelected}
+                onChange={(next) => setPageText(formatPageRanges(next))}
+                imageUrl={(pageNumber, width) => pageImageUrl(statement.id, pageNumber, width)}
+                renderViewer={(pageNumber, close) => (
+                  <StatementPageViewerDialog statementId={statement.id} initialPage={pageNumber} onClose={close} />
+                )}
+                showRangeInput={false}
+                emptyMessage={null}
+                className="max-w-3xl"
+              />
+            ) : null}
+            {pagesInvalid ? (
+              <p id={pagesErrorId} role="alert" className="-mt-2 text-xs text-destructive">
+                Enter page numbers like 1-3,5
+                {statement.page_count ? ` (between 1 and ${statement.page_count})` : ""}.
+              </p>
+            ) : null}
 
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-primary"
-              checked={flip}
-              onChange={(e) => setFlip(e.target.checked)}
-              disabled={running}
-            />
-            <span>
-              Flip the sign of every amount
-              <span className="block text-xs text-muted-foreground">
-                Use this when charges show as money in (or the other way round) and the totals don&rsquo;t reconcile.
-                Hand-added transactions are not flipped.
-              </span>
-            </span>
-          </label>
-
-          {keptCount > 0 ? (
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
                 className="mt-0.5 h-4 w-4 accent-primary"
-                checked={discard}
-                onChange={(e) => setDiscard(e.target.checked)}
+                checked={flip}
+                onChange={(e) => setFlip(e.target.checked)}
                 disabled={running}
               />
               <span>
-                Discard my edits to this statement&rsquo;s transactions
+                Flip the sign of every amount
                 <span className="block text-xs text-muted-foreground">
-                  Use this when the edits were made on top of a bad reading.
+                  Use this when charges show as money in (or the other way round) and the totals don&rsquo;t reconcile.
+                  Hand-added transactions are not flipped.
                 </span>
               </span>
             </label>
-          ) : null}
+
+            {keptCount > 0 ? (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                  checked={discard}
+                  onChange={(e) => setDiscard(e.target.checked)}
+                  disabled={running}
+                />
+                <span>
+                  Discard my edits to this statement&rsquo;s transactions
+                  <span className="block text-xs text-muted-foreground">
+                    Use this when the edits were made on top of a bad reading.
+                  </span>
+                </span>
+              </label>
+            ) : null}
+          </details>
         </>
       ) : null}
 
@@ -459,7 +472,11 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
           ))}
           {result?.classify_job_id ? (
             <p className="text-xs text-muted-foreground" aria-live="polite">
-              {classifying ? "New rows are being categorized in the background." : "New rows have been categorized."}
+              {classifying
+                ? "New rows are being categorized in the background."
+                : classifyEvent?.status === "error"
+                  ? "Categorization failed. Check the new transactions and categorize them in Review."
+                  : "New rows have been categorized."}
             </p>
           ) : null}
         </div>
@@ -467,7 +484,7 @@ export function ReimportPanel({ statement, specs, llmConfigured, onClose, sugges
 
       <div className="flex flex-wrap items-center gap-2">
         {showForm ? (
-          <Button size="sm" onClick={() => start()} disabled={running || pagesInvalid} aria-busy={running}>
+          <Button size="sm" onClick={() => start()} disabled={running || pagesInvalid || candidatesQuery.isPending} aria-busy={running || candidatesQuery.isPending}>
             {running ? <Spinner /> : null}
             Start re-import
           </Button>

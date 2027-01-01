@@ -147,8 +147,8 @@ $100 billion or more with a message, matching the API's limit.
   (the investment return stands in for them), so a household living mainly on investment income
   gets a low or empty income default; type the figure you want. Income is also only what your
   imported forms show, e.g. no pensions or Social Security unless they appear as income lines.
-- **Net worth is only what you track**: balance entries cover checking, savings, investment and
-  credit-card accounts. Property, loans and anything else are not included unless you enter it as
+- **Net worth is only what you track**: balance entries cover checking, savings, investment,
+  retirement and credit-card accounts. Property, loans and anything else are not included unless you enter it as
   a manual year (a manual value is a single total).
 - **Spending is only what you import**, so cash spending and accounts without statements are
   missing, and a partial year is scaled up linearly.

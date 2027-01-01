@@ -270,26 +270,97 @@ def derive_learned_terms(text: str) -> list[str]:
     return list(unique.values())
 
 
-def learn_from_text(session: Session, issuer: Issuer, text: str) -> list[str]:
+def learn_from_text(
+    session: Session,
+    issuer: Issuer,
+    text: str,
+    *,
+    previously_detected_issuer_id: int | None = None,
+) -> list[str]:
     """Teach ``issuer`` the distinctive identifiers in ``text`` (a statement the user assigned to
     it by hand). Skips an identifier another issuer already claims, never exceeds
-    `MAX_LEARNED_TERMS`, never touches the user's own `match_terms`. Returns the newly added
-    terms; does not commit."""
+    `MAX_LEARNED_TERMS`, never touches the user's own `match_terms`. For an explicit correction,
+    `previously_detected_issuer_id` lets a learned-only term from that issuer transfer when it is
+    present in this statement and the corrected issuer already claims or successfully learns it;
+    manual names and match terms remain protected, and a full target list leaves the source term
+    in place. Returns newly added terms; does not commit."""
     existing = issuer_learned_terms(issuer)
-    known = {_normalize(t)[1] for t in [*existing, issuer.name, *_json_list(issuer.match_terms)]}
+    target_manual = {issuer.name, *_json_list(issuer.match_terms)}
+    known = {_normalize(t)[1] for t in [*existing, *target_manual]}
+    candidates = derive_learned_terms(text)
+    previous = (
+        session.get(Issuer, previously_detected_issuer_id)
+        if previously_detected_issuer_id is not None and previously_detected_issuer_id != issuer.id
+        else None
+    )
     claimed: set[str] = set()
     for other in session.execute(select(Issuer).where(Issuer.id != issuer.id)).scalars():
         claimed.update(
             _normalize(t)[1]
-            for t in [other.name, *_json_list(other.match_terms), *issuer_learned_terms(other)]
+            for t in [
+                other.name,
+                *_json_list(other.match_terms),
+                *(
+                    []
+                    if previous is not None and other.id == previous.id
+                    else issuer_learned_terms(other)
+                ),
+            ]
         )
     added = [
-        t
-        for t in derive_learned_terms(text)
-        if _normalize(t)[1] not in known and _normalize(t)[1] not in claimed
+        t for t in candidates if _normalize(t)[1] not in known and _normalize(t)[1] not in claimed
     ]
     room = MAX_LEARNED_TERMS - len(existing)
     added = added[: max(room, 0)]
     if added:
         issuer.learned_terms = json.dumps([*existing, *added])
+
+    # A manual correction can repair a term learned by the issuer detection just overruled. Move
+    # only identifiers visible in this statement, and only learned-only ownership: names and
+    # explicit match_terms are user-maintained and remain untouched. Transfer only when the target
+    # already owns the term or actually acquired it; a full learned-term list must not erase the
+    # old owner's only copy of a useful identifier.
+    if previous is not None:
+        transferable = known | {_normalize(t)[1] for t in added}
+        candidates_norm = {_normalize(t)[1] for t in candidates}
+        protected = {_normalize(t)[1] for t in [previous.name, *_json_list(previous.match_terms)]}
+        previous_terms = issuer_learned_terms(previous)
+        remaining = [
+            term
+            for term in previous_terms
+            if not (
+                _normalize(term)[1] in candidates_norm
+                and _normalize(term)[1] in transferable
+                and _normalize(term)[1] not in protected
+            )
+        ]
+        if remaining != previous_terms:
+            previous.learned_terms = json.dumps(remaining)
     return added
+
+
+def learn_from_text_with_change(
+    session: Session,
+    issuer: Issuer,
+    text: str,
+    *,
+    previously_detected_issuer_id: int | None = None,
+) -> tuple[list[str], bool]:
+    """Learn from an explicit correction and report additions or a learned-term transfer."""
+    before = issuer.learned_terms
+    previous = (
+        session.get(Issuer, previously_detected_issuer_id)
+        if previously_detected_issuer_id is not None
+        else None
+    )
+    previous_before = previous.learned_terms if previous is not None else None
+    added = learn_from_text(
+        session,
+        issuer,
+        text,
+        previously_detected_issuer_id=previously_detected_issuer_id,
+    )
+    changed = issuer.learned_terms != before or (
+        previous is not None and previous.learned_terms != previous_before
+    )
+    return added, changed

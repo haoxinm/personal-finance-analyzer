@@ -17,6 +17,7 @@ resolved against the statement period via `layout.infer_year`; `transaction_date
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from personal_finance_analyzer.core.errors import ParserError
@@ -35,7 +36,14 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
-from personal_finance_analyzer.ingest.table_engine import statement_date_only_period
+from personal_finance_analyzer.ingest.table_engine import (
+    TableScan,
+    classify_section,
+    is_activity_end,
+    is_activity_footer,
+    scan_document,
+    statement_date_only_period,
+)
 
 #: Distinctive column phrase (§2c): present only in this layout's ACCOUNT ACTIVITY header.
 _MERCHANT_COLUMN_PHRASE = "Merchant Name or Transaction Description"
@@ -101,7 +109,7 @@ class LayoutBCreditParser:
     """`StatementParser` for Layout B (§2c) — dual-table, capitalized credit-card statement."""
 
     id = "layout_b_credit"
-    version = "1.0.0"
+    version = "1.1.0"
     account_type = "credit"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -114,12 +122,27 @@ class LayoutBCreditParser:
                     # No printed period block but a Statement Date footer: an activity page
                     # without its summary, which `layout_h_credit` reads.
                     return 0.3
-                return 0.95
+                return 0.95 if self.can_read_activity(doc, scan_document(doc)) else 0.3
             if has_activity or has_column:
                 return 0.3
             return 0.0
         except Exception:  # pragma: no cover - detect() must never raise (§3.1)
             return 0.0
+
+    def can_read_activity(self, doc: ExtractedDoc, scan: TableScan) -> bool:
+        """Whether the layout B row reader covers the rows recognized by the shared engine."""
+        expected = Counter(
+            (r.posted.month, r.posted.day, r.amount_minor, r.section.upper() if r.section else None)
+            for r in scan.rows
+        )
+        if not expected:
+            return True
+        actual: Counter[tuple[int, int, int, str | None]] = Counter()
+        for pending in self._walk_rows(doc):
+            d = parse_date(pending.posted_date_text, _ROW_DATE_FORMATS)
+            assert d is not None
+            actual[d.month, d.day, pending.amount_minor, pending.section] += 1
+        return expected <= actual
 
     def parse(self, doc: ExtractedDoc) -> ParsedStatement:
         summary = extract_period_and_balances(doc)
@@ -178,8 +201,10 @@ class LayoutBCreditParser:
         in_activity = False
         section: str | None = None
         current: _Pending | None = None
+        amount_left: float | None = None
 
         for page in doc.pages:
+            row_count_before_page = len(pendings)
             rows: tuple[Row, ...] = cluster_rows(page.words)
             for row in rows:
                 text = row.text.strip()
@@ -200,19 +225,37 @@ class LayoutBCreditParser:
                 if not in_activity:
                     continue
 
+                if is_activity_end(text, after_data=len(pendings) > row_count_before_page):
+                    current = None
+                    if is_activity_footer(text):
+                        break
+                    section = None
+                    in_activity = False
+                    continue
+
                 if _ACTIVITY_HEADER_RE.search(text):
+                    amount_left = next(
+                        (w.x0 for w in row.words if w.text.lower().lstrip("$") == "amount"), None
+                    )
                     continue  # the column-header row itself
 
                 if upper in _KNOWN_SECTIONS:
                     section = upper
                     current = None
                     continue
+                if classify_section(text) is not None:
+                    section = None
+                    current = None
+                    continue
 
                 tokens = _is_data_row(text)
                 if tokens is not None:
+                    current = None
                     if section is None:
                         # A data-shaped row before any section heading is not this layout's
                         # table; ignore rather than mis-attribute a section.
+                        continue
+                    if amount_left is not None and row.words[-1].x1 < amount_left:
                         continue
                     money = parse_money(tokens[-1])
                     if money is None:

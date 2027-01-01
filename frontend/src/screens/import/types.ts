@@ -28,7 +28,7 @@ export type ImportItemStatus =
 export interface ImportItem {
   clientId: string;
   fileName: string;
-  userId: number;
+  userId: number | null;
   status: ImportItemStatus;
 
   statementId?: number;

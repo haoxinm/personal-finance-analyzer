@@ -431,11 +431,11 @@ describe("re-proposing pending items (remember reaches the batch)", () => {
   const pending = (clientId: string, overrides: Partial<ImportItem> = {}) =>
     makeItem({ clientId, statementId: Number(clientId.slice(1)), statement: makeStatement(), ...overrides });
 
-  it("an untouched peer adopts the new proposal and keeps its pages, remember flag and failure", () => {
+  it("a legacy reopened retry keeps its alternative when a refresh races the failure", () => {
     const { result } = setup([
       pending("c2", {
         issuerId: null,
-        extractorChoice: null,
+        extractorChoice: { kind: "parser", parserId: "layout_b_credit" },
         selectedPages: [2, 3],
         remember: false,
         failure: { detail: "boom", llm: false, previous: true },
@@ -451,13 +451,37 @@ describe("re-proposing pending items (remember reaches the batch)", () => {
       }),
     );
     const item = result.current.items[0]!;
+    expect(item.issuerId).toBeNull();
+    expect(item.extractorChoice).toEqual({ kind: "parser", parserId: "layout_b_credit" });
+    expect(item.proposal?.parser_id).toBeNull();
+    expect(item.selectedPages).toEqual([2, 3]);
+    expect(item.remember).toBe(false);
+    expect(item.failure).toEqual({ detail: "boom", llm: false, previous: true });
+    expect(item.suggestedChoice?.proposal).toEqual(remembered);
+  });
+
+  it("refreshes an untouched failed peer after an issuer correction", () => {
+    const { result } = setup([pending("c2", {
+      issuerId: null,
+      extractorChoice: { kind: "parser", parserId: "layout_b_credit" },
+      statement: makeStatement({ status: "error", error_detail: "failed" }),
+      failure: { detail: "failed", llm: false, previous: true },
+    })]);
+    act(() => result.current.dispatch({ type: "proposal_refreshed", clientId: "c2", statement: makeStatement({ id: 2, status: "error" }), proposal: remembered }));
+    expect(result.current.items[0]!.issuerId).toBe(3);
+    expect(result.current.items[0]!.extractorChoice).toEqual({ kind: "spec", layoutSpecId: 9 });
+    expect(result.current.items[0]!.failure).toBeDefined();
+  });
+
+  it("an untouched peer without a failure adopts a refreshed proposal", () => {
+    const { result } = setup([pending("c2", { issuerId: null, extractorChoice: null, selectedPages: [2, 3], remember: false })]);
+    act(() => result.current.dispatch({ type: "proposal_refreshed", clientId: "c2", statement: makeStatement({ id: 2 }), proposal: remembered }));
+    const item = result.current.items[0]!;
     expect(item.issuerId).toBe(3);
     expect(item.extractorChoice).toEqual({ kind: "spec", layoutSpecId: 9 });
     expect(item.proposal).toEqual(remembered);
     expect(item.selectedPages).toEqual([2, 3]);
     expect(item.remember).toBe(false);
-    expect(item.failure).toEqual({ detail: "boom", llm: false, previous: true });
-    expect(item.suggestedChoice).toBeUndefined();
   });
 
   it("a touched peer keeps its choice and only gets a suggestion, which 'Use it' applies", () => {
@@ -513,14 +537,16 @@ describe("re-proposing pending items (remember reaches the batch)", () => {
     expect(result.current.items[0]!.choiceTouched).toBe(true);
   });
 
-  it("pendingPeers picks other awaiting items of the same issuer or with none", () => {
+  it("pendingPeers includes other awaiting items even if their issuer was misidentified", () => {
     const items = [
       pending("c1"),
       pending("c2"),
       pending("c3", { issuerId: null }),
       pending("c4", { issuerId: 8 }),
       pending("c5", { status: "extracting" }),
+      pending("c6", { failure: { detail: "failed", llm: false, previous: true } }),
     ];
-    expect(pendingPeers(items, "c1", 3).map((i) => i.clientId)).toEqual(["c2", "c3"]);
+    expect(pendingPeers(items, "c1", 3, true).map((i) => i.clientId)).toEqual(["c2", "c3", "c4", "c6"]);
+    expect(pendingPeers(items, "c1", 3).map((i) => i.clientId)).toEqual(["c2", "c3", "c6"]);
   });
 });

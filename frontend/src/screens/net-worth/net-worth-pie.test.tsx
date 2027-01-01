@@ -10,7 +10,7 @@ describe("NetWorthPie", () => {
   it("renders the pie with a legend of debit categories only", () => {
     render(<NetWorthPie snapshot={SNAPSHOT} currency="USD" />);
     expect(screen.getByTestId("net-worth-pie")).toBeInTheDocument();
-    expect(screen.getByRole("img")).toHaveAccessibleName(/Checking 12%.*Savings 29%.*Investment 59%/);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/Checking 6%.*Savings 16%.*Investment 31%.*Retirement 47%/);
     expect(screen.getByText("Investment")).toBeInTheDocument();
     expect(screen.queryByText("Credit card")).not.toBeInTheDocument();
   });

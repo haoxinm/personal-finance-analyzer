@@ -66,7 +66,9 @@ counterpart except the layout mapper and the forecast.
   that was read but yielded **no transactions** is flagged as needing attention (also in the folder
   scan's problem list) instead of counted as imported, and a re-import that would leave a statement
   with no rows is refused unless you confirm it. The re-import offers every extractor that fits the
-  PDF, scored, and the pages to read. If a statement was filed under the wrong person, *change
+  PDF, scored. Choose **Re-import with parser…** to pick a template by ID using the saved pages.
+  You can expand page selection and other options. This choice applies only to that statement.
+  If a statement was filed under the wrong person, *change
   person* moves it and its rows to that person's matching account; *change bank* moves it to the
   same person's account under another issuer.
 - **Add a missed transaction, exclude a bogus one.** A transaction can be **added by hand** to an
@@ -102,10 +104,10 @@ counterpart except the layout mapper and the forecast.
 
 ### Net worth
 
-- **Track net worth** by entering monthly balances for checking, savings, investment and
-  credit-card accounts (several per category): a breakdown table, a pie of where your assets are
-  held, and trend lines per category and per account. A month with no entry carries the last
-  balance forward.
+- **Track net worth** with monthly balances for checking, savings, investments, retirement accounts
+  such as a 401(k) or IRA, and credit cards. The summary shows assets and net worth with retirement
+  included and excluded. It lists each retirement account separately. Balances carry forward into
+  months with no entry. Closed zero-balance accounts are not flagged as stale.
 - **Forecast** net worth to a year you choose from your balances, tax forms and spending, with
   adjustable income growth, tax rate, spending growth, investment return, inflation, retirement and
   one-off events; built-in and saved presets; nominal or starting-year dollars. A deterministic
@@ -602,7 +604,7 @@ is separate, user-editable data):
 | **E** — `layout_e_credit` | Sectioned, dual-date, reference/account columns, header stacked over two lines | Credit card |
 | **F** — `layout_f_credit` | Sale/post-date stacked header, per-holder and promo sub-headings, rewards sidebar, year from the year-to-date heading | Credit card |
 | **G** — `layout_g_credit` | Per-holder sections with the header repeated under each, month-name dates | Credit card |
-| **H** — `layout_h_credit` | Activity page without a summary block, one date, period from the statement-date footer, OCR-tolerant | Credit card |
+| **H** — `layout_h_credit` | One activity date, OCR-tolerant amounts, period from the summary or statement-date footer | Credit card |
 | **I** — `layout_i_credit` | Category column, `MM/DD/YY` dates, `$ 200.00` amounts, wrapped reference lines | Credit card |
 
 Layouts E–I are the **seed templates** that ship with the app. Every template has a descriptive

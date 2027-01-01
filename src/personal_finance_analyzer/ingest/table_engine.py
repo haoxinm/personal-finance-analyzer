@@ -44,6 +44,7 @@ from personal_finance_analyzer.ingest.layout import (
     infer_year,
     parse_date,
     parse_money,
+    signed_debit_credit,
 )
 
 # --------------------------------------------------------------------------------------------
@@ -53,7 +54,8 @@ from personal_finance_analyzer.ingest.layout import (
 #: A printed amount: cents are always present, so a bare reference or account number
 #: (``5172``, ``916873930``) is never mistaken for money.
 _MONEY_TOKEN_RE = re.compile(
-    r"^[-(]?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?-?(?:CR)?$|^[-(]?\$?\d+\.\d{2}\)?-?$"
+    r"^\(?(?:[-\u2212]\$?|\$[-\u2212]?)?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\)?[-\u2212]?(?:CR)?$",
+    re.I,
 )
 _NUMERIC_DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}(?:/\d{2,4})?$")
 #: Numeric (slash) date formats read by default: US order, as the seed layouts print them.
@@ -108,13 +110,13 @@ def _gap(a: Word, b: Word) -> float:
 
 
 def _joinable(a: Word, b: Word) -> bool:
-    at, bt = a.text, b.text
+    at, bt = a.text.replace("\u2212", "-"), b.text.replace("\u2212", "-")
     gap = _gap(a, b)
     if gap > _CURRENCY_JOIN_GAP or gap < -1.0:
         return False
-    if at == "$" and re.match(r"^-\d[\d,]*\.\d{2}$", bt):
-        return True  # ``$ -12.12``: the sign printed after the dollar sign
-    if at in ("$", "-$", "($", "-") and re.match(r"^\$?\d[\d,]*(?:\.\d{1,2})?\)?$", bt):
+    if (at, bt) in {("$", "-"), ("-", "$"), ("(", "$")}:
+        return True
+    if at in ("$", "-$", "$-", "($", "-") and re.match(r"^[-$]?\d[\d,]*(?:\.\d{1,2})?\)?$", bt):
         return at != "-" or is_money_token(bt) or bt.startswith("$")
     if gap > _JOIN_GAP:
         return False
@@ -123,6 +125,8 @@ def _joinable(a: Word, b: Word) -> bool:
     if _MONEY_DOT_RE.match(at) and re.match(r"^\d{1,2}\)?-?$", bt):
         return True
     if _MONEY_LEFT_RE.match(at) and re.match(r"^,\d{3}(?:\.\d{1,2})?$", bt):
+        return True
+    if is_money_token(at) and (bt.upper() == "CR" or (bt == ")" and at.startswith("("))):
         return True
     if _DATE_LEFT_RE.match(at) and re.match(r"^/\d{1,2}(?:/\d{2,4})?$", bt):
         return True
@@ -150,8 +154,8 @@ def repair_words(words: Sequence[Word]) -> tuple[Word, ...]:
             if abs(nxt.top - cur.top) > 2.0 or not _joinable(cur, nxt):
                 break
             joined = cur.text + nxt.text
-            if cur.text == "$" and nxt.text.startswith("-"):
-                joined = "-$" + nxt.text[1:]  # ``$ -12.12`` -> ``-$12.12``
+            if joined.startswith(("$-", "$\u2212")):
+                joined = "-$" + joined[2:]  # ``$ -12.12`` -> ``-$12.12``
             cur = Word(
                 text=joined,
                 x0=cur.x0,
@@ -338,13 +342,11 @@ def _best_stack(rows: Sequence[Row], i: int) -> tuple[int, int, tuple[HeaderColu
             break
         if h > 1 and not _stacked(rows[i + h - 2], rows[i + h - 1]):
             break
-        for tight in (False, True):  # the tight split only when the usual one finds no header
+        for tight in (False, True):
             columns = _stack_columns(rows[i : i + h], tight=tight)
             score = _header_score(columns)
-            if score >= 0:
-                if best is None or score > best[0]:
-                    best = (score, h, columns)
-                break
+            if score >= 0 and (best is None or score > best[0]):
+                best = (score, h, columns)
     return best
 
 
@@ -376,9 +378,13 @@ def find_headers(rows: Sequence[Row], *, page_number: int = 1) -> list[TableHead
 
 _HOLDER_PREFIX_RE = re.compile(r"^[^:]{1,60}#\d{3,6}:\s*(?P<rest>.+)$")
 _HOLDER_MASK_RE = re.compile(r"#(\d{4}):")
+_YEAR_TO_DATE = r"(?:year[\s\u2010-\u2015-]+to[\s\u2010-\u2015-]+date|YTD)"
+_STATEMENT_DATE_LABEL = r"statement\s+(?:closing\s+)?date"
+_FOOTER_RE = re.compile(rf"^(?P<page>page\s+\d+\s+of\s+\d+\s+)?{_STATEMENT_DATE_LABEL}\b", re.I)
 _END_MARKER_RE = re.compile(
-    r"interest charge calculation|^interest charges$|totals? year[- ]to[- ]date|"
-    r"year[- ]to[- ]date totals|^account messages|^important\b|^\d{4} totals",
+    rf"^(?:\d{{4}}\s+)?(?:totals?\s+)?{_YEAR_TO_DATE}\b|^\d{{4}} totals\b|"
+    r"^(?:total\s+)?(?:fees|interest)\s+charged\s+in\s*(?:19|20)\d{2}\b|"
+    r"^interest charge calculation\b|^interest charges\s*:?$|^account messages\b|^important\b",
     re.I,
 )
 _TOTAL_LINE_RE = re.compile(r"^total\b.*\bfor this period\b", re.I)
@@ -391,6 +397,17 @@ SECTION_PURCHASE = "purchase"
 SECTION_FEE = "fee"
 SECTION_INTEREST = "interest"
 SECTION_OTHER = "other"
+
+
+def is_activity_footer(text: str, *, after_data: bool = True) -> bool:
+    """Identify numbered footers or statement dates printed below transaction activity."""
+    match = _FOOTER_RE.match(text)
+    return match is not None and (after_data or match.group("page") is not None)
+
+
+def is_activity_end(text: str, *, after_data: bool = True) -> bool:
+    """Recognize an adjacent summary, rate table or footer that ends transaction activity."""
+    return _END_MARKER_RE.match(text) is not None or is_activity_footer(text, after_data=after_data)
 
 
 def classify_section(text: str) -> tuple[str, str, bool] | None:
@@ -470,13 +487,17 @@ class TableScan:
 
 
 def _take_dates(
-    words: Sequence[Word], date_formats: Sequence[str] = DEFAULT_DATE_FORMATS
+    words: Sequence[Word],
+    date_formats: Sequence[str] = DEFAULT_DATE_FORMATS,
+    *,
+    x_limit: float = float("inf"),
+    max_dates: int = 2,
 ) -> tuple[list[tuple[PartialDate, float]], int, bool]:
     """Consume up to two leading date tokens: ``(dates with their x0, words used, month_name)``."""
     out: list[tuple[PartialDate, float]] = []
     i = 0
     month_name = False
-    while i < len(words) and len(out) < 2:
+    while i < len(words) and len(out) < max_dates and words[i].x0 < x_limit:
         w = words[i].text
         if _NUMERIC_DATE_RE.match(w):
             partial = parse_date(w, date_formats)
@@ -542,21 +563,23 @@ def _drop_category_sidebar(
 
 
 def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = None) -> TableScan:
-    """Scan every page for header-anchored tables and read their rows. Never raises on content;
-    a document with no recognisable header simply yields an empty scan. `date_formats` are the
-    configured date-format hints (default: US month/day order)."""
+    """Scan every page for header-anchored tables and read their rows.
+
+    A document with no recognizable header yields an empty scan. Date format hints default to
+    US month/day order. Raises `ParserError` when both debit and credit are nonzero on a row.
+    """
     scan = TableScan(date_formats=engine_date_formats(date_formats))
-    active: TableHeader | None = None
+    state = _PageState(None)
     for page in doc.pages:
         words = repair_words(page.words)
         rows = _cluster(words)
         headers = find_headers(rows, page_number=page.page_number)
-        if headers:
+        header = headers[0] if headers else state.header
+        if header is not None:
             # A trailing category column holds left-aligned text that may run past its label
             # (``Payments and Credits``), so it is bounded by gaps rather than a fixed width; any
             # other table is cut just past its last header label to drop a sidebar.
-            header = headers[0]
-            top = rows[header.first_row].top - 1.0
+            top = rows[header.first_row].top - 1.0 if headers else 0.0
             if header.columns[-1].role == "category":
                 words = _drop_category_sidebar(rows, header, top)
             else:
@@ -566,23 +589,25 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
             headers = find_headers(rows, page_number=page.page_number)
         scan.headers.extend(headers)
         starts = {h.first_row: h for h in headers}
+        last_header_start = headers[-1].first_row if headers else -1
+        row_count_before_page = len(scan.rows)
         skip_until = -1
-        in_table = active is not None
-        if headers:
-            in_table = False
-        state = _PageState(active)
+        in_table = state.header is not None and not headers
+        state.reset_continuity()
         for idx, row in enumerate(rows):
             if idx <= skip_until:
                 continue
             if idx in starts:
                 state.header = starts[idx]
-                active = state.header
                 skip_until = state.header.last_row
                 in_table = True
                 state.reset_continuity()
                 continue
             if not in_table or state.header is None:
-                # A heading printed above the (first) column header still names its section.
+                # A heading above a column header can name its section. Text below the table
+                # cannot set the section of a headerless continuation page.
+                if idx >= last_header_start:
+                    continue
                 heading = (
                     classify_section(row.text)
                     if not _take_dates(row.words, scan.date_formats)[0]
@@ -593,8 +618,11 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
                     scan.section_headings.append(heading[0])
                     scan.holder_heading_count += int(heading[2])
                 continue
-            if not _handle_row(row, state, scan):
+            if not _handle_row(row, state, scan, after_data=len(scan.rows) > row_count_before_page):
                 in_table = False
+                if not is_activity_footer(row.text):
+                    state.header = None
+                    state.section = state.section_kind = None
     return scan
 
 
@@ -612,14 +640,14 @@ class _PageState:
         self.orphan_amount = None
 
 
-def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
+def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: bool) -> bool:
     """Process one row beneath a header. Returns False when the table has ended."""
     header = state.header
     assert header is not None
     text = row.text.strip()
     if not text:
         return True
-    if _END_MARKER_RE.search(text):
+    if is_activity_end(text, after_data=after_data):
         state.reset_continuity()
         return False
 
@@ -638,7 +666,13 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
         state.reset_continuity()
         return True
 
-    dates, used, month_name = _take_dates(row.words, scan.date_formats)
+    date_cols = [c for c in header.columns if c.role in _DATE_ROLES]
+    next_col = next((c for c in header.columns if c.x0 > date_cols[-1].x0), None)
+    # The date cell can be right-aligned even if its header label is left-aligned.
+    date_limit = next_col.x0 - 3.0 if next_col else float("inf")
+    dates, used, month_name = _take_dates(
+        row.words, scan.date_formats, x_limit=date_limit, max_dates=min(len(date_cols), 2)
+    )
     section = classify_section(text) if not dates else None
     if section is not None:
         label, kind, holder = section
@@ -658,15 +692,26 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
             state.prev = txn
             state.prev_bottom = row.bottom
             return True
+        state.reset_continuity()
+        return True
 
     # Not a transaction. A wrapped description / FX line directly under one is folded in.
     only_money = len(row.words) == 1 and is_money_token(row.words[0].text)
     if only_money:
         value = _money_value(row.words[0].text)
+        state.prev = None
         state.orphan_amount = None if value is None else (-value[0] if value[1] else value[0])
         return True
     prev = state.prev
-    first_x = min((c.x0 for c in header.columns if c.role in _DATE_ROLES), default=header.x_min)
+    first_x = date_cols[0].x0
+    continuation_limit = min(
+        (
+            c.x0 - 3.0
+            for c in header.columns
+            if c.role in {"reference", "account", "category", *_MONEY_ROLES}
+        ),
+        default=float("inf"),
+    )
     if (
         prev is not None
         and row.words
@@ -679,8 +724,11 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan) -> bool:
             if money is not None:
                 rate = fx.group("rate")
                 prev.fx = (money[0], fx.group("currency"), float(rate) if rate else None)
-        elif _POINTER_LINE_RE.match(text) is None:
+        elif row.words[-1].x0 < continuation_limit and _POINTER_LINE_RE.match(text) is None:
             prev.description = f"{prev.description} {text}".strip()
+        elif row.words[-1].x0 >= continuation_limit:
+            state.reset_continuity()
+            return True
         state.prev_bottom = row.bottom
         return True
     state.reset_continuity()
@@ -711,14 +759,14 @@ def _read_data_row(
     cols = header.columns
     desc_idx = next((i for i, c in enumerate(cols) if c.role == "description"), None)
     for word in rest:
-        if is_money_token(word.text):
+        idx = max((i for i, c in enumerate(cols) if word.x0 >= c.x0 - 3.0), default=0)
+        if cols[idx].role != "category" and is_money_token(word.text):
             col, dist = _nearest_money_col(word, money_cols)
             if dist <= 60.0 and col.role is not None:
                 value = _money_value(word.text)
                 if value is not None:
                     amounts[col.role] = value
                     continue
-        idx = max((i for i, c in enumerate(cols) if word.x0 >= c.x0 - 3.0), default=0)
         # The description band runs from the end of the date column(s) to the next column, not
         # from the header label's own x0 (labels are often centred or offset from the text).
         if desc_idx is not None and idx < desc_idx and cols[idx].role in _DATE_ROLES:
@@ -772,12 +820,9 @@ def _row_amount(amounts: dict[str, tuple[int, bool]], scan: TableScan) -> int | 
     if "debit" in amounts or "credit" in amounts:
         scan.has_debit_credit = True
         debit, credit = amounts.get("debit"), amounts.get("credit")
-        if debit is not None and credit is not None:
-            raise ParserError("row has a value in both the debit and credit columns")
-        if debit is not None:
-            return debit[0]
-        assert credit is not None
-        return -credit[0]
+        return signed_debit_credit(
+            debit[0] if debit is not None else None, credit[0] if credit is not None else None
+        )
     amount = amounts.get("amount")
     if amount is None:
         return None
@@ -824,13 +869,15 @@ _MONTH_RANGE_RE = re.compile(
     r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})\s*(?:-|\u2013|to|through)\s*([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b"
 )
 _STATEMENT_DATE_RE = re.compile(
-    r"Statement\s+(?:Closing\s+)?Date:?\s*(\d{1,2}/\d{1,2}/\d{2,4})", re.I
+    rf"{_STATEMENT_DATE_LABEL}:?\s*(\d{{1,2}}/\d{{1,2}}/\d{{2,4}})", re.I
 )
 _CYCLE_DAYS_RE = re.compile(
     r"\b(\d{1,3})\s+Days\s+in\s+(?:the\s+)?Billing\s+(?:Period|Cycle)", re.I
 )
 _YEAR_HINT_RE = re.compile(
-    r"\b((?:19|20)\d{2})\s+totals\s+year[- ]to[- ]date|\bcharged\s+in\s*((?:19|20)\d{2})\b", re.I
+    rf"\b((?:19|20)\d{{2}})\s+(?:totals?\s+)?{_YEAR_TO_DATE}\b|"
+    r"\bcharged\s+in\s*((?:19|20)\d{2})\b",
+    re.I,
 )
 _MASK_RE = re.compile(r"\bending\s*(?:in)?\s*(\d{4})\b", re.I)
 

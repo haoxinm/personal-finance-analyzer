@@ -115,6 +115,27 @@ describe("ImportScreen", () => {
     expect(imported.compareDocumentPosition(folder) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("resumes a failed statement from its saved PDF for an explicit parser choice", async () => {
+    const failed = { ...STATEMENT_AWAITING, original_name: "sample.pdf", status: "error", error_detail: "Could not parse", has_pdf: true };
+    const proposal = { issuer_id: 3, parser_id: "layout_a_credit", layout_spec_id: null, confidence: 0.9, remembered: false };
+    const fetchMock = vi.fn<typeof fetch>((input) => {
+      const { url, method } = describeRequest(input);
+      if (url.includes("/api/users")) return Promise.resolve(jsonResponse([USER]));
+      if (url.includes("/api/settings")) return Promise.resolve(jsonResponse({ llm: { mode: "none" } }));
+      if (url.includes("/api/issuers")) return Promise.resolve(jsonResponse([{ ...ISSUER, name: "Example Credit", slug: "example", match_terms: ["example"] }]));
+      if (url.includes("/api/statements/7/propose") && method === "POST")
+        return Promise.resolve(jsonResponse({ statement: { ...failed, status: "awaiting_extractor" }, proposal, duplicate: false }));
+      if (url.includes("/api/statements") && method === "GET") return Promise.resolve(jsonResponse([failed]));
+      return Promise.resolve(jsonResponse([]));
+    });
+    await renderScreen(fetchMock);
+    await userEvent.click(await screen.findByRole("button", { name: "Finish import of sample.pdf" }));
+    expect(await screen.findByText(/Choose an issuer and extractor below/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => describeRequest(input).url.includes("/api/statements/7/propose"))).toBe(true);
+    expect(fetchMock.mock.calls.some(([input]) => describeRequest(input).url.includes("/extract"))).toBe(false);
+  });
+
   it.each([
     ["#imported-statements", "imported-statements-title"],
     ["#folder-imports", "folder-imports-title"],

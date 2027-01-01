@@ -177,6 +177,7 @@ def test_a_stuck_dismissal_lapses_when_a_new_attempt_fails_the_same_way(
     client: TestClient, session: Session
 ) -> None:
     from personal_finance_analyzer.ingest import pipeline
+    from personal_finance_analyzer.ingest.parsers.generic_table import generic_table
 
     sid = _flagged(session, [])
     statement = session.get(Statement, sid)
@@ -188,7 +189,7 @@ def test_a_stuck_dismissal_lapses_when_a_new_attempt_fails_the_same_way(
     assert client.get(f"/api/statements/{sid}").json()["stuck_dismissed"] is True
     # The same message again, recorded by a new attempt, shows the statement again.
     session.refresh(statement)
-    pipeline._mark_failed(session, statement, "error", "boom")
+    pipeline._mark_failed(session, statement, "error", "boom", generic_table, None)
     assert client.get(f"/api/statements/{sid}").json()["stuck_dismissed"] is False
 
 

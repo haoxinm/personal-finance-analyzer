@@ -413,7 +413,12 @@ def test_spec_parser_debit_credit_pair_with_balance_column_is_expressible() -> N
 
     add(
         _row(
-            top, posted_date="01/05", description="Grocery Store", debit="45.67", balance="1000.00"
+            top,
+            posted_date="01/05",
+            description="Grocery Store",
+            debit="45.67",
+            credit="0.00",
+            balance="1000.00",
         )
     )
     add(
@@ -421,10 +426,12 @@ def test_spec_parser_debit_credit_pair_with_balance_column_is_expressible() -> N
             top,
             posted_date="01/10",
             description="Payroll Deposit",
+            debit="0.00",
             credit="2500.00",
             balance="3454.33",
         )
     )
+    add(_row(top, posted_date="01/12", description="No activity", debit="0.00", credit="0.00"))
     doc = _doc(_PERIOD_TEXT, words)
 
     loaded = load_spec(_BANK_SPEC, source="pasted")
@@ -434,6 +441,13 @@ def test_spec_parser_debit_credit_pair_with_balance_column_is_expressible() -> N
     grocery, payroll = parsed.transactions
     assert grocery.amount_minor == 4567  # debit -> outflow, positive (I5)
     assert payroll.amount_minor == -250000  # credit -> inflow, negative (I5)
+
+    conflict = _doc(
+        _PERIOD_TEXT,
+        _row(top, posted_date="01/12", description="Ambiguous", debit="1.00", credit="2.00"),
+    )
+    with pytest.raises(ParserError, match="both the debit and credit"):
+        loaded.parser.parse(conflict)
 
 
 def test_load_spec_rejects_mixing_amount_column_with_debit_credit() -> None:

@@ -4,8 +4,8 @@ over two lines.
 Same family as layout A, but the column headers are printed over two lines (``Transaction`` /
 ``Date``, ``Reference`` / ``Number``), and each row carries a reference and an account number
 before the amount. Sections (``Payments and Other Credits``, ``Purchases and Adjustments``,
-``Interest Charged``, ...) are closed by ``TOTAL <SECTION> FOR THIS PERIOD``; zero-amount
-interest rows are real rows. Dates are ``MM/DD`` (year from the statement period, which is
+``Interest Charged``, ...) are closed by ``TOTAL <SECTION> FOR THIS PERIOD``. Zero-amount
+interest rows are omitted from transactions. Dates are ``MM/DD`` (year from the statement period, which is
 printed as ``Month D - Month D, YYYY``). Detected by the stacked header with a reference and an
 account column; see `docs/LAYOUTS.md`."""
 

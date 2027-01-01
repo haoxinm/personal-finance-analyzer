@@ -81,19 +81,6 @@
       "posted_date": "2026-03-10",
       "section": "Purchases and Adjustments",
       "transaction_date": "2026-03-09"
-    },
-    {
-      "amount_minor": 0,
-      "currency": "USD",
-      "description": "INTEREST CHARGED ON PURCHASES",
-      "fx_amount_minor": null,
-      "fx_currency": null,
-      "fx_rate": null,
-      "issuer_category": null,
-      "kind_hint": "interest",
-      "posted_date": "2026-03-31",
-      "section": "Interest Charged",
-      "transaction_date": "2026-03-31"
     }
   ]
 }

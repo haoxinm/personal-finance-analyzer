@@ -84,6 +84,8 @@ class LayoutEBuilder:
                     full = f"{desc} {extra[desc]}"
                 if fxv:
                     lines.append(_INDENT + f"{fxv[0] / 100:,.2f} {fxv[1]} X {fxv[2]}")
+                if amount == 0:
+                    continue
                 txns.append(
                     txn_golden(
                         posted=post,

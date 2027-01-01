@@ -2414,7 +2414,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "checking" | "savings" | "investment" | "credit_card";
+            category: "checking" | "savings" | "investment" | "retirement" | "credit_card";
             /** Account Name */
             account_name: string;
             /** Year */
@@ -2447,7 +2447,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "checking" | "savings" | "investment" | "credit_card";
+            category: "checking" | "savings" | "investment" | "retirement" | "credit_card";
             /** Account Name */
             account_name: string;
             /** Year */
@@ -3497,7 +3497,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "checking" | "savings" | "investment" | "credit_card";
+            category: "checking" | "savings" | "investment" | "retirement" | "credit_card";
             /** Account Name */
             account_name: string;
             /** Balance Minor */
@@ -3536,7 +3536,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "checking" | "savings" | "investment" | "credit_card";
+            category: "checking" | "savings" | "investment" | "retirement" | "credit_card";
             /** Account Name */
             account_name: string;
             /** Points */
@@ -3548,7 +3548,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "checking" | "savings" | "investment" | "credit_card";
+            category: "checking" | "savings" | "investment" | "retirement" | "credit_card";
             /** Balance Minor */
             balance_minor: number;
             /** Signed Minor */
@@ -8762,7 +8762,7 @@ export interface operations {
         parameters: {
             query?: {
                 user_id?: number | null;
-                category?: ("checking" | "savings" | "investment" | "credit_card") | null;
+                category?: ("checking" | "savings" | "investment" | "retirement" | "credit_card") | null;
                 year?: number | null;
                 account_name?: string | null;
             };

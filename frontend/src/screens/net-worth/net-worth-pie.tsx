@@ -16,7 +16,7 @@ export interface NetWorthPieProps {
   currency: string;
 }
 
-/** Composition of assets (checking / savings / investment). Credit card debt is deliberately
+/** Composition of assets (including retirement balances). Credit card debt is deliberately
  * not a slice: the pie answers "where is my money held?", not "what do I owe?". The legend
  * list carries the exact numbers so the chart is never the only way to read them. */
 export function NetWorthPie({ snapshot, currency }: NetWorthPieProps) {
@@ -30,7 +30,7 @@ export function NetWorthPie({ snapshot, currency }: NetWorthPieProps) {
     return (
       <EmptyState
         title="No assets to chart"
-        description="Checking, savings and investment balances will appear here."
+        description="Checking, savings, investment and retirement balances will appear here."
       />
     );
   }

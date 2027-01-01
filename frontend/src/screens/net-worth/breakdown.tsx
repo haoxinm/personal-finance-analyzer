@@ -5,7 +5,7 @@ import { Money } from "@/components/primitives/money";
 import { cn } from "@/utils";
 
 import { NET_WORTH_CATEGORY_COLORS } from "./chart-colors";
-import { ASSET_CATEGORIES, categoryLabel, changeDirection, periodLabel } from "./logic";
+import { ASSET_CATEGORIES, categoryLabel, changeDirection, periodLabel, retirementTotals } from "./logic";
 
 type Snapshot = components["schemas"]["NetWorthSnapshot"];
 type User = components["schemas"]["User"];
@@ -21,13 +21,14 @@ export interface BreakdownProps {
 export function NetWorthHeadline({ snapshot, currency }: { snapshot: Snapshot; currency: string }) {
   const dir = changeDirection(snapshot.change_minor);
   const change = snapshot.change_minor ?? 0;
+  const retirement = retirementTotals(snapshot);
   return (
-    <div className="grid gap-3 sm:grid-cols-3" data-testid="net-worth-headline">
-      <div className="rounded-lg border border-border p-4 sm:col-span-1">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3" data-testid="net-worth-headline">
+      <div className="min-w-0 rounded-lg border border-border p-3 sm:p-4">
         <p className="text-xs font-medium text-muted-foreground">
-          Net worth · {periodLabel(snapshot.period)}
+          Net worth incl. retirement · {periodLabel(snapshot.period)}
         </p>
-        <p className="mt-1 text-3xl font-semibold" data-testid="net-worth-total">
+        <p className="mt-1 whitespace-nowrap text-2xl font-semibold" data-testid="net-worth-total">
           <Money tone="neutral" minorUnits={snapshot.net_worth_minor} currency={currency} />
         </p>
         <p
@@ -58,20 +59,32 @@ export function NetWorthHeadline({ snapshot, currency }: { snapshot: Snapshot; c
           )}
         </p>
       </div>
-      <div className="rounded-lg border border-border p-4">
-        <p className="text-xs font-medium text-muted-foreground">Assets</p>
-        <p className="mt-1 text-xl font-semibold">
-          <Money tone="neutral" minorUnits={snapshot.assets_minor} currency={currency} />
+      <MetricTile label="Net worth excl. retirement" value={retirement.net_worth_excluding_retirement_minor} currency={currency} testId="net-worth-ex-retirement" />
+      <MetricTile label="Assets incl. retirement" value={snapshot.assets_minor} currency={currency} />
+      <MetricTile label="Assets excl. retirement" value={retirement.assets_excluding_retirement_minor} currency={currency} />
+      <MetricTile label="Retirement total" value={retirement.retirement_minor} currency={currency} testId="retirement-total" />
+      <MetricTile label="Credit card owed" value={snapshot.liabilities_minor} currency={currency} />
+    </div>
+  );
+}
+
+function MetricTile({
+  label,
+  value,
+  currency,
+  testId,
+}: {
+  label: string;
+  value: number;
+  currency: string;
+  testId?: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-border p-3 sm:p-4">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="mt-1 whitespace-nowrap text-base font-semibold">
+          <Money tone="neutral" minorUnits={value} currency={currency} data-testid={testId} />
         </p>
-        <p className="text-xs text-muted-foreground">Checking + savings + investment</p>
-      </div>
-      <div className="rounded-lg border border-border p-4">
-        <p className="text-xs font-medium text-muted-foreground">Credit card owed</p>
-        <p className="mt-1 text-xl font-semibold">
-          <Money tone="neutral" minorUnits={snapshot.liabilities_minor} currency={currency} />
-        </p>
-        <p className="text-xs text-muted-foreground">Subtracted from net worth</p>
-      </div>
     </div>
   );
 }
@@ -81,7 +94,8 @@ export function NetWorthHeadline({ snapshot, currency }: { snapshot: Snapshot; c
 export function Breakdown({ snapshot, users, currency }: BreakdownProps) {
   const owners = new Set(snapshot.accounts.map((a) => a.user_id));
   const nameOf = (id: number) => users.find((u) => u.id === id)?.name ?? `User ${id}`;
-  const staleCount = snapshot.accounts.filter((a) => a.stale).length;
+  const staleCount = snapshot.accounts.filter((a) => a.stale && a.balance_minor > 0).length;
+  const retirement = retirementTotals(snapshot);
 
   return (
     <>
@@ -129,7 +143,7 @@ export function Breakdown({ snapshot, users, currency }: BreakdownProps) {
                   <th scope="row" className="py-1.5 pr-3 pl-6 text-left font-normal">
                     {a.account_name}
                     {owners.size > 1 ? ` (${nameOf(a.user_id)})` : ""}
-                    {a.stale ? (
+                    {a.stale && a.balance_minor > 0 ? (
                       <span
                         className="ml-2 rounded border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-xs font-medium not-italic text-foreground"
                         data-testid={`stale-${a.account_name}`}
@@ -152,9 +166,31 @@ export function Breakdown({ snapshot, users, currency }: BreakdownProps) {
       </tbody>
       <tfoot>
         <tr className="border-t border-border">
-          <th scope="row" className="py-2 pr-3 text-left font-medium">Assets</th>
+          <th scope="row" className="py-2 pr-3 text-left font-medium">Assets incl. retirement</th>
           <td className="py-2 pr-3 text-right">
             <Money tone="neutral" minorUnits={snapshot.assets_minor} currency={currency} />
+          </td>
+          <td />
+        </tr>
+        <tr>
+          <th scope="row" className="py-1 pr-3 text-left font-medium">Assets excl. retirement</th>
+          <td className="py-1 pr-3 text-right">
+            <Money
+              tone="neutral"
+              minorUnits={retirement.assets_excluding_retirement_minor}
+              currency={currency}
+            />
+          </td>
+          <td />
+        </tr>
+        <tr>
+          <th scope="row" className="py-1 pr-3 text-left font-medium">Retirement total</th>
+          <td className="py-1 pr-3 text-right">
+            <Money
+              tone="neutral"
+              minorUnits={retirement.retirement_minor}
+              currency={currency}
+            />
           </td>
           <td />
         </tr>
@@ -166,9 +202,20 @@ export function Breakdown({ snapshot, users, currency }: BreakdownProps) {
           <td />
         </tr>
         <tr className="border-t border-border font-semibold">
-          <th scope="row" className="py-2 pr-3 text-left font-semibold">Net worth</th>
+          <th scope="row" className="py-2 pr-3 text-left font-semibold">Net worth incl. retirement</th>
           <td className="py-2 pr-3 text-right" data-testid="breakdown-net-worth">
             <Money tone="neutral" minorUnits={snapshot.net_worth_minor} currency={currency} />
+          </td>
+          <td />
+        </tr>
+        <tr className="font-semibold">
+          <th scope="row" className="py-2 pr-3 text-left font-semibold">Net worth excl. retirement</th>
+          <td className="py-2 pr-3 text-right">
+            <Money
+              tone="neutral"
+              minorUnits={retirement.net_worth_excluding_retirement_minor}
+              currency={currency}
+            />
           </td>
           <td />
         </tr>

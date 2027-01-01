@@ -45,6 +45,7 @@ from personal_finance_analyzer.ingest.layout import (
     infer_year,
     parse_date,
     parse_money,
+    signed_debit_credit,
 )
 
 #: Section headings, matched case-insensitively with whitespace collapsed. The mapping to
@@ -92,7 +93,7 @@ class LayoutDBankParser:
     """Bank-statement / debit-card statement parser (layout D)."""
 
     id = "layout_d_bank"
-    version = "1.0.0"
+    version = "1.1.0"
     account_type = "checking"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -116,7 +117,7 @@ class LayoutDBankParser:
         Raises:
             ParserError: the summary block (period + balances) could not be read — this layout's
                 dates carry no year, so the period is required to infer one (§2c); or a data row
-                printed a value in both the debit and the credit column.
+                printed a nonzero amount in both the debit and the credit column.
         """
         summary = extract_period_and_balances(doc)
         if (
@@ -350,8 +351,8 @@ def _read_amount_and_balance(row: Row, anchors: _ColumnAnchors) -> tuple[int, in
     tokens.
 
     Raises:
-        ParserError: the row has no trailing amount, more than two trailing money tokens, or
-            prints a value in both the debit and the credit column.
+        ParserError: the row has no transaction amount, has multiple values in one column,
+            or has nonzero amounts in both the debit and the credit column.
     """
     words = list(row.words)
     money_tokens: list[tuple[int, str]] = []  # (word index, text), rightmost first
@@ -364,47 +365,25 @@ def _read_amount_and_balance(row: Row, anchors: _ColumnAnchors) -> tuple[int, in
 
     if not money_tokens:
         raise ParserError(f"layout_d_bank: data row has no amount: {row.text!r}")
-    if len(money_tokens) > 2:
-        raise ParserError(f"layout_d_bank: too many trailing amounts on row: {row.text!r}")
-
     description_end = money_tokens[0][0]
     description = " ".join(w.text for w in words[1:description_end])
 
-    classified = [(_classify_column(words[idx].x0, anchors), text) for idx, text in money_tokens]
-
-    if len(classified) == 1:
-        column, text = classified[0]
-        if column == "balance":
-            raise ParserError(f"layout_d_bank: row has a balance but no amount: {row.text!r}")
-        return _signed_amount(text, column), None, description
-
-    labels = {column for column, _ in classified}
-    if "debit" in labels and "credit" in labels:
-        raise ParserError(
-            f"layout_d_bank: row prints a value in both the debit and credit column: {row.text!r}"
+    amounts: dict[str, int] = {}
+    for idx, text in money_tokens:
+        column = _classify_column(words[idx].x0, anchors)
+        if column in amounts:
+            raise ParserError(f"layout_d_bank: could not classify amounts on row: {row.text!r}")
+        parsed = parse_money(text)
+        assert parsed is not None  # verified by _is_amount_token
+        amounts[column] = (
+            -parsed.magnitude_minor
+            if column == "balance" and parsed.printed_negative
+            else parsed.magnitude_minor
         )
-    if "balance" not in labels:
-        raise ParserError(f"layout_d_bank: could not classify amounts on row: {row.text!r}")
-
-    amount_column, amount_text = next(c for c in classified if c[0] != "balance")
-    _, balance_text = next(c for c in classified if c[0] == "balance")
-    balance_parsed = parse_money(balance_text)
-    assert balance_parsed is not None  # already verified by parse_money above
-    balance_minor = (
-        -balance_parsed.magnitude_minor
-        if balance_parsed.printed_negative
-        else balance_parsed.magnitude_minor
-    )
-    return _signed_amount(amount_text, amount_column), balance_minor, description
-
-
-def _signed_amount(text: str, column: str) -> int:
-    """Map a printed amount to signed minor units by column (I5): debit -> positive (outflow),
-    credit -> negative (inflow). The printed sign, if any, is ignored — this layout decides sign
-    by column, not by print (§2c)."""
-    parsed = parse_money(text)
-    assert parsed is not None  # caller already verified this via parse_money
-    return parsed.magnitude_minor if column == "debit" else -parsed.magnitude_minor
+    amount_minor = signed_debit_credit(amounts.get("debit"), amounts.get("credit"))
+    if amount_minor is None:
+        raise ParserError(f"layout_d_bank: row has a balance but no amount: {row.text!r}")
+    return amount_minor, amounts.get("balance"), description
 
 
 #: Module-level singleton, discovered by the registry's module scan (P1-B).

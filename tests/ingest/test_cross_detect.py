@@ -16,6 +16,7 @@ Two properties must hold across every layout parser and every fixture of every l
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pdfplumber
@@ -23,6 +24,7 @@ import pytest
 
 from personal_finance_analyzer.core.types import ExtractedDoc, PageText, StatementParser, Word
 from personal_finance_analyzer.ingest import registry
+from personal_finance_analyzer.ingest.layout import cluster_rows, parse_money
 from personal_finance_analyzer.ingest.parsers.layout_a_credit import LayoutACredit
 from personal_finance_analyzer.ingest.parsers.layout_b_credit import LayoutBCreditParser
 from personal_finance_analyzer.ingest.parsers.layout_c_credit import LayoutCCreditParser
@@ -139,3 +141,31 @@ def test_registry_routes_each_fixture_to_its_own_parser(layout_id: str, variant:
         f"parser {layout_id!r} — the registry's own discovery did not find (or did not prefer) "
         "the parser this fixture's detect() score says it should"
     )
+
+
+@pytest.mark.parametrize("layout_id", list(_PARSERS))
+def test_layout_omits_only_the_zero_amount_transaction(layout_id: str) -> None:
+    doc = _extract_doc(_fixture_path(layout_id, "normal"))
+    parser = _PARSERS[layout_id]
+    original = parser.parse(doc)
+    target, *remaining = original.transactions
+
+    for idx, page in enumerate(doc.pages):
+        for row in cluster_rows(page.words):
+            if target.description.split()[0] not in row.text.split():
+                continue
+            for word in row.words:
+                money = parse_money(word.text)
+                if money is None or money.magnitude_minor != abs(target.amount_minor):
+                    continue
+                edited = replace(
+                    page,
+                    words=tuple(replace(w, text="0.00") if w is word else w for w in page.words),
+                )
+                parsed = parser.parse(
+                    replace(doc, pages=(*doc.pages[:idx], edited, *doc.pages[idx + 1 :]))
+                )
+                assert parsed.transactions == tuple(remaining)
+                assert parsed.section_totals == original.section_totals
+                return
+    pytest.fail(f"No amount for first transaction in {layout_id}'s synthetic fixture")

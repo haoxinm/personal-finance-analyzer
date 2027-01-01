@@ -347,6 +347,32 @@ def test_both_debit_and_credit_filled_raises_parser_error() -> None:
         PARSER.parse(doc)
 
 
+def test_zero_cells_in_debit_credit_columns_keep_the_other_amount(tmp_path: Path) -> None:
+    path = tmp_path / "zero_cells.pdf"
+    render_lines_pdf(
+        path,
+        [
+            [
+                "March 1, 2026 through March 31, 2026",
+                "Beginning Balance $1,000.00",
+                "Ending Balance $1,005.00",
+                format_row(_HEADER, _WIDTHS),
+                "Deposits and Additions",
+                _data_row("03/03", "SAMPLE DEPOSIT", debit=0, credit=1000, balance=101000),
+                "Electronic Withdrawals",
+                _data_row("03/04", "NO ACTIVITY", debit=0, credit=0, balance=101000),
+                _data_row("03/05", "SAMPLE SHOP", debit=500, credit=0, balance=100500),
+            ]
+        ],
+    )
+    statement = PARSER.parse(_extract_doc(path))
+    assert [(txn.description, txn.amount_minor) for txn in statement.transactions] == [
+        ("SAMPLE DEPOSIT", -1000),
+        ("SAMPLE SHOP", 500),
+    ]
+    assert statement.warnings == ()
+
+
 _BARE_NUMBER_HEAD = [
     "Lakeshore Community Bank",
     "Transaction Detail",

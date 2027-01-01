@@ -167,7 +167,7 @@ class LayoutCCreditParser:
     delimiters)."""
 
     id = "layout_c_credit"
-    version = "1.0.0"
+    version = "1.1.0"
     account_type = "credit"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -287,9 +287,13 @@ class LayoutCCreditParser:
             date_text = cells["date"].strip()
             parsed_amount = parse_money(amount_text) if amount_text else None
 
+            partial = parse_date(date_text, _DATE_FORMATS) if date_text else None
+            if partial is not None and parsed_amount is None:
+                last_index_in_section = None
+                continue
             if parsed_amount is not None and date_text:
-                partial = parse_date(date_text, _DATE_FORMATS)
                 if partial is None:
+                    last_index_in_section = None
                     warnings.append(
                         f"shape_warning: unparseable date {date_text!r} in section "
                         f"{section_label!r}; row skipped"

@@ -66,6 +66,16 @@ describe("Re-import page previews", () => {
     vi.restoreAllMocks();
   });
 
+  it("starts with saved pages and edit options collapsed, and lets the user expand them", async () => {
+    await renderPanel(false);
+    const details = screen.getByText(/^Pages and advanced options ·/).closest("details");
+    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Start re-import" })).toBeInTheDocument();
+    await userEvent.click(screen.getByText(/^Pages and advanced options ·/));
+    expect(details).toHaveAttribute("open");
+    expect(screen.getByLabelText(/^Pages \(of 3\)/)).toHaveValue("1-3");
+  });
+
   it("shows page thumbnails whose selection drives the pages field", async () => {
     await renderPanel(false);
     const box = await screen.findByLabelText("Page 2");

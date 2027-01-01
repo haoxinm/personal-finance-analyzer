@@ -211,6 +211,90 @@ def test_learning_skips_identifiers_another_issuer_claims_and_is_idempotent(
     assert other.learned_terms == "[]"
 
 
+def test_correction_transfers_only_current_learned_identifiers_from_detected_issuer(
+    session: Session,
+) -> None:
+    import json
+
+    previous = _make_issuer(session, "Previous bank", ["previous"])
+    previous.learned_terms = json.dumps(["northstarbank", "800-555-0142", "unrelated-domain"])
+    target = _make_issuer(session, "Correct bank", ["correct"])
+    other = _make_issuer(session, "Other bank", ["other"])
+    other.learned_terms = '["800-555-0199"]'
+    session.flush()
+
+    text = "www.northstarbank.com Customer service 800-555-0142"
+    added = issuer_match.learn_from_text(
+        session, target, text, previously_detected_issuer_id=previous.id
+    )
+
+    assert added == ["northstarbank", "800-555-0142"]
+    assert issuer_match.issuer_learned_terms(previous) == ["unrelated-domain"]
+    assert issuer_match.issuer_learned_terms(target) == added
+    assert issuer_match.issuer_learned_terms(other) == ["800-555-0199"]
+
+
+def test_correction_removes_stale_term_when_target_explicitly_claims_it(
+    session: Session,
+) -> None:
+    import json
+
+    previous = _make_issuer(session, "Previous bank", ["previous"])
+    previous.learned_terms = '["northstarbank"]'
+    target = _make_issuer(session, "Correct bank", ["northstarbank"])
+    text = "www.northstarbank.com"
+
+    assert (
+        issuer_match.learn_from_text(
+            session, target, text, previously_detected_issuer_id=previous.id
+        )
+        == []
+    )
+    assert issuer_match.issuer_learned_terms(previous) == []
+    assert json.loads(target.match_terms) == ["northstarbank"]
+
+
+def test_correction_keeps_previous_issuers_manual_match_term(
+    session: Session,
+) -> None:
+    previous = _make_issuer(session, "Previous bank", ["northstarbank"])
+    previous.learned_terms = '["northstarbank"]'
+    target = _make_issuer(session, "Correct bank", ["correct"])
+
+    assert (
+        issuer_match.learn_from_text(
+            session,
+            target,
+            "www.northstarbank.com",
+            previously_detected_issuer_id=previous.id,
+        )
+        == []
+    )
+    assert issuer_match.issuer_learned_terms(previous) == ["northstarbank"]
+
+
+def test_full_target_learned_terms_do_not_lose_old_owner_identifier(
+    session: Session,
+) -> None:
+    import json
+
+    previous = _make_issuer(session, "Previous bank", ["previous"])
+    previous.learned_terms = '["northstarbank"]'
+    target = _make_issuer(session, "Correct bank", ["correct"])
+    target.learned_terms = json.dumps(
+        [f"known-term-{i}" for i in range(issuer_match.MAX_LEARNED_TERMS)]
+    )
+    text = "www.northstarbank.com"
+
+    assert (
+        issuer_match.learn_from_text(
+            session, target, text, previously_detected_issuer_id=previous.id
+        )
+        == []
+    )
+    assert "northstarbank" in issuer_match.issuer_learned_terms(previous)
+
+
 # --- what is never learned ---------------------------------------------------------------------
 
 

@@ -48,6 +48,7 @@ from personal_finance_analyzer.ingest.layout import (
     locate_table_bands,
     parse_date,
     parse_money,
+    signed_debit_credit,
 )
 from personal_finance_analyzer.ingest.table_engine import (
     TableScan,
@@ -102,7 +103,7 @@ class GenericTableParser:
     `personal_finance_analyzer.core.types.StatementParser` protocol."""
 
     id = "generic_table"
-    version = "1.0.0"
+    version = "1.1.0"
     #: Nominal default. The *actual* account type of a parsed statement is carried by
     #: `ParsedStatement.account_hint.account_type`, inferred per document (D11): this parser
     #: handles both card-style and bank-style statements, unlike a real layout parser which is
@@ -334,7 +335,7 @@ def _row_description(cells: dict[str, str], roles: _ColumnRoles) -> str:
 
 def _row_amount_minor(cells: dict[str, str], roles: _ColumnRoles) -> int | None:
     """Return the signed amount (I5) for one data row, or `None` if no money column is
-    populated. Raises `ParserError` if both a debit and a credit are populated (Layout D rule)."""
+    populated. Raises `ParserError` if both a debit and a credit are nonzero (Layout D rule)."""
     texts = [cells.get(band.name, "") for band in roles.money_bands]
     parsed = [parse_money(text) if text.strip() else None for text in texts]
 
@@ -345,13 +346,10 @@ def _row_amount_minor(cells: dict[str, str], roles: _ColumnRoles) -> int | None:
         return -amount.magnitude_minor if amount.printed_negative else amount.magnitude_minor
 
     debit, credit = parsed[0], parsed[1]
-    if debit is not None and credit is not None:
-        raise ParserError("generic parser: row has a value in both the debit and credit columns")
-    if debit is not None:
-        return debit.magnitude_minor
-    if credit is not None:
-        return -credit.magnitude_minor
-    return None
+    return signed_debit_credit(
+        debit.magnitude_minor if debit is not None else None,
+        credit.magnitude_minor if credit is not None else None,
+    )
 
 
 def _row_balance_minor(cells: dict[str, str], roles: _ColumnRoles) -> int | None:
@@ -387,14 +385,17 @@ def _parse_table_band(
     warnings: list[str],
 ) -> None:
     current_section: str | None = None
+    previous: int | None = None
     prev_balance = opening_balance_minor
     pending_delta = 0
 
     for row, kind in zip(table_band.rows, table_band.row_kinds, strict=True):
         if kind == "section":
             current_section = row.text.strip() or None
+            previous = None
             continue
         if kind in _SKIPPED_ROW_KINDS:
+            previous = None
             continue
 
         cells = assign_to_bands(row, bands)
@@ -405,8 +406,15 @@ def _parse_table_band(
             # A multi-line description continuation, a foreign-currency info line, or a "data"
             # row this parser could not confidently date: fold into the previous transaction
             # rather than guess (§ generic fallback parser, item 4).
-            if transactions and row.text.strip():
-                transactions[-1] = _append_description(transactions[-1], row.text)
+            if partial is not None:
+                previous = None
+            elif previous is not None and row.text.strip():
+                transactions[previous] = _append_description(transactions[previous], row.text)
+            continue
+
+        amount_minor = _row_amount_minor(cells, roles)
+        if amount_minor is None:
+            previous = None
             continue
 
         if partial.year is not None:
@@ -418,15 +426,6 @@ def _parse_table_band(
                 "generic parser: a date has no year and the statement period could not be read"
             )
 
-        amount_minor = _row_amount_minor(cells, roles)
-        if amount_minor is None:
-            # Classified as a data row (some money-like token triggered it) but this parser's
-            # own column split found nothing usable: fold into the previous description instead
-            # of inventing a zero-amount transaction.
-            if transactions and row.text.strip():
-                transactions[-1] = _append_description(transactions[-1], row.text)
-            continue
-
         transactions.append(
             RawTransaction(
                 posted_date=posted_date,
@@ -437,6 +436,7 @@ def _parse_table_band(
                 section=current_section,
             )
         )
+        previous = len(transactions) - 1
 
         pending_delta += amount_minor
         balance_minor = _row_balance_minor(cells, roles)

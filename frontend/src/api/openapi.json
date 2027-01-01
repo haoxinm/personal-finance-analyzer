@@ -5694,6 +5694,7 @@
                     "checking",
                     "savings",
                     "investment",
+                    "retirement",
                     "credit_card"
                   ],
                   "type": "string"
@@ -9054,6 +9055,7 @@
               "checking",
               "savings",
               "investment",
+              "retirement",
               "credit_card"
             ],
             "title": "Category"
@@ -9157,6 +9159,7 @@
               "checking",
               "savings",
               "investment",
+              "retirement",
               "credit_card"
             ],
             "title": "Category"
@@ -12276,6 +12279,7 @@
               "checking",
               "savings",
               "investment",
+              "retirement",
               "credit_card"
             ],
             "title": "Category"
@@ -12358,6 +12362,7 @@
               "checking",
               "savings",
               "investment",
+              "retirement",
               "credit_card"
             ],
             "title": "Category"
@@ -12391,6 +12396,7 @@
               "checking",
               "savings",
               "investment",
+              "retirement",
               "credit_card"
             ],
             "title": "Category"

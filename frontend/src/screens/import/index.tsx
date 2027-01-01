@@ -25,7 +25,7 @@ import { IssuerExtractorPicker } from "./issuer-extractor-picker";
 import { StatementCard } from "./statement-card";
 import { PageSelector } from "./page-selector";
 import { SummaryBar } from "./summary-bar";
-import type { ExtractorChoice, ImportItem, Issuer, LayoutSpec } from "./types";
+import type { ExtractorChoice, ImportItem, Issuer, LayoutSpec, Statement } from "./types";
 import {
   applyRefreshedProposal,
   extractorChoiceFromProposal,
@@ -159,10 +159,10 @@ function ImportScreen() {
   const peerQueue = React.useRef<Promise<void>>(Promise.resolve());
   const autoStarted = React.useRef(new Set<string>());
   const refreshPeers = React.useCallback(
-    (sourceClientId: string, issuerId: number | null) => {
+    (sourceClientId: string, issuerId: number | null, includeOtherIssuers = false) => {
       peerQueue.current = peerQueue.current
         .then(async () => {
-          for (const peer of pendingPeers(itemsRef.current, sourceClientId, issuerId)) {
+          for (const peer of pendingPeers(itemsRef.current, sourceClientId, issuerId, includeOtherIssuers)) {
             // Never touch an item that is importing (or about to): an in-flight request, or one
             // the screen already started on its own.
             if (inFlight.current.has(peer.clientId) || autoStarted.current.has(peer.clientId)) continue;
@@ -286,24 +286,55 @@ function ImportScreen() {
         queryClient,
         llmConfigured,
         (job) => {
-          // The extractor was remembered by this import: the others from this issuer should use it.
-          if (item.remember && job?.remembered) refreshPeers(clientId, item.issuerId);
+          const issuerCorrected = item.proposal?.issuer_id !== item.issuerId;
+          if (issuerCorrected || (item.remember && job?.remembered)) {
+            refreshPeers(clientId, item.issuerId, issuerCorrected);
+          }
         },
       );
     },
     [items, dispatch, queryClient, llmConfigured, refreshPeers],
   );
 
-  // A statement awaiting an extractor (or whose import failed) is finished by dropping its PDF
-  // again: the upload recognizes it and offers the extractor choice.
-  const finishImport = React.useCallback((statement: { original_name: string; id: number }) => {
-    setFinishHint(
-      `Drop \u201c${statement.original_name || `statement ${statement.id}`}\u201d here again to choose an extractor and finish importing it.`,
-    );
-    const zone = dropRef.current;
-    zone?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    zone?.querySelector<HTMLElement>('[role="button"]')?.focus();
-  }, []);
+  // Resume a staged statement from its saved PDF, with a fresh proposal for review.
+  const resuming = React.useRef(new Set<number>());
+  const finishImport = React.useCallback((statement: Statement) => {
+    if (resuming.current.has(statement.id)) return;
+    if (itemsRef.current.some((item) => item.statementId === statement.id)) {
+      setFinishHint("This statement is already in the import list below.");
+      dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      return;
+    }
+    resuming.current.add(statement.id);
+    dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    setFinishHint("Preparing the saved statement…");
+    void reproposeStatement(statement.id).then((response) => {
+      const clientId = `resume-${statement.id}-${Date.now()}`;
+      dispatch({
+        type: "files_queued",
+        items: [{
+          clientId,
+          fileName: statement.original_name || `statement ${statement.id}`,
+          userId: statement.user_id ?? null,
+          status: "uploading",
+          issuerId: null,
+          extractorChoice: null,
+          remember: false,
+        }],
+      });
+      dispatch({
+        type: "upload_succeeded",
+        clientId,
+        statement: response.statement,
+        proposal: response.proposal,
+        llmConfigured: false,
+      });
+      setFinishHint("Choose an issuer and extractor below, then import the saved statement.");
+      dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    }).catch((error: unknown) => {
+      setFinishHint(error instanceof Error ? error.message : "Could not prepare the saved statement. Drop the PDF again to retry.");
+    }).finally(() => resuming.current.delete(statement.id));
+  }, [dispatch]);
   // A link from elsewhere (`/spending/import#imported-statements`, `#folder-imports`): once that
   // card exists, scroll to it and focus its title. The cards render after their data loads, so look
   // for a little while; a hash that names nothing here is ignored.
@@ -423,7 +454,7 @@ function ImportScreen() {
               picker={
                 <IssuerExtractorPicker
                   item={item}
-                  onIssuerCreated={(issuerId) => refreshPeers(item.clientId, issuerId)}
+                  onIssuerCreated={(issuerId) => refreshPeers(item.clientId, issuerId, true)}
                   onIssuerChange={(issuerId: number, extractorChoice: ExtractorChoice | null) =>
                     dispatch({
                       type: "issuer_selected",
