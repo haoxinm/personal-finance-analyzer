@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "@/api/client";
 
 import { NetWorthSection } from "./net-worth-section";
-import { SUMMARY, USERS, Wrapper, entry, stubResizeObserver } from "./test-utils";
+import { SNAPSHOT, SUMMARY, USERS, Wrapper, entry, stubResizeObserver } from "./test-utils";
 
 stubResizeObserver(vi);
 
@@ -67,6 +67,17 @@ describe("NetWorthSection", () => {
       expect(last.params.query.period).toBe("2025-02");
       expect(last.params.query.user_id).toBe(1);
     });
+  });
+
+  it("fetches the prior snapshot when it falls outside the chart series", async () => {
+    const current = { ...SUMMARY, series: [SUMMARY.series[1]], snapshot: { ...SNAPSHOT, previous_period: "2025-02" } };
+    const prior = { ...SUMMARY, snapshot: { ...SNAPSHOT, period: "2025-02", assets_minor: 1520000, liabilities_minor: 40000, net_worth_minor: 1480000, categories: SNAPSHOT.categories.map((c) => c.category === "retirement" ? { ...c, balance_minor: 700000, signed_minor: 700000 } : c) } };
+    get.mockImplementation((path: string, options?: { params: { query: { period?: string } } }) => Promise.resolve({
+      data: path === "/net-worth/summary" ? (options?.params.query.period === "2025-02" ? prior : current) : [], error: undefined,
+    }));
+    render(<NetWorthSection userId={1} users={USERS} currency="USD" />, { wrapper: Wrapper });
+    await waitFor(() => expect(within(screen.getByTestId("net-worth-headline")).getByText("Retirement total").parentElement).toHaveTextContent("Up $500.00 vs Feb 2025"));
+    expect(get.mock.calls.some(([path, args]) => path === "/net-worth/summary" && (args as { params?: { query?: { period?: string } } } | undefined)?.params?.query?.period === "2025-02")).toBe(true);
   });
 
   it("omits user_id for all users", async () => {
