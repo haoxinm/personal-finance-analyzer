@@ -38,6 +38,7 @@ from personal_finance_analyzer.core.types import (
     Word,
 )
 from personal_finance_analyzer.ingest.layout import (
+    CENT_AMOUNT_PATTERN,
     PartialDate,
     Row,
     extract_period_and_balances,
@@ -55,7 +56,7 @@ from personal_finance_analyzer.ingest.layout import (
 #: A printed amount: cents are always present, so a bare reference or account number
 #: (``5172``, ``916873930``) is never mistaken for money.
 _MONEY_TOKEN_RE = re.compile(
-    r"^\(?(?:[-\u2212]\$?|\$[-\u2212]?)?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\)?[-\u2212]?(?:CR)?$",
+    rf"^\(?(?:[-\u2212]\$?|\$[-\u2212]?)?{CENT_AMOUNT_PATTERN}\)?[-\u2212]?(?:CR)?$",
     re.I,
 )
 _NUMERIC_DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}(?:/\d{2,4})?$")
@@ -91,12 +92,13 @@ _MONTH_WORD_RE = re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)
 _DAY_WORD_RE = re.compile(r"^\d{1,2},?$")
 _YEAR_WORD_RE = re.compile(r"^(?:19|20)\d{2}$")
 _FX_LINE_RE = re.compile(
-    r"^(?P<amount>[\d,]+\.\d{2})\s+(?P<currency>[A-Z]{3})(?:\s*[Xx@]\s*(?P<rate>[\d.]+))?\s*$"
+    rf"^(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
+    r"(?:\s*[Xx@]\s*(?P<rate>[\d.]+))?\s*$"
 )
 
 # OCR repair patterns: (left, right) word pairs that are really one token.
 _MONEY_LEFT_RE = re.compile(r"^[-(]?\$?[\d,]*\d$")
-_MONEY_DOT_RE = re.compile(r"^[-(]?\$?[\d,]*\d\.$")
+_MONEY_DOT_RE = re.compile(r"^[-(]?\$?(?:[\d,]*\d)?\.$")
 _DATE_LEFT_RE = re.compile(r"^\d{1,2}(?:/\d{0,2})?$")
 _JOIN_GAP = 8.0
 _CURRENCY_JOIN_GAP = 12.0
@@ -117,7 +119,9 @@ def _joinable(a: Word, b: Word) -> bool:
         return False
     if (at, bt) in {("$", "-"), ("-", "$"), ("(", "$")}:
         return True
-    if at in ("$", "-$", "$-", "($", "-") and re.match(r"^[-$]?\d[\d,]*(?:\.\d{1,2})?\)?$", bt):
+    if at in ("$", "-$", "$-", "($", "-") and re.match(
+        r"^[-$]?(?:\d[\d,]*(?:\.\d{0,2})?|\.\d{0,2})\)?$", bt
+    ):
         return at != "-" or is_money_token(bt) or bt.startswith("$")
     if gap > _JOIN_GAP:
         return False
@@ -379,12 +383,13 @@ def find_headers(rows: Sequence[Row], *, page_number: int = 1) -> list[TableHead
 
 _HOLDER_PREFIX_RE = re.compile(r"^[^:]{1,60}#\d{3,6}:\s*(?P<rest>.+)$")
 _HOLDER_MASK_RE = re.compile(r"#(\d{4}):")
-_YEAR_TO_DATE = r"(?:year[\s\u2010-\u2015-]+to[\s\u2010-\u2015-]+date|YTD)"
+_YEAR_TO_DATE = r"(?:year[\s\u2010-\u2015-]*to[\s\u2010-\u2015-]*date|YTD)"
 _STATEMENT_DATE_LABEL = r"statement\s+(?:closing\s+)?date"
 _FOOTER_RE = re.compile(rf"^(?P<page>page\s+\d+\s+of\s+\d+\s+)?{_STATEMENT_DATE_LABEL}\b", re.I)
 _END_MARKER_RE = re.compile(
-    rf"^(?:\d{{4}}\s+)?(?:totals?\s+)?{_YEAR_TO_DATE}\b|^\d{{4}} totals\b|"
-    r"^(?:total\s+)?(?:fees|interest)\s+charged\s+in\s*(?:19|20)\d{2}\b|"
+    rf"^(?:\d{{4}}\s*)?(?:totals?\s*)?{_YEAR_TO_DATE}\b|^\d{{4}}\s*totals\b|"
+    rf"^(?:total\s*)?(?:fees|interest)\s*(?:charged\s*)?"
+    rf"(?:in\s*(?:19|20)\d{{2}}|{_YEAR_TO_DATE})\b|"
     r"^interest charge calculation\b|^interest charges\s*:?$|^account messages\b|^important\b",
     re.I,
 )

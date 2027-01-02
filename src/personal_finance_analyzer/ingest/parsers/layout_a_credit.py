@@ -31,6 +31,7 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
+    CENT_AMOUNT_PATTERN,
     Band,
     Row,
     assign_to_bands,
@@ -40,6 +41,7 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
+from personal_finance_analyzer.ingest.table_engine import is_activity_end
 
 #: Column order as printed (§2c), and the header label above each. ``total`` is a running
 #: balance and is never used. The header labels drive `_bands_from_header`: each column's band
@@ -88,7 +90,7 @@ _DETECT_HEADING_RE = re.compile(
 #: A foreign-currency line under a transaction row, e.g. ``"40.00 EUR X 1.1250"`` (§2c common
 #: requirements: foreign-currency line handling).
 _FX_LINE_RE = re.compile(
-    r"^(?P<amount>[\d,]+\.\d{2})\s+(?P<currency>[A-Z]{3})(?:\s*[Xx@]\s*(?P<rate>[\d.]+))?\s*$"
+    rf"^(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})(?:\s*[Xx@]\s*(?P<rate>[\d.]+))?\s*$"
 )
 
 _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y")
@@ -173,6 +175,9 @@ class LayoutACredit:
             text = row.text.strip()
             if not text:
                 continue
+            if is_activity_end(text, after_data=pending is not None):
+                flush_pending()
+                break
             lower = text.lower()
 
             if lower in _SECTION_HEADINGS:

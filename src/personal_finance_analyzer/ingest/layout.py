@@ -439,7 +439,7 @@ _MONEY_RE = re.compile(
     r"""^\s*
     (?P<paren_open>\()?
     \s*(?P<prefix>-\s*\$?|\$\s*-?)?\s*
-    (?P<amount>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)
+    (?P<amount>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?|\.\d{1,2})
     \s*(?P<paren_close>\))?
     \s*(?P<trailing_sign>-)?
     \s*(?P<cr>CR)?
@@ -566,14 +566,17 @@ _PERIOD_PATTERNS = (
     ),
 )
 
+CENT_AMOUNT_PATTERN = r"(?:\d{1,3}(?:,\d{3})+|\d*)\.\d{2}"
+
+
 _BALANCE_PATTERNS = (
     (
-        re.compile(r"Previous Balance[:\s]*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE),
-        re.compile(r"New Balance[:\s]*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE),
+        re.compile(rf"Previous Balance[:\s]*\$?\s*({CENT_AMOUNT_PATTERN})", re.IGNORECASE),
+        re.compile(rf"New Balance[:\s]*\$?\s*({CENT_AMOUNT_PATTERN})", re.IGNORECASE),
     ),
     (
-        re.compile(r"Beginning Balance[:\s]*\$?\s*(\(?-?[\d,]+\.\d{2}\)?)", re.IGNORECASE),
-        re.compile(r"Ending Balance[:\s]*\$?\s*(\(?-?[\d,]+\.\d{2}\)?)", re.IGNORECASE),
+        re.compile(rf"Beginning Balance[:\s]*\$?\s*(\(?-?{CENT_AMOUNT_PATTERN}\)?)", re.IGNORECASE),
+        re.compile(rf"Ending Balance[:\s]*\$?\s*(\(?-?{CENT_AMOUNT_PATTERN}\)?)", re.IGNORECASE),
     ),
 )
 

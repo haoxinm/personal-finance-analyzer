@@ -39,6 +39,7 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
+    CENT_AMOUNT_PATTERN,
     Row,
     cluster_rows,
     extract_period_and_balances,
@@ -48,6 +49,7 @@ from personal_finance_analyzer.ingest.layout import (
     parse_money,
     signed_debit_credit,
 )
+from personal_finance_analyzer.ingest.table_engine import is_activity_end
 
 #: Section headings, matched case-insensitively with whitespace collapsed. The mapping to
 #: `KindHint` is A26's table; `Deposits and Additions` is refined per-row below (a refund pattern
@@ -82,7 +84,7 @@ _REFUND_RE = re.compile(r"\b(RETURN|REFUND|PURCHASE\s+RETURN)\b", re.IGNORECASE)
 
 #: A trailing foreign-currency line, e.g. ``FOREIGN AMOUNT 45.00 EUR RATE 1.0921``.
 _FX_LINE_RE = re.compile(
-    r"FOREIGN\s+AMOUNT\s+([\d,]+\.\d{2})\s+([A-Z]{3})\s+RATE\s+([\d.]+)", re.IGNORECASE
+    rf"FOREIGN\s+AMOUNT\s+({CENT_AMOUNT_PATTERN})\s+([A-Z]{{3}})\s+RATE\s+([\d.]+)", re.IGNORECASE
 )
 
 _ACCOUNT_MASK_RE = re.compile(r"account\s*(?:number|no\.?|#)?\s*[:\-]?\s*[Xx\*]{2,}(\d{4})\b")
@@ -182,6 +184,7 @@ class LayoutDBankParser:
         warnings: list[str] = []
         section: str | None = None
         expected_balance: int | None = opening_balance_minor
+        can_continue = False
 
         for row in rows:
             if is_page_marker(row.text):
@@ -190,13 +193,18 @@ class LayoutDBankParser:
             if not text or _HEADER_ROW_RE.search(text):
                 continue
 
+            if is_activity_end(text, after_data=can_continue):
+                can_continue = False
+                continue
+
             heading = self._match_section(text)
             if heading is not None:
                 section = heading
+                can_continue = False
                 continue
 
             fx_match = _FX_LINE_RE.search(text)
-            if fx_match is not None and transactions:
+            if fx_match is not None and can_continue:
                 magnitude = round(float(fx_match.group(1).replace(",", "")) * 100)
                 transactions[-1] = self._with_fx(
                     transactions[-1],
@@ -209,7 +217,7 @@ class LayoutDBankParser:
             date_partial = parse_date(row.words[0].text, _DATE_FORMATS) if row.words else None
             if date_partial is None:
                 # Continuation of the previous transaction's multi-line description.
-                if transactions and text:
+                if can_continue:
                     transactions[-1] = self._append_description(transactions[-1], text)
                 continue
 
@@ -234,6 +242,7 @@ class LayoutDBankParser:
                 )
             )
 
+            can_continue = True
             if balance_minor is not None:
                 if (
                     expected_balance is not None

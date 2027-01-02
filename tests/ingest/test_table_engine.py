@@ -17,6 +17,7 @@ from personal_finance_analyzer.ingest.table_engine import (
     build_statement,
     classify_label,
     classify_section,
+    is_activity_end,
     is_money_token,
     repair_words,
     scan_document,
@@ -38,6 +39,8 @@ def _w(text: str, x0: float, x1: float, top: float = 10.0) -> Word:
         ([("07/1", 0, 16), ("6", 18, 22)], ["07/16"]),
         ([("08", 0, 8), ("/11", 10, 20)], ["08/11"]),
         ([("$", 0, 4), ("200.00", 7, 40)], ["$200.00"]),
+        ([("$", 0, 4), (".37", 7, 20)], ["$.37"]),
+        ([("$", 0, 4), (".", 7, 9), ("37", 12, 21)], ["$.37"]),
         ([("-$", 0, 6), ("5.00", 9, 30)], ["-$5.00"]),
         ([("$", 0, 4), ("-12.12", 7, 40)], ["-$12.12"]),
         ([("$", 0, 4), ("\u2212", 7, 11), ("12.12", 14, 40)], ["-$12.12"]),
@@ -60,6 +63,7 @@ def test_repair_words_leaves_ordinary_words_alone() -> None:
 
 def test_is_money_token_needs_cents() -> None:
     assert is_money_token("-$150.42") and is_money_token("1,234.56") and is_money_token("(5.00)")
+    assert is_money_token(".37") and is_money_token("-$.38")
     assert not is_money_token("5172") and not is_money_token("916873930")
 
 
@@ -92,6 +96,11 @@ def test_classify_section_strips_holder_prefix_and_ignores_rate_tables() -> None
     assert classify_section("Transactions") is None  # a bare page title
     assert classify_section("Fees Charged") == ("Fees Charged", "fee", False)
     assert classify_section("INTEREST CHARGES") is None  # the rate table, not transactions
+
+
+@pytest.mark.parametrize("heading", ["2031TotalsYTD", "2031Totals", "InterestChargedIn2031"])
+def test_compacted_summary_ends_activity(heading: str) -> None:
+    assert is_activity_end(heading)
 
 
 def test_unsigned_amount_in_a_credit_section_is_a_credit(tmp_path: Path) -> None:
@@ -315,9 +324,9 @@ def test_h_routes_activity_with_or_without_summary(
                 "PAYMENTS AND OTHER CREDITS",
                 fmt(["03/02", "SAMPLE PAYMENT", "-15.00"], widths, "llr"),
                 "PURCHASE",
-                fmt(["03/03", "SAMPLE SHOP", "24.50"], widths, "llr"),
+                fmt(["03/03", "SAMPLE SHOP", ".37"], widths, "llr"),
                 fmt(["", "SECOND LINE", ""], widths, "llr"),
-                fmt(["", "Year To Date", ""], widths, "llr"),
+                fmt(["", "Fees charged year-to-date", ""], widths, "llr"),
                 fmt(["", "Fees Charged in 2026", "11.00"], widths, "llr"),
                 fmt(["", "Interest Charged in 2026", "2.00"], widths, "llr"),
                 "Page 2 of 2 Statement Date: 03/31/2026",
@@ -337,7 +346,7 @@ def test_h_routes_activity_with_or_without_summary(
     assert (parsed.period_start, parsed.period_end) == (date(2026, 3, 1), date(2026, 3, 31))
     assert [(row.description, row.amount_minor, row.kind_hint) for row in parsed.transactions] == [
         ("SAMPLE PAYMENT", -1500, "payment_or_refund"),
-        ("SAMPLE SHOP SECOND LINE", 2450, "purchase"),
+        ("SAMPLE SHOP SECOND LINE", 37, "purchase"),
     ]
 
 
@@ -409,7 +418,7 @@ def test_i_keeps_the_complete_tight_header_and_ignores_amounts_in_categories() -
             ("SAMPLE REFUND", 160),
             ("$", 330),
             ("\u2212", 337),
-            ("12.12", 344),
+            (".37", 344),
             ("45.00", 420),
             ("Tier", 451),
         ],
@@ -425,7 +434,7 @@ def test_i_keeps_the_complete_tight_header_and_ignores_amounts_in_categories() -
     (txn,) = selected.parse(doc).transactions
     assert (txn.transaction_date, txn.posted_date) == (date(2026, 1, 5), date(2026, 1, 6))
     assert (txn.amount_minor, txn.description, txn.issuer_category) == (
-        -1212,
+        -37,
         "SAMPLE REFUND 01/07/26 REFERENCE",
         "45.00 Tier",
     )
