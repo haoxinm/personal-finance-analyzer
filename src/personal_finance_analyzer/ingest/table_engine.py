@@ -14,7 +14,7 @@ Also here (never re-implemented elsewhere):
   ``08 /11``, ``$ 200.00``), applied to word lists before rows are clustered.
 - `resolve_period`: the statement period, from a full period, a month-day range, or a statement
   date plus billing-cycle length; failing that, a year-only hint.
-- section-based sign inference: a payments/credits section prints positive amounts as credits.
+- section-based sign inference for layouts that print credits as unsigned amounts.
 
 Money is parsed only through `layout.parse_money`; amounts are signed integer cents, positive =
 money leaving the user (I5). No bank name appears here: layouts are recognised by structure.
@@ -95,6 +95,7 @@ _FX_LINE_RE = re.compile(
     rf"^(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
     r"(?:\s*[Xx@]\s*(?P<rate>\d+(?:\.\d*)?|\.\d+))?\s*$"
 )
+# Layout C prefixes the amount with FX and labels the optional exchange rate.
 PREFIXED_FX_LINE_RE = re.compile(
     rf"^FX\s+(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
     r"(?:\s+RATE\s+(?P<rate>\d+(?:\.\d+)?))?$"
