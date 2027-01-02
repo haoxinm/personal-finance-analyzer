@@ -304,6 +304,15 @@ def test_a_wrapped_description_starting_see_details_is_kept() -> None:
     assert [r.description for r in scan.rows] == ["ACME see details online"]
 
 
+def test_wrapped_description_beside_close_sidebar_stays_in_the_amount_table() -> None:
+    words = _row_words(100, 9, [("Date", 40), ("Description", 100), ("Amount", 280)])
+    words += _row_words(120, 9, [("01/05", 40), ("ACME", 100), ("-4.50", 314)])
+    words += _row_words(132, 9, [("RESERVATION", 100), ("Rewards", 317)])
+    page = PageText(1, "x", tuple(words), 50)
+    scan = scan_document(ExtractedDoc("x", 1, (page,), True))
+    assert [(r.description, r.amount_minor) for r in scan.rows] == [("ACME RESERVATION", -450)]
+
+
 @pytest.mark.parametrize("activity_page_only", [False, True])
 def test_h_routes_activity_with_or_without_summary(
     tmp_path: Path, activity_page_only: bool

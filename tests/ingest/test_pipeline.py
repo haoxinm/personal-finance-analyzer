@@ -135,6 +135,68 @@ def test_no_text_layer_produces_one_statement_and_zero_transactions(
     assert session.query(Transaction).count() == 0
 
 
+@pytest.mark.parametrize("selected_pages", [None, [2]])
+@pytest.mark.parametrize("parser_id", ["auto", "layout_i_credit"])
+@pytest.mark.parametrize("stacked", [False, True])
+def test_import_section_headers_with_different_table_widths(
+    session: Session,
+    tmp_path: Path,
+    parser_id: str,
+    selected_pages: list[int] | None,
+    stacked: bool,
+) -> None:
+    pdf_path = tmp_path / "card.pdf"
+    period = "Statement Period: 02/01/2031 through 02/28/2031"
+    header_start = ["TRANS."] if stacked else []
+    date_label = "DATE" if stacked else "TRANS. DATE"
+    render_lines_pdf(
+        pdf_path,
+        [
+            ["Account overview", period, "Previous Balance: $40.00", "New Balance: $33.75"],
+            [
+                period,
+                "Account ending in 9642",
+                "",
+                *header_start,
+                format_row([date_label, "PAYMENTS AND CREDITS", "AMOUNT"], (14, 30, 10)),
+                format_row(["02/03", "SAMPLE PAYMENT", "-20.00"], (14, 30, 10)),
+                "",
+                *header_start,
+                format_row(
+                    [date_label, "PURCHASES", "MERCHANTCATEGORY", "AMOUNT"], (14, 30, 22, 10)
+                ),
+                format_row(["02/04", "COMMUNITY THEATER", "Tickets", "13.75"], (14, 30, 22, 10)),
+                format_row(["", "MATINEE RESERVATION", ""], (14, 30, 22)),
+            ],
+        ],
+        font_size=8,
+        line_height=11,
+    )
+    user = _make_user(session)
+    issuer = _make_issuer(session, "Sample Card")
+    proposal = pipeline.propose_import(session, pdf_path, user_id=user.id, original_name="card.pdf")
+    assert proposal.parser_id == "layout_c_credit"
+
+    result = pipeline.confirm_import(
+        session,
+        proposal.statement_id,
+        issuer_id=issuer.id,
+        parser_id=parser_id,
+        layout_spec_id=None,
+        remember=False,
+        pages=selected_pages,
+    )
+    assert result.inserted == result.parsed_count == 2
+    statement = session.get(Statement, proposal.statement_id)
+    assert statement is not None
+    assert statement.parser_id == ("layout_c_credit" if parser_id == "auto" else parser_id)
+    transactions = session.query(Transaction).order_by(Transaction.posted_date).all()
+    assert [(t.description_clean, t.amount_minor, t.issuer_category) for t in transactions] == [
+        ("SAMPLE PAYMENT", -2000, None),
+        ("COMMUNITY THEATER MATINEE RESERVATION", 1375, "Tickets"),
+    ]
+
+
 def test_importing_same_file_twice_is_a_noop(session: Session, tmp_path: Path) -> None:
     pdf_path = tmp_path / "statement.pdf"
     _build_card_pdf(

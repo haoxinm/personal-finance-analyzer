@@ -226,12 +226,16 @@ _LABEL_ROLES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"^total$", "total"),
         (r"^reference( number| no\.?)?$", "reference"),
         (r"^account( number| no\.?)?$", "account"),
-        (r"^(merchant )?category$", "category"),
+        (r"^(merchant\s*)?category$", "category"),
     )
 )
 
 _DATE_ROLES = frozenset({"trans_date", "post_date", "date"})
 _MONEY_ROLES = frozenset({"amount", "debit", "credit", "balance", "total"})
+_SECTION_HEADER_KINDS = {
+    "paymentsandcredits": "credit",
+    "purchases": "purchase",
+}
 
 
 def classify_label(text: str) -> str | None:
@@ -276,6 +280,14 @@ class TableHeader:
     def labels(self) -> tuple[str, ...]:
         return tuple(c.label for c in self.columns)
 
+    def section_label(self) -> tuple[str, str] | None:
+        for column in self.columns:
+            if column.role == "description":
+                kind = _SECTION_HEADER_KINDS.get("".join(column.label.lower().split()))
+                if kind is not None:
+                    return column.label, kind
+        return None
+
 
 def _fragments(row: Row, *, tight: bool = False) -> list[tuple[str, float, float]]:
     """Split a header row into column fragments at wide gaps. ``tight`` splits at a gap barely
@@ -313,6 +325,15 @@ def _stack_columns(rows: Sequence[Row], *, tight: bool = False) -> tuple[HeaderC
     for g in groups:
         label = " ".join(g["parts"])  # type: ignore[arg-type]
         columns.append(HeaderColumn(classify_label(label), label, float(g["x0"]), float(g["x1"])))  # type: ignore[arg-type]
+    # Some repeating headers use the section name as the label of the description column.
+    if (
+        len(columns) >= 3
+        and columns[0].role == "trans_date"
+        and any(c.role == "amount" for c in columns[2:])
+    ):
+        c = columns[1]
+        if c.role is None and "".join(c.label.lower().split()) in _SECTION_HEADER_KINDS:
+            columns[1] = HeaderColumn("description", c.label, c.x0, c.x1)
     # Words printed to the right of the table (a sidebar) are not columns: drop trailing
     # columns that are not recognised column labels.
     while columns and columns[-1].role is None:
@@ -543,18 +564,13 @@ def _money_value(text: str) -> tuple[int, bool] | None:
 _SIDEBAR_GAP_FACTOR = 3.0
 
 
-def _drop_category_sidebar(
-    rows: Sequence[Row], header: TableHeader, top: float
-) -> tuple[Word, ...]:
+def _drop_category_sidebar(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
     """Words of ``rows`` minus a sidebar beside a category-last table. Below the header, a word
     starting past the last header label is kept only while it continues the row's text: a gap from
     the previous kept word wider than ~3 glyph heights starts a separate block, dropped with all
     that follows on the row."""
     kept: list[Word] = []
     for row in rows:
-        if row.top < top:
-            kept.extend(row.words)
-            continue
         prev: Word | None = None
         for w in sorted(row.words, key=lambda w: w.x0):
             if (
@@ -566,6 +582,22 @@ def _drop_category_sidebar(
             kept.append(w)
             prev = w
     return tuple(kept)
+
+
+def _table_words(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
+    # A trailing category can run past its label, so use gaps to distinguish a sidebar.
+    if header.columns[-1].role == "category":
+        return _drop_category_sidebar(rows, header)
+    edge = header.x_max
+    cut = edge + 12.0
+    if header.columns[-1].role in _MONEY_ROLES:
+        return tuple(
+            w
+            for row in rows
+            for w in row.words
+            if w.x0 <= edge or (w.x0 <= cut and is_money_token(w.text))
+        )
+    return tuple(w for row in rows for w in row.words if w.x0 <= cut)
 
 
 def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = None) -> TableScan:
@@ -580,18 +612,17 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
         words = repair_words(page.words)
         rows = _cluster(words)
         headers = find_headers(rows, page_number=page.page_number)
-        header = headers[0] if headers else state.header
-        if header is not None:
-            # A trailing category column holds left-aligned text that may run past its label
-            # (``Payments and Credits``), so it is bounded by gaps rather than a fixed width; any
-            # other table is cut just past its last header label to drop a sidebar.
-            top = rows[header.first_row].top - 1.0 if headers else 0.0
-            if header.columns[-1].role == "category":
-                words = _drop_category_sidebar(rows, header, top)
-            else:
-                cut = header.x_max + 12.0
-                words = tuple(w for w in words if w.top < top or w.x0 <= cut)
-            rows = _cluster(words)
+        if headers:
+            # Each table owns its width. Cropping the page to its first header can remove the
+            # columns of a wider table farther down the page.
+            kept = [w for row in rows[: headers[0].first_row] for w in row.words]
+            for idx, header in enumerate(headers):
+                end = headers[idx + 1].first_row if idx + 1 < len(headers) else len(rows)
+                kept.extend(_table_words(rows[header.first_row : end], header))
+            rows = _cluster(kept)
+            headers = find_headers(rows, page_number=page.page_number)
+        elif state.header is not None:
+            rows = _cluster(_table_words(rows, state.header))
             headers = find_headers(rows, page_number=page.page_number)
         scan.headers.extend(headers)
         starts = {h.first_row: h for h in headers}
@@ -608,6 +639,10 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
                 skip_until = state.header.last_row
                 in_table = True
                 state.reset_continuity()
+                section = state.header.section_label()
+                if section is not None:
+                    state.section, state.section_kind = section
+                    scan.section_headings.append(state.section)
                 continue
             if not in_table or state.header is None:
                 # A heading above a column header can name its section. Text below the table

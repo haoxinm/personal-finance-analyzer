@@ -65,7 +65,12 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
-from personal_finance_analyzer.ingest.table_engine import is_activity_end
+from personal_finance_analyzer.ingest.table_engine import (
+    TableHeader,
+    build_statement,
+    is_activity_end,
+    scan_document,
+)
 
 _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
 
@@ -74,6 +79,7 @@ _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
 _TRANS_DATE_WORDS = ("TRANS", "DATE")
 _AMOUNT_WORD = "AMOUNT"
 _MERCHANT_CATEGORY_WORDS = ("MERCHANT", "CATEGORY")
+_MERCHANT_CATEGORY_RE = re.compile(r"MERCHANT\s*CATEGORY", re.I)
 
 #: Generous width for the rightmost (amount) band — there is no following column to bound it,
 #: and no printed amount comes close to this many points wide.
@@ -165,12 +171,23 @@ def _kind_hint_for_section(section_label: str) -> KindHint:
     return "purchase"
 
 
+def _is_section_header(header: TableHeader) -> bool:
+    return (
+        header.roles
+        in {
+            ("trans_date", "description", "amount"),
+            ("trans_date", "description", "category", "amount"),
+        }
+        and header.section_label() is not None
+    )
+
+
 class LayoutCCreditParser:
     """`StatementParser` for Layout C (§2c "Layout C" — repeating column headers as section
     delimiters)."""
 
     id = "layout_c_credit"
-    version = "1.1.0"
+    version = "1.2.0"
     account_type = "credit"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -183,9 +200,17 @@ class LayoutCCreditParser:
         """
         text = doc.full_text.upper()
         has_trans_date = re.search(r"TRANS\.?\s*DATE", text) is not None
-        has_purchases_and_category = "PURCHASES" in text and "MERCHANT CATEGORY" in text
-        if has_trans_date and has_purchases_and_category:
+        if "PURCHASES" not in text or _MERCHANT_CATEGORY_RE.search(text) is None:
+            return 0.0
+        if has_trans_date and "MERCHANT CATEGORY" in text:
             return 0.9
+        try:
+            if any(
+                _is_section_header(h) and "category" in h.roles for h in scan_document(doc).headers
+            ):
+                return 0.9
+        except ParserError:
+            return 0.0
         return 0.0
 
     def parse(self, doc: ExtractedDoc) -> ParsedStatement:
@@ -196,6 +221,24 @@ class LayoutCCreditParser:
                 in this layout carry no year, so the period is mandatory).
             UnsupportedLayoutError: no Layout C column-header row was found at all.
         """
+        if _MERCHANT_CATEGORY_RE.search(doc.full_text) is not None:
+            scan = scan_document(doc)
+            if any(
+                _is_section_header(h)
+                and (
+                    h.stack_height > 1
+                    or any(
+                        c.label.upper() in {"MERCHANTCATEGORY", "PAYMENTSANDCREDITS"}
+                        for c in h.columns
+                    )
+                )
+                for h in scan.headers
+            ):
+                parsed = build_statement(doc, scan, parser_id=self.id)
+                if parsed.account_hint.mask is None and (mask := _extract_mask(doc)) is not None:
+                    parsed = replace(parsed, account_hint=replace(parsed.account_hint, mask=mask))
+                return parsed
+
         summary = extract_period_and_balances(doc)
         if summary.period_start is None or summary.period_end is None:
             raise ParserError(
