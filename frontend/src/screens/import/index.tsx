@@ -9,6 +9,7 @@ import { Page, PageHeader } from "@/components/primitives/page";
 import { ErrorState, LoadingState } from "@/components/primitives/states";
 import { useSelectedUser } from "@/hooks/use-selected-user";
 import type { JobEvent } from "@/hooks/use-job-progress";
+import { isCsvFile } from "@/utils";
 
 import {
   fetchStatement,
@@ -19,7 +20,7 @@ import {
   useLayoutSpecs,
   useUploadStatement,
 } from "./api";
-import { CsvImportPanel } from "./csv-import-panel";
+import { CsvImportPanel, type CsvImportItem } from "./csv-import-panel";
 import { FolderImportsPanel } from "./folder-imports-panel";
 import { ImportedStatementsPanel, type OpenRequest } from "./imported-statements-panel";
 import { IssuerExtractorPicker } from "./issuer-extractor-picker";
@@ -83,9 +84,8 @@ function rememberInfoFor(
   return info;
 }
 
-/** The Import screen (P3-A): drag-and-drop multiple statement PDFs, resolve the two-phase
- * import's user choice up front (D4) and its issuer/extractor choice per file (§2f.2), and
- * show live progress and outcomes through to reconciliation. */
+/** Choose the import owner up front, then confirm extraction for each PDF or set the account
+ * and amount direction for each transaction CSV. */
 function ImportScreen() {
   const usersQuery = useUsers();
   const queryClient = useQueryClient();
@@ -107,8 +107,9 @@ function ImportScreen() {
   const [finishHint, setFinishHint] = React.useState<string | null>(null);
   const [openRequest, setOpenRequest] = React.useState<OpenRequest | null>(null);
   const [pickedUserId, setPickedUserId] = React.useState<number | null>(null);
-  const selectedUserId: number | null =
-    sel.selectedUserId ?? (users.some((u) => u.id === pickedUserId) ? pickedUserId : null);
+  const selectedUser = users.find((user) => user.id === (sel.selectedUserId ?? pickedUserId));
+  const [csvItems, setCsvItems] = React.useState<CsvImportItem[]>([]);
+  const nextCsvId = React.useRef(0);
 
   // `mutateAsync`, not `mutate(vars, { onSuccess, onError })`: TanStack Query v5 fires per-call
   // callbacks only for the *latest* `mutate` on a shared `useMutation`, so with several files in
@@ -258,14 +259,31 @@ function ImportScreen() {
 
   const handleFiles = React.useCallback(
     (files: File[]) => {
-      if (selectedUserId === null) return;
-      const clientIds = queueFiles(files, selectedUserId);
-      files.forEach((file, index) => {
+      if (!selectedUser) return;
+      const pdfs: File[] = [];
+      const csvs: CsvImportItem[] = [];
+      for (const file of files) {
+        if (isCsvFile(file)) {
+          csvs.push({
+            id: nextCsvId.current++,
+            file,
+            fileName: file.name,
+            userId: selectedUser.id,
+            ownerName: selectedUser.name,
+          });
+        } else {
+          pdfs.push(file);
+        }
+      }
+      if (csvs.length > 0) setCsvItems((previous) => [...previous, ...csvs]);
+      if (pdfs.length === 0) return;
+      const clientIds = queueFiles(pdfs, selectedUser.id);
+      pdfs.forEach((file, index) => {
         const clientId = clientIds[index];
-        if (clientId !== undefined) void uploadFile(clientId, file, selectedUserId);
+        if (clientId !== undefined) void uploadFile(clientId, file, selectedUser.id);
       });
     },
-    [selectedUserId, queueFiles, uploadFile],
+    [selectedUser, queueFiles, uploadFile],
   );
 
   // Once an item's extract job reaches a terminal state, refresh its statement (and, once
@@ -376,9 +394,11 @@ function ImportScreen() {
   const header = (
     <PageHeader
       title="Import statements"
-      description="Upload statement PDFs or a transaction CSV. PDFs are matched to an issuer and extractor that you can change before importing."
+      description="Upload statement PDFs or transaction CSVs. PDFs are matched to an issuer and extractor that you can change before importing."
     />
   );
+  const isOwnerVisible = (userId: number | null) => sel.selectedUserId === null || userId === sel.selectedUserId;
+  const visibleItems = items.filter((item) => isOwnerVisible(item.userId));
 
   if (usersQuery.isLoading) {
     return (
@@ -407,7 +427,7 @@ function ImportScreen() {
           <select
             aria-label="Importing for"
             className="h-9 rounded-md border border-input bg-transparent px-3 text-sm text-foreground"
-            value={selectedUserId ?? ""}
+            value={selectedUser?.id ?? ""}
             onChange={(event) => setPickedUserId(event.target.value === "" ? null : Number(event.target.value))}
           >
             <option value="">Choose a user…</option>
@@ -426,7 +446,14 @@ function ImportScreen() {
       )}
 
       <div ref={dropRef} className="flex flex-col gap-2">
-        <FileDropZone onFiles={handleFiles} disabled={selectedUserId === null} />
+        <FileDropZone
+          onFiles={handleFiles}
+          disabled={!selectedUser}
+          acceptCsv
+          title="Drag PDFs or CSVs here, or click to browse"
+          hint="Use digital PDFs with selectable text or transaction CSV exports."
+          inputLabel="Choose statement PDFs or transaction CSVs"
+        />
         {finishHint ? (
           <p role="status" className="text-sm text-muted-foreground" data-testid="finish-hint">
             {finishHint}
@@ -434,16 +461,27 @@ function ImportScreen() {
         ) : null}
       </div>
 
-      <CsvImportPanel userId={selectedUserId} />
+      {csvItems.map((item) => (
+        <CsvImportPanel
+          key={item.id}
+          item={item}
+          hidden={!isOwnerVisible(item.userId)}
+          onImported={() => setCsvItems((previous) => previous.map((entry) => (
+            entry.id === item.id ? { ...entry, file: null } : entry
+          )))}
+          onDismiss={() => setCsvItems((previous) => previous.filter((entry) => entry.id !== item.id))}
+        />
+      ))}
 
-      <SummaryBar items={items} />
+      <SummaryBar items={visibleItems} />
 
       {items.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div className={visibleItems.length > 0 ? "flex flex-col gap-3" : "hidden"}>
           {items.map((item) => (
             <StatementCard
               key={item.clientId}
               item={item}
+              hidden={!isOwnerVisible(item.userId)}
               onJobEvent={handleJobEvent}
               onConfirm={() => void confirmImport(item)}
               onReimportExisting={reimportExisting}

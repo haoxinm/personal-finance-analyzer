@@ -1,22 +1,23 @@
 import * as React from "react";
 
-import { cn } from "@/utils";
+import { cn, isCsvFile } from "@/utils";
 
 export interface FileDropZoneProps {
   onFiles: (files: File[]) => void;
   disabled?: boolean;
-  /** Overrides for the tax-form importer; defaults keep the statement wording. */
+  acceptCsv?: boolean;
+  /** Overrides for each importer; defaults keep the PDF statement wording. */
   title?: string;
   hint?: string;
   inputLabel?: string;
 }
 
-/** Drag-and-drop (or click-to-browse) multiple PDFs (statements, tax forms). Filters to
- * `.pdf`/`application/pdf` client-side as a friendly first pass — the server re-checks the
- * magic bytes regardless (A12), so this is UX only, never the security boundary. */
+/** Drag-and-drop or browse for multiple PDFs, and optionally CSVs. The server validates file
+ * contents regardless of the filename or MIME type. */
 export function FileDropZone({
   onFiles,
   disabled = false,
+  acceptCsv = false,
   title = "Drag statements here, or click to browse",
   hint = "Native digital PDFs only — scanned or photographed statements can\u2019t be read.",
   inputLabel = "Choose statement PDFs",
@@ -27,12 +28,13 @@ export function FileDropZone({
   const acceptFiles = React.useCallback(
     (fileList: FileList | null) => {
       if (!fileList) return;
-      const pdfs = Array.from(fileList).filter(
-        (file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
+      const accepted = Array.from(fileList).filter(
+        (file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf") ||
+          (acceptCsv && isCsvFile(file)),
       );
-      if (pdfs.length > 0) onFiles(pdfs);
+      if (accepted.length > 0) onFiles(accepted);
     },
-    [onFiles],
+    [acceptCsv, onFiles],
   );
 
   return (
@@ -57,9 +59,8 @@ export function FileDropZone({
         }
       }}
       onDragOver={(event) => {
-        if (disabled) return;
         event.preventDefault();
-        setIsDraggingOver(true);
+        if (!disabled) setIsDraggingOver(true);
       }}
       onDragLeave={() => setIsDraggingOver(false)}
       onDrop={(event) => {
@@ -73,7 +74,7 @@ export function FileDropZone({
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept={acceptCsv ? "application/pdf,.pdf,text/csv,.csv" : "application/pdf,.pdf"}
         multiple
         disabled={disabled}
         className="hidden"

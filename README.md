@@ -595,9 +595,11 @@ looks off:
 
 ### Importing transaction CSVs
 
-In **Spending › Import**, choose the owner and open **Import transactions from CSV**. Select a
-UTF-8 export with a header row, up to 10,000 transaction rows and 25 MB. Commas, semicolons, and
-tabs are supported as delimiters.
+In **Spending › Import**, choose the owner, then drop transaction CSVs into the upload area or
+click it to browse. You can add multiple files, including statement PDFs, together. Review the
+account and amount direction for each CSV, then click **Import CSV** on that file. Use UTF-8
+exports with a header row, up to 10,000 transaction rows and 25 MB. Commas, semicolons, and tabs
+are supported as delimiters.
 
 - **Discover exports** include transaction and posting dates, a description, a signed amount, and
   a category. They use positive amounts for spending. **Automatic (Discover only)** uses the owner's

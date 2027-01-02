@@ -41,7 +41,7 @@ test("import a statement, confirm the extractor, review it, and see an overview 
   await expect(page).toHaveURL(/\/spending\/import/);
   await expect(page.getByRole("heading", { name: "Import statements" })).toBeVisible();
 
-  await page.getByLabel("Choose statement PDFs").setInputFiles(FIXTURE_PDF);
+  await page.getByLabel("Choose statement PDFs or transaction CSVs").setInputFiles(FIXTURE_PDF);
 
   // The upload landed and proposed the built-in layout_b_credit parser, but no issuer matched
   // yet on this fresh install (§2f.4) — create one inline (§P3-A).
@@ -53,7 +53,7 @@ test("import a statement, confirm the extractor, review it, and see an overview 
 
   // Extraction, then classification (LLM mode "none" — no network call, §D2), finish and the
   // summary line reports an exact needs-review count (`pollClassifyJobNeedsReview`, §3.12).
-  await expect(page.getByRole("status")).toContainText(/statement.*imported/, { timeout: 30_000 });
+  await expect(page.getByRole("status")).toContainText(/1 PDF imported/, { timeout: 30_000 });
   await expect(page.getByRole("status")).toContainText(/need review/);
 
   // --- Review ---------------------------------------------------------------------------------
@@ -68,4 +68,12 @@ test("import a statement, confirm the extractor, review it, and see an overview 
   await expect(chart).toBeVisible();
   await expect(chart.locator("svg.recharts-surface").first()).toBeVisible();
   await expect(chart.locator("svg path, svg rect")).not.toHaveCount(0);
+
+  // Imported spending adds a forecast history row with an editable net worth field.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.goto(new URL("/net-worth/forecast", baseUrl()).toString());
+  const history = page.getByRole("table", { name: "Net worth, income, tax and spending by year" });
+  await expect(history.getByLabel(/Manual net worth for \d{4}/).first()).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "Forecast history horizontal page overflow").toBeLessThanOrEqual(1);
 });
