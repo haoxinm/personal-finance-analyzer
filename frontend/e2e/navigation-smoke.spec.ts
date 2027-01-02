@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 import { expect, test } from "@playwright/test";
 
 // Read-only coverage against the isolated home created by global setup. No assumptions about

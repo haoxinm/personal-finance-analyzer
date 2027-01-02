@@ -22,6 +22,20 @@ const POLL_BUDGET_MS = 30 * 60 * 1000;
 /** Jobs already being followed (keyed per query client), so a job is never followed twice. */
 const following = new WeakMap<QueryClient, Set<string>>();
 
+/** Wait for an import job result with the same bounded backoff as background follow-up. */
+export async function waitForStatementJob(jobId: string) {
+  let delay = POLL_START_MS;
+  let waited = 0;
+  for (;;) {
+    const job = await fetchJob(jobId).catch(() => null);
+    if (job && TERMINAL.has(job.status)) return job;
+    if (waited >= POLL_BUDGET_MS) return null;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    waited += delay;
+    delay = Math.min(POLL_CAP_MS, Math.round(delay * POLL_FACTOR));
+  }
+}
+
 /** Follow a job (and the classification job it spawned) to the end, refreshing everything that
  * shows imported data after each, whatever happens to the component that started it. Accepts the
  * job id or the promise of one (a request still in flight); never throws. Module-level on purpose:
@@ -45,21 +59,7 @@ export async function followInBackground(
       if (active.has(next)) return; // another follower already has this job (and its classify job)
       active.add(next);
       claimed.push(next);
-      let job: Awaited<ReturnType<typeof fetchJob>> = null;
-      let delay = POLL_START_MS;
-      let waited = 0;
-      for (;;) {
-        try {
-          job = await fetchJob(next);
-        } catch {
-          job = null;
-        }
-        if (job && TERMINAL.has(job.status)) break;
-        if (waited >= POLL_BUDGET_MS) break;
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        waited += delay;
-        delay = Math.min(POLL_CAP_MS, Math.round(delay * POLL_FACTOR));
-      }
+      const job = await waitForStatementJob(next);
       void queryClient.invalidateQueries();
       next = job?.classify_job_id;
     }
@@ -137,9 +137,9 @@ export function usePatchStatementOwner() {
 export function useDeleteStatement() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ statementId, deletePdf }: { statementId: number; deletePdf: boolean }) => {
+    mutationFn: async ({ statementId, deletePdf, onlyUnfinished }: { statementId: number; deletePdf: boolean; onlyUnfinished?: boolean }) => {
       const { error } = await apiClient.DELETE("/statements/{statement_id}", {
-        params: { path: { statement_id: statementId }, query: { delete_pdf: deletePdf } },
+        params: { path: { statement_id: statementId }, query: { delete_pdf: deletePdf, only_unfinished: onlyUnfinished } },
       });
       throwIfError(error);
     },

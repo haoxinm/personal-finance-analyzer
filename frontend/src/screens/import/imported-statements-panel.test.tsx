@@ -76,6 +76,7 @@ interface World {
   /** Reparse answers in order (the last repeats); overrides `reparse`. */
   reparseSequence?: { status: number; body: unknown }[];
   templates?: Record<string, unknown>[];
+  bulkDeleteFailureId?: number;
 }
 
 function makeFetch(world: World) {
@@ -84,6 +85,10 @@ function makeFetch(world: World) {
     const request = await describeRequest(input);
     calls.push(request);
     const { url, method } = request;
+    const extracting = /\/statements\/(\d+)\/extract$/.exec(url);
+    if (extracting && method === "POST") {
+      return jsonResponse({ job_id: `bulk-${extracting[1]}` }, 202);
+    }
     if (url.includes("/reparse") && method === "POST") {
       const seq = world.reparseSequence;
       const answer = seq
@@ -123,7 +128,15 @@ function makeFetch(world: World) {
     if (url.includes("/api/jobs/job-1")) {
       return jsonResponse(world.job ?? { id: "job-1", kind: "import", status: "done", progress: 1, inserted: 42, restored_edits: 3 });
     }
-    if (url.includes("/api/statements/") && method === "DELETE") return new Response(null, { status: 204 });
+    if (url.includes("/api/statements/") && method === "DELETE") {
+      const path = new URL(url);
+      if (path.searchParams.get("only_unfinished") === "true") {
+        const id = Number(path.pathname.split("/").at(-1));
+        if (id === world.bulkDeleteFailureId) return jsonResponse({ detail: "Could not delete this statement." }, 409);
+        world.statements = world.statements.filter((row) => row.id !== id);
+      }
+      return new Response(null, { status: 204 });
+    }
     const byId = /\/api\/statements\/(\d+)$/.exec(url);
     if (byId && method === "GET") {
       const found = world.statements.find((r) => String(r.id) === byId[1]);
@@ -172,21 +185,23 @@ async function renderPanel(
   const { Toaster } = await import("@/components/ui/toaster");
   const { ToastContextProvider } = await import("@/components/ui/toast-provider");
   const queryClient = extras.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const panel = (person: number | null) => (
     <QueryClientProvider client={queryClient}>
       <ToastContextProvider>
         <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ImportedStatementsPanel
-            userId={userId}
-            onFinishImport={onFinishImport as never}
+            userId={person}
+            onFinishImport={onFinishImport}
             request={extras.request}
             onRequestHandled={extras.onRequestHandled}
           />
         </MemoryRouter>
         <Toaster />
       </ToastContextProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(panel(userId));
+  return { ...view, setPerson: (person: number | null) => view.rerender(panel(person)) };
 }
 
 describe("statement helpers", () => {
@@ -371,12 +386,12 @@ describe("ImportedStatementsPanel", () => {
     await renderPanel(fn);
     const rows = await screen.findAllByTestId("imported-statement");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByText("chase-march.pdf")).toBeInTheDocument();
-    await waitFor(() => expect(within(rows[0]!).getByText("Chase credit")).toBeInTheDocument());
-    expect(within(rows[0]!).getByText("42 transactions")).toBeInTheDocument();
-    expect(within(rows[0]!).queryByText(/reconcile/)).not.toBeInTheDocument();
-    expect(within(rows[1]!).getByText(/Totals don.t reconcile/)).toHaveTextContent("$12.50");
-    expect(within(rows[0]!).getByRole("link", { name: "View transactions" })).toHaveAttribute(
+    expect(within(rows[0]!).getByText(/Totals don.t reconcile/)).toHaveTextContent("$12.50");
+    expect(within(rows[1]!).getByText("chase-march.pdf")).toBeInTheDocument();
+    await waitFor(() => expect(within(rows[1]!).getByText("Chase credit")).toBeInTheDocument());
+    expect(within(rows[1]!).getByText("42 transactions")).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText(/reconcile/)).not.toBeInTheDocument();
+    expect(within(rows[1]!).getByRole("link", { name: "View transactions" })).toHaveAttribute(
       "href",
       "/spending/transactions?statement_id=1&include_non_spend=true",
     );
@@ -1371,5 +1386,141 @@ describe("statement edit features", () => {
       MockEventSource.instances[0]!.onmessage?.({ data: JSON.stringify({ status: "done", progress: 1 }) });
     });
     expect(await screen.findByTestId("reimport-result")).toHaveTextContent("2 hand-added transactions matched rows now read");
+  });
+});
+
+describe("unfinished statement actions", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("always shows older unfinished and flagged statements before the collapsed list", async () => {
+    const { fn } = makeFetch({
+      statements: [
+        ...Array.from({ length: 12 }, (_, index) =>
+          statement({ id: index + 1, original_name: `regular-${index + 1}.pdf` })),
+        statement({ id: 20, status: "no_text_layer", original_name: "unreadable.pdf", period_end: "2020-01-01" }),
+        statement({ id: 21, attention: ["all_duplicates"], original_name: "duplicates.pdf", period_end: "2020-02-01" }),
+        statement({ id: 22, pdf_missing: true, original_name: "missing.pdf", period_end: "2020-03-01" }),
+      ],
+    });
+    await renderPanel(fn);
+    const rows = await screen.findAllByTestId("imported-statement");
+    expect(rows).toHaveLength(13);
+    expect(rows[0]).toHaveTextContent("missing.pdf");
+    expect(rows[1]).toHaveTextContent("duplicates.pdf");
+    expect(rows[2]).toHaveTextContent("unreadable.pdf");
+    expect(screen.getByRole("checkbox", { name: "Select unreadable.pdf" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Select missing.pdf" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all (15)" }));
+    expect(screen.getAllByTestId("imported-statement")).toHaveLength(15);
+  });
+
+  it("keeps original files and reports partial failures when deleting selected unfinished statements", async () => {
+    const { fn, calls } = makeFetch({
+      statements: [
+        statement({ id: 2, status: "awaiting_extractor", original_name: "waiting.pdf", txn_count: 0, pdf_in_place: true }),
+        statement({ id: 3, status: "error", original_name: "broken.pdf", txn_count: 0, manual_count: 1 }),
+        statement({ id: 4, user_id: 2, status: "error", original_name: "someone-else.pdf" }),
+        statement(),
+      ],
+      bulkDeleteFailureId: 3,
+    });
+    await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select all unfinished (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected…" }));
+    const confirm = screen.getByRole("alertdialog", { name: "Confirm delete selected" });
+    expect(confirm).toHaveTextContent("Delete 2 statements and 1 transaction");
+    expect(confirm).toHaveTextContent("Original files are kept");
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+    await userEvent.click(within(confirm).getByRole("button", { name: "Delete statements" }));
+    expect(await screen.findByText(/1 statement deleted/)).toHaveTextContent("1 statement could not be completed");
+    expect(screen.getByText(/Could not delete this statement/)).toHaveTextContent("broken.pdf");
+    expect(screen.getByRole("checkbox", { name: "Select broken.pdf" })).toBeChecked();
+    expect(screen.queryByText("waiting.pdf")).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "DELETE").map((call) => new URL(call.url).pathname).sort())
+      .toEqual(["/api/statements/2", "/api/statements/3"]);
+    for (const call of calls.filter((request) => request.method === "DELETE")) {
+      const query = new URL(call.url).searchParams;
+      expect(query.get("delete_pdf")).toBe("false");
+      expect(query.get("only_unfinished")).toBe("true");
+    }
+  });
+
+  it("uses explicit local extraction and shows the failure detail of a completed import job", async () => {
+    const { fn, calls } = makeFetch({
+      llm: "remote",
+      statements: [
+        statement({ id: 2, status: "awaiting_extractor", original_name: "llm-remembered.pdf", parser_id: "llm" }),
+        statement({ id: 3, status: "error", original_name: "broken.pdf" }),
+        statement({ id: 4, status: "no_text_layer", original_name: "unreadable.pdf" }),
+      ],
+      jobs: {
+        "bulk-2": { id: "bulk-2", kind: "import", status: "done", progress: 1 },
+        "bulk-3": { id: "bulk-3", kind: "import", status: "error", progress: 1, error_detail: "No layout matched." },
+      },
+    });
+    await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select all unfinished (3)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Finish selected…" }));
+    const confirm = screen.getByRole("alertdialog", { name: "Confirm finish selected" });
+    expect(confirm).toHaveTextContent("Finish 2 statements with local auto-detection");
+    await userEvent.click(within(confirm).getByRole("button", { name: "Finish statements" }));
+    expect(await screen.findByText(/1 statement finished/)).toHaveTextContent("1 statement could not be completed");
+    expect(screen.getByText(/No layout matched/)).toHaveTextContent("broken.pdf");
+    const extracts = calls.filter((call) => call.url.endsWith("/extract"));
+    expect(extracts.map((call) => new URL(call.url).pathname).sort()).toEqual(["/api/statements/2/extract", "/api/statements/3/extract"]);
+    for (const call of extracts) {
+      expect(call.body).toEqual({ issuer_id: 3, parser_id: "auto", remember: false, local_only: true });
+    }
+  });
+
+  it("shows a CSV source without PDF warnings or PDF actions", async () => {
+    const { fn } = makeFetch({ statements: [
+      statement({ original_name: "transactions.csv", parser_id: "transaction_csv", has_pdf: false, pdf_missing: true, attention: ["pdf_missing", "sign_flip"] }),
+    ] });
+    await renderPanel(fn);
+    expect(await screen.findByText("Imported from CSV")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Re-import/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/PDF not found|no copy of the pdf/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete transactions.csv" }));
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/PDF/);
+  });
+
+  it("stops an in-progress batch before the next statement when switching people", async () => {
+    const { fn, calls } = makeFetch({ statements: [
+      statement({ id: 2, status: "error", original_name: "broken.pdf" }),
+      statement({ id: 3, status: "error", original_name: "broken-too.pdf" }),
+      statement({ id: 4, user_id: 2, status: "error", original_name: "sams.pdf" }),
+    ] });
+    const original = fn.getMockImplementation()!;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let finishingDelete: Promise<Response> | undefined;
+    fn.mockImplementation((input, init) => {
+      if (input instanceof Request && input.method === "DELETE") {
+        finishingDelete = original(input, init).then(async (response) => {
+          await gate;
+          return response;
+        });
+        return finishingDelete;
+      }
+      return original(input, init);
+    });
+    const view = await renderPanel(fn);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select all unfinished (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete statements" }));
+    await waitFor(() => expect(calls.filter((request) => request.method === "DELETE")).toHaveLength(1));
+    expect(screen.getByText("0 of 2 statements processed")).toBeInTheDocument();
+    view.setPerson(2);
+    expect(await screen.findByText("sams.pdf")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select sams.pdf" })).not.toBeChecked();
+    await act(async () => {
+      release();
+      await finishingDelete;
+    });
+    expect(calls.filter((request) => request.method === "DELETE")).toHaveLength(1);
   });
 });

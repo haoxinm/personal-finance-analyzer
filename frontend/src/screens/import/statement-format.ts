@@ -3,6 +3,8 @@ import type { components } from "@/api/client";
 type Statement = components["schemas"]["Statement"];
 type Job = components["schemas"]["Job"];
 
+export const isTransactionCsv = (statement: Statement) => statement.parser_id === "transaction_csv";
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function formatDay(iso: string, withYear: boolean): string {
@@ -123,7 +125,9 @@ export function attentionNotes(statement: Statement, which: "active" | "dismisse
     notes.push({
       code: "no_transactions",
       tone: "warn",
-      text: "No transactions were found. The wrong extractor or pages were probably used.",
+      text: isTransactionCsv(statement)
+        ? "No transactions were found in the CSV."
+        : "No transactions were found. The wrong extractor or pages were probably used.",
     });
   }
   if (flags.has("all_duplicates")) {
@@ -134,14 +138,14 @@ export function attentionNotes(statement: Statement, which: "active" | "dismisse
       text: `All ${plural(n, "transaction")} ${n === 1 ? "was" : "were"} already on file from another statement.`,
     });
   }
-  if (flags.has("layout_drift")) {
+  if (!isTransactionCsv(statement) && flags.has("layout_drift")) {
     for (const warning of parseShapeWarnings(statement.shape_warnings)) {
       if (flags.has("no_transactions") && warning.startsWith(NO_ROWS_WARNING_PREFIX)) continue;
       notes.push({ code: "layout_drift", tone: "warn", text: warning });
     }
   }
-  if (flags.has("pdf_missing")) notes.push({ code: "pdf_missing", tone: "warn", text: PDF_MISSING_REASON });
-  if (flags.has("sign_flip")) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
+  if (!isTransactionCsv(statement) && flags.has("pdf_missing")) notes.push({ code: "pdf_missing", tone: "warn", text: PDF_MISSING_REASON });
+  if (!isTransactionCsv(statement) && flags.has("sign_flip")) notes.push({ code: "sign_flip", tone: "warn", text: SIGN_FLIP_NOTE });
   return notes;
 }
 
@@ -199,6 +203,7 @@ export function statementSource(
   statement: Statement,
   specs: readonly components["schemas"]["LayoutSpec"][] = [],
 ): string {
+  if (isTransactionCsv(statement)) return "Imported from CSV";
   const template = specs.find((spec) => spec.id === statement.layout_spec_id);
   const source = template?.name ?? (statement.layout_spec_id != null
     ? `Template #${statement.layout_spec_id}`

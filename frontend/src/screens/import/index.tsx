@@ -116,13 +116,14 @@ function ImportScreen() {
   // Items whose extract request is in flight: a second confirm (a peer refresh racing the
   // user's click, or a double click) must never send another.
   const inFlight = React.useRef(new Set<string>());
+  const bulkLockedStatements = React.useRef(new Set<number>());
   const confirmImport = React.useCallback(
     async (item: ImportItem) => {
       if (item.statementId === undefined || item.issuerId === null || item.extractorChoice === null) {
         return;
       }
       if (item.selectedPages?.length === 0) return;
-      if (inFlight.current.has(item.clientId)) return;
+      if (inFlight.current.has(item.clientId) || bulkLockedStatements.current.has(item.statementId)) return;
       inFlight.current.add(item.clientId);
       const choice = item.extractorChoice;
       try {
@@ -298,8 +299,16 @@ function ImportScreen() {
 
   // Resume a staged statement from its saved PDF, with a fresh proposal for review.
   const resuming = React.useRef(new Set<number>());
+  const isStatementImporting = (id: number) => resuming.current.has(id) || itemsRef.current.some(
+    (item) => item.statementId === id && (item.status === "extracting" || inFlight.current.has(item.clientId)),
+  );
+  const claimForBulkAction = (id: number) => {
+    if (isStatementImporting(id) || bulkLockedStatements.current.has(id)) return undefined;
+    bulkLockedStatements.current.add(id);
+    return () => { bulkLockedStatements.current.delete(id); };
+  };
   const finishImport = React.useCallback((statement: Statement) => {
-    if (resuming.current.has(statement.id)) return;
+    if (resuming.current.has(statement.id) || bulkLockedStatements.current.has(statement.id)) return;
     if (itemsRef.current.some((item) => item.statementId === statement.id)) {
       setFinishHint("This statement is already in the import list below.");
       dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -476,6 +485,9 @@ function ImportScreen() {
       <ImportedStatementsPanel
         userId={sel.selectedUserId}
         onFinishImport={finishImport}
+        isStatementImporting={isStatementImporting}
+        claimForBulkAction={claimForBulkAction}
+        onBulkActionSuccess={(statementId) => dispatch({ type: "statement_handled_in_bulk", statementId })}
         request={openRequest}
         onRequestHandled={requestHandled}
       />
