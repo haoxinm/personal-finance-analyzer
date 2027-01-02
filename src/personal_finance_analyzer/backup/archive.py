@@ -403,15 +403,15 @@ def _strip_url_credentials(url: str) -> str:
 
 
 def _portable_config(raw: bytes) -> bytes:
-    """``config.toml`` without anything that can carry a secret: ``[llm] extra_headers`` (e.g. an
-    ``Authorization`` header), credentials embedded in ``[llm] base_url``, and the whole
-    ``[secrets]`` table (the plaintext-key-file opt-in belongs to this machine and must not travel
-    to another one). The API key itself is never in this file (it is in the OS keychain)."""
+    """``config.toml`` without credentials or machine-local settings. This includes
+    ``[llm] extra_headers``, credentials embedded in ``[llm] base_url``, the ``[secrets]`` opt-in,
+    and the ``[storage]`` documents path."""
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise BackupError(f"config.toml is not valid TOML ({exc}); fix or remove it first") from exc
     data.pop("secrets", None)
+    data.pop("storage", None)
     llm = data.get("llm")
     if isinstance(llm, dict):
         llm.pop("extra_headers", None)
@@ -1131,29 +1131,25 @@ def _migrate_staged(db_file: Path) -> None:
         engine.dispose()
 
 
-def _carry_over_secrets(old_home: Path, new_home: Path) -> bool:
-    """Bring this machine's own secret state into ``new_home`` (the restored directory, not yet in
-    place): the ``secrets/`` directory of ``old_home`` (the plaintext key file the user opted into
-    here) and its ``[secrets]`` table of ``config.toml``, overwriting whatever ``[secrets]`` the
-    archive carried. Whether this machine allows a plaintext key file is this machine's decision,
-    not the archive's. Returns whether a key file was carried over."""
-    secrets_table: dict[str, Any] = {}
+def _carry_over_machine_state(old_home: Path, new_home: Path) -> bool:
+    """Apply this machine's ``[secrets]`` and ``[storage]`` settings to the restored configuration,
+    removing any values supplied by an older archive. Also copy the local plaintext key file, if
+    present. Returns whether a key file was carried over."""
     try:
         old_config = tomllib.loads((old_home / "config.toml").read_text(encoding="utf-8"))
-        candidate = old_config.get("secrets")
-        if isinstance(candidate, dict):
-            secrets_table = candidate
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        pass  # no (readable) config: nothing to carry
+        old_config = {}
     new_config_path = new_home / CONFIG_MEMBER
     try:
         data = tomllib.loads(new_config_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         data = {}
-    data.pop("secrets", None)
-    if secrets_table:
-        data["secrets"] = secrets_table
-    if data:
+    for section in ("secrets", "storage"):
+        data.pop(section, None)
+        local = old_config.get(section)
+        if isinstance(local, dict) and local:
+            data[section] = local
+    if data or new_config_path.is_file():
         new_config_path.write_text(tomli_w.dumps(data), encoding="utf-8")
     old_secrets = old_home / "secrets"
     if not old_secrets.is_dir() or not any(old_secrets.iterdir()):
@@ -1286,7 +1282,7 @@ def restore_backup(
         if before_swap is not None:
             before_swap()
         _check_target(target, replace=replace)
-        kept_secrets = _carry_over_secrets(target, new_home) if target.is_dir() else False
+        kept_secrets = _carry_over_machine_state(target, new_home)
         if _db_in_use(existing_db_file(target)):
             raise RestoreTargetError(
                 "the current database is open in another process (is `pfa serve` "
