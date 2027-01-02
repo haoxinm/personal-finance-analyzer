@@ -170,10 +170,10 @@ describe("ImportScreen", () => {
       await heldProposal;
     });
     expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Import", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("link", { name: "Show Alex" }));
-    expect(await screen.findByRole("button", { name: "Import", exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
     expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
   });
 
