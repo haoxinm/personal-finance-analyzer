@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import {
   ADD_PARAM,
   DOCUMENT_PARAM,
+  READ_LLM_PARAM,
+  useTaxLlmConfigured,
   useUploadTaxDocument,
   type TaxImportResponse,
 } from "../hooks";
@@ -36,6 +38,7 @@ interface UploadOutcome {
   details: string[];
   /** Set when a document row exists that figures can be added to by hand. */
   documentId?: number;
+  hasPages?: boolean;
 }
 
 function outcomeFor(file: File, r: TaxImportResponse): UploadOutcome {
@@ -71,6 +74,7 @@ function outcomeFor(file: File, r: TaxImportResponse): UploadOutcome {
         message: r.error ?? "This file could not be read as a tax form.",
         details,
         documentId: r.document.id,
+        hasPages: r.document.page_count != null,
       };
   }
 }
@@ -78,6 +82,7 @@ function outcomeFor(file: File, r: TaxImportResponse): UploadOutcome {
 /** Upload W-2 / 1099 / 1040 PDFs for one user and list what became of each file. */
 export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
   const upload = useUploadTaxDocument();
+  const llmConfigured = useTaxLlmConfigured();
   // The drop zone needs one concrete user; with "All users" selected the user picks one here.
   const [uploadUser, setUploadUser] = React.useState<number | null>(null);
   const targetUserId = selectedUserId ?? users.find((user) => user.id === uploadUser)?.id ?? users[0]?.id ?? null;
@@ -144,7 +149,7 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
         onFiles={(f) => void onFiles(f)}
         disabled={uploading || targetUserId === null || yearInvalid}
         title="Drag tax forms here, or click to browse"
-        hint="W-2, 1099 and 1040 PDFs. Searchable copies work best. Local OCR requires Tesseract."
+        hint="W-2, 1099, Form 1040 and Form 1040-NR PDFs. Searchable copies work best. Local OCR requires Tesseract."
         inputLabel="Choose tax form PDFs"
       />
       <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -164,7 +169,7 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
         className="text-xs text-muted-foreground"
         data-testid="tax-privacy-note"
       >
-        {TAX_PRIVACY_NOTE}
+        Uploads are read locally. {TAX_PRIVACY_NOTE}
       </p>
       {uploading ? (
         <p role="status" className="text-sm">
@@ -192,6 +197,13 @@ export function TaxUploadPanel({ users, selectedUserId }: TaxUploadPanelProps) {
                     to={`/tax/documents?${DOCUMENT_PARAM}=${o.documentId}&${ADD_PARAM}=1`}
                   >
                     Add figures manually
+                  </Link>
+                </Button>
+              ) : null}
+              {o.documentId !== undefined && o.hasPages && llmConfigured ? (
+                <Button asChild size="sm" variant="outline" className="ml-2">
+                  <Link to={`/tax/documents?${DOCUMENT_PARAM}=${o.documentId}&${READ_LLM_PARAM}=1`}>
+                    Review pages for LLM reading
                   </Link>
                 </Button>
               ) : null}

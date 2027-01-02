@@ -718,6 +718,14 @@ describe("read pages with the LLM", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("opens page review from a failed upload link without sending pages", async () => {
+    setupLlm();
+    initialEntry = "/tax/documents?doc=5&read-llm=1";
+    renderPanel([failed()]);
+    expect(await screen.findByTestId("llm-read-section")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("preselects the fallback pages, previews collapsed, and sends after confirming", async () => {
     setupLlm();
     post.mockImplementation(() =>
@@ -995,6 +1003,14 @@ it("shows mixed sources and links joint filers to the owner's year", () => {
   expect(screen.getByText(/Joint return\. Keep one copy/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Review filing status/ }))
     .toHaveAttribute("href", "/tax/estimate?user=1&year=2024");
+});
+
+it("shows Form 1040-NR without joint filing instructions", () => {
+  renderPanel([
+    document({ form_types: ["1040"], display_form_types: ["1040-NR"] }),
+  ]);
+  expect(screen.getByText("1040-NR")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Review filing status/ })).not.toBeInTheDocument();
 });
 
 it("keeps local OCR in the source label after dismissing the warning", async () => {

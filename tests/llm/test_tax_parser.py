@@ -83,6 +83,34 @@ def test_valid_reply_gives_categories_from_the_box_map(monkeypatch: pytest.Monke
     assert result.requests_sent == 1
 
 
+def test_tax_structured_output_schema_requires_all_properties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, FakeLLM(default=_reply(_form())))
+    assert _run(fake, structured_output=True).forms
+    schema = fake.requests[0]["response_format"]["json_schema"]["schema"]
+    for model in (schema, *schema["$defs"].values()):
+        assert model["additionalProperties"] is False
+        assert set(model["required"]) == set(model["properties"])
+        assert all("default" not in prop for prop in model["properties"].values())
+    assert "1040-nr" not in schema["$defs"]["LLMTaxForm"]["properties"]["form_type"]["enum"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "{}",
+        '{"forms": [{"form_type": "1099-int"}]}',
+        '{"forms": [{"form_type": "1099-int", "items": [{"box": "1", "amount": true}]}]}',
+        '{"forms": [{"form_type": "1099-int", "items": [{"box": "1", "amount": NaN}]}]}',
+    ],
+)
+def test_empty_or_invalid_reply_is_reported(reply: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = install(monkeypatch, FakeLLM(default=reply))
+    result = _run(fake)
+    assert not result.forms and result.warnings
+
+
 def test_request_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = install(monkeypatch, FakeLLM(default=_reply()))
     _run(fake)

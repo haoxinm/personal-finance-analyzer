@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.orm import Session
 
-from personal_finance_analyzer.analytics.tax_estimate import run_tax_estimate
+from personal_finance_analyzer.analytics.tax_estimate import EstimateUnavailable, run_tax_estimate
 from personal_finance_analyzer.analytics.tax_query import (
     TaxQuery,
     run_income_by_payer,
@@ -77,6 +77,37 @@ def test_linked_spouse_income_is_not_added_on_top_of_the_joint_return(session: S
     assert s.withheld["federal_income_tax_withheld"] == 20_000 * D  # both W-2s' withholding
     assert s.liability["total_federal_tax"] == 20_000 * D
     assert any("already included in the joint return" in w for w in s.warnings)
+
+
+def test_nonresident_return_does_not_combine_linked_spouses(session: Session) -> None:
+    a, b = _joint_household(session, link=True, return_withholding=20_000 * D)
+    # The latest return is a 1040-NR. A stale joint profile or edited status cannot make it joint.
+    nr = add_form(
+        session,
+        a,
+        Y,
+        "1040",
+        taxes={"total_federal_tax": 12_000 * D, "federal_income_tax_withheld": 16_000 * D},
+        filing_status="mfj",
+    )
+    nr.form_variant = "1040-NR"
+    nr.agi_minor = 110_000 * D
+    session.flush()
+
+    own = _all(session, user_ids=[a])
+    assert own.return_form_types == ["1040-NR"]
+    assert own.total_income_minor == 110_000 * D
+    assert own.withheld["federal_income_tax_withheld"] == 16_000 * D
+    assert own.liability["total_federal_tax"] == 12_000 * D
+    assert any("Form 1040-NR lines 25d through 25g" in warning for warning in own.warnings)
+
+    combined = _all(session)
+    assert combined.total_income_minor == 170_000 * D
+    assert combined.withheld["federal_income_tax_withheld"] == 21_000 * D
+    assert not any("already included in the joint return" in w for w in combined.warnings)
+    for uid in (a, b):
+        with pytest.raises(EstimateUnavailable, match="Form 1040-NR"):
+            run_tax_estimate(session, uid, Y)
 
 
 @pytest.mark.parametrize("return_withholding", [18_000 * D, 0])

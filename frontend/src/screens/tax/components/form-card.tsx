@@ -146,7 +146,11 @@ function FormFields({
       <SelectField
         label="Form type"
         value={draft.formType}
-        options={FORM_TYPE_OPTIONS}
+        options={FORM_TYPE_OPTIONS.map((option) =>
+          option.value === "1040" && form.form_variant
+            ? { ...option, label: form.form_variant }
+            : option,
+        )}
         onChange={(v) => v && set({ formType: v })}
         className="w-40"
       />
@@ -188,7 +192,11 @@ function FormFields({
           <SelectField
             label="Filing status"
             value={draft.filingStatus}
-            options={FILING_STATUS_OPTIONS}
+            options={
+              form.form_variant === "1040-NR"
+                ? FILING_STATUS_OPTIONS.filter(({ value }) => value !== "mfj" && value !== "hoh")
+                : FILING_STATUS_OPTIONS
+            }
             placeholder="Not set"
             onChange={(v) => set({ filingStatus: v })}
             className="w-44"
@@ -248,7 +256,7 @@ export function FormCard({
   const remove = useDeleteTaxForm(ownerId);
   const confirm = useConfirmTaxForm(ownerId);
   const [confirmingDelete, setConfirmingDelete] = React.useState(false);
-  const title = `${formTypeLabel(form.form_type)}${form.payer_name ? ` · ${form.payer_name}` : ""}`;
+  const title = `${formTypeLabel(form.form_variant ?? form.form_type)}${form.payer_name ? ` · ${form.payer_name}` : ""}`;
 
   async function onDelete() {
     try {

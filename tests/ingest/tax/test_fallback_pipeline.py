@@ -208,7 +208,7 @@ def test_hint_to_turn_the_fallback_on_when_the_llm_is_configured_but_it_is_off(
     result = _import(session, _pdf(tmp_path, "u.pdf", [_UNREADABLE]), _user(session))
     assert result.status == "unsupported"
     assert result.error is not None
-    assert "turn on the LLM fallback" in result.error and "manually" in result.error
+    assert "review pages for an LLM read" in result.error and "manually" in result.error
     save_settings(Settings(ingest=IngestConfig(tax_llm_fallback=True)))
 
 
@@ -298,11 +298,19 @@ def test_only_pages_with_form_evidence_and_their_continuations_are_sent() -> Non
     assert _whole_file_regions(doc_from_pages(_BANK_STATEMENT)) == ()
 
 
-def test_a_1040_alone_is_never_sent(
-    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Form 1040 U.S. Individual Income Tax Return 2024",
+        "U.S. Nonresident Alien Income Tax Return 2024",
+        "1040-NR U.S. Nonresident Alien Income Tax Return 2024",
+    ],
+)
+def test_a_return_alone_is_never_sent(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heading: str
 ) -> None:
     fake = install(monkeypatch, FakeLLM(default=_reply()))
-    pages = [["Form 1040 U.S. Individual Income Tax Return 2024", "Wages   55,000.00"]]
+    pages = [[heading, "Wages   55,000.00"]]
     _import(session, _pdf(tmp_path, "r.pdf", pages), _user(session), _extractor(), tax_year=2024)
     assert fake.requests == []
 

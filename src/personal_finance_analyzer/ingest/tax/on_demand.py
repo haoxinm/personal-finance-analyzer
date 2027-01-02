@@ -45,6 +45,7 @@ from personal_finance_analyzer.ingest.tax.common import (
     parsing_with_pii_terms,
 )
 from personal_finance_analyzer.ingest.tax.fallback import (
+    RETURN_TYPES,
     REVIEW_WARNING,
     _merge_forms,
     fallback_targets,
@@ -102,14 +103,19 @@ class PagePlan:
     facts: tuple[PageFacts, ...]
 
 
-def _excluded_reason(extracted: ExtractedDoc) -> dict[int, str]:
+def _excluded_reason(extracted: ExtractedDoc, *, has_return: bool) -> dict[int, str]:
     out: dict[int, str] = {}
     other = other_form_pages(extracted)
+    if has_return and not other:
+        return {
+            page.page_number: "The return pages could not be reliably separated."
+            for page in extracted.pages
+        }
     for page in extracted.pages:
         if not page.text.strip():
             out[page.page_number] = "No text on this page."
         elif page.page_number in other:
-            out[page.page_number] = "Form 1040 pages are never sent."
+            out[page.page_number] = "Tax return pages, including Form 1040-NR, are never sent."
     return out
 
 
@@ -158,18 +164,23 @@ def load_plan(
     *,
     pii_terms: Sequence[str],
     document_year: int | None = None,
+    has_return: bool = False,
     pages: Sequence[int] | None = None,
 ) -> PagePlan:
     """Plan the LLM read of the stored PDF at `pdf_path`. ``pages=None`` = what the fallback would
     send by default; explicit pages are sent as given (cropped like the default where they
-    overlap it), minus pages without text and Form 1040 pages. No network."""
+    overlap it), minus pages without text and tax return pages. No network."""
     extracted = extract(pdf_path, write_cache=False)
     outcome = _parse(extracted, pii_terms)
     default_regions, year = fallback_targets(extracted, outcome, tax_year=document_year)
     if year is None:
         year = document_year
     present = {p.page_number for p in extracted.pages}
-    excluded = _excluded_reason(extracted)
+    has_return = has_return or (
+        outcome is not None
+        and any(form.form_type in RETURN_TYPES for form in outcome.document.forms)
+    )
+    excluded = _excluded_reason(extracted, has_return=has_return)
     default_pages = tuple(
         sorted(
             {p for r in default_regions for p in r.pages if p in present and p not in excluded}
@@ -200,6 +211,23 @@ def load_plan(
         outcome=outcome,
         tax_year=year,
         facts=facts,
+    )
+
+
+def plan_document_pages(
+    document: TaxDocument,
+    pdf_path: Path,
+    *,
+    pii_terms: Sequence[str],
+    pages: Sequence[int] | None = None,
+) -> PagePlan:
+    """Use any previously identified return as evidence when planning a document's page reads."""
+    return load_plan(
+        pdf_path,
+        pii_terms=pii_terms,
+        document_year=document.tax_year,
+        has_return=any(form.form_type in RETURN_TYPES for form in document.forms),
+        pages=pages,
     )
 
 
@@ -289,7 +317,7 @@ def read_pages(
 ) -> OnDemandResult:
     """Send exactly `pages` of the stored PDF through `fallback` and merge the forms it reads into
     `document` (commits). Raises `OnDemandError` when nothing can be sent or stored."""
-    plan = load_plan(pdf_path, pii_terms=pii_terms, document_year=document.tax_year, pages=pages)
+    plan = plan_document_pages(document, pdf_path, pii_terms=pii_terms, pages=pages)
     if not plan.pages:
         raise OnDemandError(NO_PAGES_MESSAGE)
     year = document.tax_year

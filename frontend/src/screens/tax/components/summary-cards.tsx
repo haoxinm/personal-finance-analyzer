@@ -9,6 +9,7 @@ import {
   headlineBasisNote,
   headlineTax,
   refundOrOwed,
+  returnFormLabel,
   totalIncomeBasisLabel,
   type TaxSummary,
 } from "../logic";
@@ -55,6 +56,8 @@ function EstimateLink({ year }: { year: number }) {
 
 export function SummaryCards({ summary }: { summary: TaxSummary }) {
   const tax = headlineTax(summary);
+  const returnLabel = returnFormLabel(summary);
+  const nonresident = summary.return_form_types?.includes("1040-NR");
   const result = refundOrOwed(summary);
   const resultLabel =
     result.kind === "owed"
@@ -82,18 +85,18 @@ export function SummaryCards({ summary }: { summary: TaxSummary }) {
               Federal <Money tone="neutral" minorUnits={tax.federalMinor} />{" "}
               <span
                 data-testid="federal-basis"
-                title={headlineBasisNote(tax.federalBasis)}
+                title={headlineBasisNote(tax.federalBasis, returnLabel)}
               >
                 ({headlineBasisLabel(tax.federalBasis)})
               </span>{" "}
               · FICA <Money tone="neutral" minorUnits={tax.ficaMinor} /> · State{" "}
               <Money tone="neutral" minorUnits={tax.stateMinor} />
-              {" · "}
-              <EstimateLink year={summary.tax_year} />
+              {!nonresident && <> · <EstimateLink year={summary.tax_year} /></>}
             </>
           ) : (
             <>
-              No tax figures for this year · <EstimateLink year={summary.tax_year} />
+              No tax figures for this year
+              {!nonresident && <> · <EstimateLink year={summary.tax_year} /></>}
             </>
           )
         }
@@ -102,9 +105,11 @@ export function SummaryCards({ summary }: { summary: TaxSummary }) {
       </StatCard>
       <StatCard
         label="Effective federal rate"
-        title="Total federal tax from your Form 1040 divided by total income. It needs a return: without one it shows a dash (the estimate has its own rate)."
+        title={`Total federal tax from ${returnLabel} divided by total income.`}
         hint={
-          summary.federal_effective_rate === null ? (
+          summary.federal_effective_rate === null && nonresident ? (
+            "Requires total tax and positive income"
+          ) : summary.federal_effective_rate === null ? (
             <>
               Needs a Form 1040 · <EstimateLink year={summary.tax_year} />
             </>
@@ -131,7 +136,9 @@ export function SummaryCards({ summary }: { summary: TaxSummary }) {
       <StatCard
         label={resultLabel}
         hint={
-          result.kind === "unknown" ? (
+          result.kind === "unknown" && nonresident ? (
+            "Unavailable from imported figures"
+          ) : result.kind === "unknown" ? (
             <>
               Import your 1040, or <EstimateLink year={summary.tax_year} />
             </>

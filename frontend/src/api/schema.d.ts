@@ -1860,7 +1860,7 @@ export interface paths {
          * Read Pages With Llm
          * @description Send exactly the chosen pages (redacted like the preview) to the configured LLM and merge
          *     what it reads into this document. Explicit per-document consent: allowed whenever the LLM
-         *     is configured, whatever ``[ingest] tax_llm_fallback`` says. Form 1040 pages and pages without
+         *     is configured, whatever ``[ingest] tax_llm_fallback`` says. Return pages (including Form 1040-NR) and pages without
          *     text are never sent. New forms are tagged as read by the LLM (needs review).
          */
         post: operations["read_pages_with_llm_api_tax_documents__document_id__llm_fallback_post"];
@@ -4620,6 +4620,8 @@ export interface components {
             status: "parsed" | "error" | "unsupported";
             /** Form Types */
             form_types: components["schemas"]["TaxFormType"][];
+            /** Display Form Types */
+            display_form_types?: string[];
             /** Page Count */
             page_count: number | null;
             /** Warnings */
@@ -4671,6 +4673,8 @@ export interface components {
             status: "parsed" | "error" | "unsupported";
             /** Form Types */
             form_types: components["schemas"]["TaxFormType"][];
+            /** Display Form Types */
+            display_form_types?: string[];
             /** Page Count */
             page_count: number | null;
             /** Warnings */
@@ -4947,6 +4951,8 @@ export interface components {
             /** Id */
             id: number;
             form_type: components["schemas"]["TaxFormType"];
+            /** Form Variant */
+            form_variant?: string | null;
             /**
              * Role
              * @enum {string}
@@ -5511,6 +5517,8 @@ export interface components {
              * @enum {string}
              */
             income_basis: "source_documents" | "return" | "none" | "mixed";
+            /** Return Form Types */
+            return_form_types?: string[];
             /** Income By Category */
             income_by_category: components["schemas"]["IncomeCategoryAmount"][];
             /** Memo By Category */

@@ -145,8 +145,8 @@ export function LlmReadSection({ document: d }: { document: TaxDocument }) {
       data-testid="llm-read-section"
     >
       <p className="text-xs text-muted-foreground">
-        Pick the pages the LLM should read. Nothing is sent until you confirm;
-        Form 1040 pages are never sent.
+        Pick the pages the LLM should read. Sending requires your confirmation.
+        Tax return pages, including Form 1040-NR, stay local.
       </p>
       {pagesQuery.isPending ? (
         <p className="text-xs text-muted-foreground">Loading pages…</p>

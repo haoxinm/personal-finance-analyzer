@@ -7346,7 +7346,7 @@
           "tax"
         ],
         "summary": "Read Pages With Llm",
-        "description": "Send exactly the chosen pages (redacted like the preview) to the configured LLM and merge\nwhat it reads into this document. Explicit per-document consent: allowed whenever the LLM\nis configured, whatever ``[ingest] tax_llm_fallback`` says. Form 1040 pages and pages without\ntext are never sent. New forms are tagged as read by the LLM (needs review).",
+        "description": "Send exactly the chosen pages (redacted like the preview) to the configured LLM and merge\nwhat it reads into this document. Explicit per-document consent: allowed whenever the LLM\nis configured, whatever ``[ingest] tax_llm_fallback`` says. Return pages (including Form 1040-NR) and pages without\ntext are never sent. New forms are tagged as read by the LLM (needs review).",
         "operationId": "read_pages_with_llm_api_tax_documents__document_id__llm_fallback_post",
         "parameters": [
           {
@@ -15401,6 +15401,13 @@
             "type": "array",
             "title": "Form Types"
           },
+          "display_form_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Display Form Types"
+          },
           "page_count": {
             "anyOf": [
               {
@@ -15562,6 +15569,13 @@
             },
             "type": "array",
             "title": "Form Types"
+          },
+          "display_form_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Display Form Types"
           },
           "page_count": {
             "anyOf": [
@@ -16394,6 +16408,17 @@
           },
           "form_type": {
             "$ref": "#/components/schemas/TaxFormType"
+          },
+          "form_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Variant"
           },
           "role": {
             "type": "string",
@@ -17830,6 +17855,13 @@
               "mixed"
             ],
             "title": "Income Basis"
+          },
+          "return_form_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Return Form Types"
           },
           "income_by_category": {
             "items": {

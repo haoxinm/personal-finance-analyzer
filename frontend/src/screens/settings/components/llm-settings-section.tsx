@@ -480,11 +480,11 @@ export function LlmSettingsSection({ settings, onSave, saving }: LlmSettingsSect
                 onChange={(e) => setTaxFallback(e.target.checked)}
               />
               <span>
-                Use the LLM for tax forms the built-in parsers can&apos;t read
+                Automatically retry unreadable tax forms in CLI and folder imports
                 <span className="block text-xs text-muted-foreground">
-                  Send unreadable sections of tax forms to your LLM. SSNs, EINs and account numbers are masked to
-                  the last 4 digits; names/addresses are removed best-effort. Values it reads are marked for
-                  review. Off by default: tax forms otherwise never leave this computer.
+                  Send eligible W-2 and 1099 text to your LLM after local parsing. ID and account numbers are masked
+                  to the last four digits. Names and addresses are removed where detected. Values are marked
+                  for review. Off by default. Web uploads require a separate confirmation to send pages.
                 </span>
               </span>
             </label>

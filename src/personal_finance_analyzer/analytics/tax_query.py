@@ -14,8 +14,9 @@ describe the same income, so they are never added together. Per (user, tax year)
 - *A 1040 exists* (``income_basis`` ``"return"``): total income uses line 11 AGI, then line 15
   taxable income, then the sum of the return's income items. The category breakdown uses the
   return's income items, which already reflect the capital-loss limit. Federal withholding uses
-  line 25d when present, with source forms as a fallback. State and local withholding and FICA
-  come from source forms. Source-form sums are compared with the return per category (wages,
+  line 25d (plus 25e through 25g on Form 1040-NR) when present, with source forms as a fallback.
+  State and local withholding and FICA come from source forms. Source-form sums are compared
+  with the return per category (wages,
   interest, dividends, net capital result, self-employment, other income); a difference of more than
   $1 raises a reconciliation warning ("... is $X less than the return reports - some forms may not
   be imported"). ``other`` only warns when the source forms exceed the return, because the return's
@@ -193,6 +194,7 @@ class TaxYearSummary:
     warnings: list[str]
     headline: HeadlineTax | None
     superseded: list[SupersededForm]
+    return_form_types: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +249,7 @@ class _Resolved:
     #: The latest 1040 was filed as married filing jointly.
     joint_return: bool = False
     return_filing_status: str | None = None
+    return_form_types: set[str] = field(default_factory=set)
     #: Per-user estimate of total federal tax (no return, source forms present), set by
     #: `run_tax_summary`; ``None`` when it could not be computed.
     estimate_total: int | None = None
@@ -425,14 +428,21 @@ def _supersede_plan(session: Session, query: TaxQuery) -> tuple[list[SupersededF
 
 def _return_details(
     session: Session, form_ids: Collection[int]
-) -> dict[int, tuple[str | None, int | None, int | None]]:
-    """Filing status, AGI and taxable income on each 1040 form id."""
+) -> dict[int, tuple[str | None, int | None, int | None, str | None]]:
+    """Filing status, AGI, taxable income and variant on each 1040 form id."""
     if not form_ids:
         return {}
     stmt = select(
-        TaxForm.id, TaxForm.filing_status, TaxForm.agi_minor, TaxForm.taxable_income_minor
+        TaxForm.id,
+        TaxForm.filing_status,
+        TaxForm.agi_minor,
+        TaxForm.taxable_income_minor,
+        TaxForm.form_variant,
     ).where(TaxForm.id.in_(form_ids))
-    return {int(i): (status, agi, taxable) for i, status, agi, taxable in session.execute(stmt)}
+    return {
+        int(i): (status, agi, taxable, variant)
+        for i, status, agi, taxable, variant in session.execute(stmt)
+    }
 
 
 def household_links(session: Session, query: TaxQuery) -> dict[tuple[int, int], int]:
@@ -531,7 +541,7 @@ def _resolve(
     form_rows: list[Any],
     return_rows: list[Any],
     superseded: list[SupersededForm] | None = None,
-    return_details: dict[int, tuple[str | None, int | None, int | None]] | None = None,
+    return_details: dict[int, tuple[str | None, int | None, int | None, str | None]] | None = None,
 ) -> dict[_Key, _Resolved]:
     latest_return: dict[_Key, int] = {}
     return_count: dict[_Key, int] = {}
@@ -621,10 +631,11 @@ def _resolve(
         ret = ret_tax[key]
         if has_return:
             r.basis = "return"
-            r.return_filing_status, agi, taxable = (return_details or {}).get(
-                latest_return[key], (None, None, None)
+            r.return_filing_status, agi, taxable, variant = (return_details or {}).get(
+                latest_return[key], (None, None, None, None)
             )
-            r.joint_return = r.return_filing_status == "mfj"
+            r.return_form_types.add(variant or "1040")
+            r.joint_return = variant is None and r.return_filing_status == "mfj"
             if agi is not None:
                 r.total_income, r.total_income_basis = agi, "adjusted_gross_income"
             elif taxable is not None:
@@ -677,9 +688,14 @@ def _resolve(
             r.withheld[fed] = ret[fed]
             r.federal_withholding_basis = "return"
             if fed in src_cat_tax and abs(src_cat_tax[fed] - ret[fed]) > _RECONCILE_TOLERANCE_MINOR:
+                lines = (
+                    "Form 1040-NR lines 25d through 25g"
+                    if "1040-NR" in r.return_form_types
+                    else "Form 1040 line 25d"
+                )
                 r.warnings.append(
                     f"Federal tax withheld on this user's source forms ({_fmt(src_cat_tax[fed])}) "
-                    f"differs from Form 1040 line 25d ({_fmt(ret[fed])}). The overview uses "
+                    f"differs from {lines} ({_fmt(ret[fed])}). The overview uses "
                     "the return's figure."
                 )
         elif fed in src_cat_tax:
@@ -745,6 +761,7 @@ def _merge(parts: list[_Resolved]) -> _Resolved:
     net_result: int | None = None  # refund (+) / owed (-) summed over the parts that have one
     for p in parts:
         m.total_income += p.total_income
+        m.return_form_types.update(p.return_form_types)
         for d_out, d_in in (
             (m.income, p.income),
             (m.memo, p.memo),
@@ -915,6 +932,7 @@ def _finalize(year: int, user_id: int | None, r: _Resolved) -> TaxYearSummary:
         warnings=list(r.warnings),
         headline=headline,
         superseded=list(r.superseded),
+        return_form_types=sorted(r.return_form_types),
     )
 
 
@@ -994,6 +1012,7 @@ def run_tax_summary(session: Session, query: TaxQuery) -> list[TaxYearSummary]:
             if (
                 part.basis == "return"
                 and part.return_filing_status is None
+                and "1040-NR" not in part.return_form_types
                 and links.get((uid, year)) in parts
             ):
                 part.warnings.append(
@@ -1060,6 +1079,7 @@ class ReturnFigures:
     withheld_minor: int | None
     refund_minor: int | None
     amount_owed_minor: int | None
+    form_variant: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1115,13 +1135,15 @@ def source_figures(session: Session, user_id: int, tax_year: int) -> SourceFigur
     has_source = any(row[2] == "source" for row in _form_rows(session, query, excluded))
     figures: ReturnFigures | None = None
     if latest is not None:
+        filing_status, _, _, variant = _return_details(session, [latest])[latest]
         figures = ReturnFigures(
             form_id=latest,
-            filing_status=_return_details(session, [latest])[latest][0],
+            filing_status=filing_status,
             total_tax_minor=ret.get("total_federal_tax"),
             withheld_minor=ret.get("federal_income_tax_withheld"),
             refund_minor=ret.get("refund"),
             amount_owed_minor=ret.get("amount_owed"),
+            form_variant=variant,
         )
     return SourceFigures(
         user_id=user_id,

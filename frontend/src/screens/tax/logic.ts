@@ -37,24 +37,31 @@ export function incomeBasisLabel(basis: TaxSummary["income_basis"]): string {
 }
 
 export function totalIncomeBasisLabel(summary: TaxSummary): string {
+  const returnLabel = returnFormLabel(summary);
   switch (summary.total_income_basis) {
     case "adjusted_gross_income":
-      return "Adjusted gross income (Form 1040)";
+      return `Adjusted gross income (${returnLabel})`;
     case "taxable_income":
-      return "Taxable income (Form 1040)";
+      return `Taxable income (${returnLabel})`;
     case "mixed":
       return "Sum across users with different income figures";
     case "income_items":
       return summary.income_basis === "none"
         ? "No income documents"
-        : `Income items · ${incomeBasisLabel(summary.income_basis)}`;
+        : `Income items · ${summary.income_basis === "return" ? returnLabel : incomeBasisLabel(summary.income_basis)}`;
   }
+}
+
+export function returnFormLabel(summary: TaxSummary): string {
+  return summary.return_form_types?.length
+    ? summary.return_form_types.map((form) => `Form ${form}`).join(" and ")
+    : "Form 1040";
 }
 
 const FEDERAL_WITHHOLDING_BASIS_LABELS: Record<TaxSummary["federal_withholding_basis"], string> = {
   return: "Form 1040",
   source_documents: "W-2 / 1099 source forms",
-  mixed: "Form 1040 and source forms across users",
+  mixed: "Filed returns and source forms across users",
   none: "Not reported",
 };
 
@@ -155,10 +162,10 @@ export function headlineBasisLabel(basis: HeadlineBasis): string {
 }
 
 /** One sentence on what a headline basis means (tooltips and the chart note). */
-export function headlineBasisNote(basis: HeadlineBasis): string {
+export function headlineBasisNote(basis: HeadlineBasis, returnLabel = "the filed return"): string {
   switch (basis) {
     case "return":
-      return "Federal tax is the total tax printed on the Form 1040.";
+      return `Federal tax is based on total tax printed on ${returnLabel}.`;
     case "estimate":
       return "No Form 1040: federal tax is the estimate computed from your source forms.";
     case "withholding":
@@ -279,7 +286,9 @@ export function taxBreakdownRows(s: TaxSummary): BreakdownGroup[] {
             ? null
             : r.amount_minor,
         basis: r.category === "federal_income_tax_withheld"
-          ? FEDERAL_WITHHOLDING_BASIS_LABELS[s.federal_withholding_basis]
+          ? s.federal_withholding_basis === "return"
+            ? returnFormLabel(s)
+            : FEDERAL_WITHHOLDING_BASIS_LABELS[s.federal_withholding_basis]
           : undefined,
       })),
     },

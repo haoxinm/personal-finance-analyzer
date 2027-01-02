@@ -19,9 +19,10 @@ const PREVIEW_KEY = ["llm-preview"] as const;
 /** URL search param holding the tax year being viewed, shared by the Overview and Documents tabs. */
 export const TAX_YEAR_PARAM = "year";
 
-/** Search params that deep-link a document: `?doc=<id>&add=1` opens its add-form editor. */
+/** Search params that deep-link a document and optionally open one of its actions. */
 export const DOCUMENT_PARAM = "doc";
 export const ADD_PARAM = "add";
+export const READ_LLM_PARAM = "read-llm";
 
 function parseYearParam(raw: string | null): number | null {
   const year = raw === null ? NaN : Number(raw);
@@ -540,10 +541,14 @@ export function useReadPagesWithLlm(ownerId: OwnerId) {
   });
 }
 
+export function useTaxLlmConfigured(): boolean {
+  const mode = useSettings().data?.llm?.mode;
+  return mode === "local" || mode === "remote";
+}
+
 /** Does a document offer "Read pages with LLM…"? Needs a configured LLM and a file-backed row. */
 export function useLlmReadAvailable(document: {
   page_count: number | null;
 }): boolean {
-  const mode = useSettings().data?.llm?.mode;
-  return (mode === "local" || mode === "remote") && document.page_count != null;
+  return useTaxLlmConfigured() && document.page_count != null;
 }

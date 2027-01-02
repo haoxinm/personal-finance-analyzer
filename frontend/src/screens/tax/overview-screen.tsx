@@ -54,7 +54,7 @@ export default function TaxOverviewScreen() {
     <Page>
       <PageHeader
         title="Income & tax overview"
-        description="Income, withholding and tax from your W-2, 1099 and 1040 forms."
+        description="Income, withholding and tax from W-2s, 1099s and federal returns."
       />
 
       {error ? (

@@ -79,7 +79,9 @@ STATUS_DUPLICATE = "duplicate"
 STATUS_ERROR = "error"
 STATUS_UNSUPPORTED = "unsupported"
 
-UNSUPPORTED_MESSAGE = "This PDF doesn't look like a supported tax form (W-2, 1099, 1040 or 1040-NR)."
+UNSUPPORTED_MESSAGE = (
+    "This PDF doesn't look like a supported tax form (W-2, 1099, 1040 or 1040-NR)."
+)
 GENERIC_ERROR_MESSAGE = "This tax form could not be read."
 _TAX_NO_TEXT = (
     "This PDF has no readable text layer. Install local Tesseract OCR to read scans, or upload "
@@ -361,7 +363,7 @@ def _existing_summary(session: Session, doc: TaxDocument) -> TaxImportResult:
         document_id=doc.id,
         status=STATUS_DUPLICATE,
         tax_year=doc.tax_year,
-        form_types=tuple(f.form_type for f in forms),
+        form_types=tuple(f.form_variant or f.form_type for f in forms),
         inserted_forms=0,
         skipped_duplicate_forms=0,
         income_item_count=income_n,
@@ -374,13 +376,10 @@ def _existing_summary(session: Session, doc: TaxDocument) -> TaxImportResult:
 def _no_result_hint(*, tried: bool) -> str:
     """What to do next when a file with a text layer still yielded nothing."""
     settings = load_settings()
-    if settings.llm.is_configured and not settings.ingest.tax_llm_fallback:
-        return (
-            " You can turn on the LLM fallback for tax forms in Settings (LLM), "
-            "or add the figures manually."
-        )
     if tried:
-        return " Even the LLM fallback could not read it; you can add the figures manually."
+        return " The LLM fallback could not read it. You can add the figures manually."
+    if settings.llm.is_configured:
+        return " You can review pages for an LLM read or add the figures manually."
     return ""
 
 
@@ -847,7 +846,7 @@ def _import(
         document_id=doc_row.id,
         status=STATUS_PARSED,
         tax_year=parsed.tax_year,
-        form_types=tuple(f.form_type for f in kept_forms),
+        form_types=tuple(f.form_variant or f.form_type for f in kept_forms),
         inserted_forms=inserted_forms,
         skipped_duplicate_forms=skipped,
         income_item_count=income_n,

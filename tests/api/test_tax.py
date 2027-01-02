@@ -450,7 +450,7 @@ def test_same_pdf_for_two_users_is_not_a_duplicate(client: TestClient, session: 
     assert first["document"]["id"] != second["document"]["id"]
 
 
-def test_upload_uses_the_llm_fallback_only_when_opted_in(
+def test_web_upload_stays_local_even_when_automatic_fallback_is_enabled(
     client: TestClient, user_id: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     import json
@@ -495,9 +495,5 @@ def test_upload_uses_the_llm_fallback_only_when_opted_in(
 
     save_settings(Settings(llm=remote_cfg(), ingest=IngestConfig(tax_llm_fallback=True)))
     on = post("on.pdf")
-    body = on.json()
-    assert body["status"] == "parsed", body
-    assert (body["llm_used"], body["llm_form_count"]) == (True, 1)
-    detail = client.get(f"/api/tax/documents/{body['document']['id']}").json()
-    (form,) = detail["forms"]
-    assert form["extraction_method"] == "llm" and form["needs_review"] is True
+    assert on.json()["status"] == "unsupported" and on.json()["llm_used"] is False
+    assert fake.requests == []

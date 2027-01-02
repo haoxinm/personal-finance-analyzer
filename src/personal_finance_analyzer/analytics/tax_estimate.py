@@ -761,6 +761,14 @@ def run_tax_estimate(session: Session, user_id: int, tax_year: int) -> UserEstim
     spouse = _spouse_of(session, user_id, tax_year)
     members = sorted({user_id, spouse} if spouse is not None else {user_id})
     figures = [tax_query.source_figures(session, uid, tax_year) for uid in members]
+    if any(
+        figure.return_figures is not None and figure.return_figures.form_variant == "1040-NR"
+        for figure in figures
+    ):
+        raise EstimateUnavailable(
+            "Federal tax estimates are available for resident returns only. "
+            "See the tax overview for the imported Form 1040-NR figures."
+        )
     profiles = [get_profile(session, uid, tax_year) for uid in members]
     notes: list[str] = []
 

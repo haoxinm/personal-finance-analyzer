@@ -1628,6 +1628,7 @@ class TaxItemOut(_Model):
 class TaxFormOut(_Model):
     id: int
     form_type: TaxFormType
+    form_variant: str | None = None
     role: TaxFormRole
     tax_year: int
     payer_name: str | None
@@ -1659,6 +1660,7 @@ class TaxDocument(_Model):
     tax_year: int | None
     status: TaxDocumentStatus
     form_types: list[TaxFormType]
+    display_form_types: list[str] = Field(default_factory=list)
     page_count: int | None
     warnings: list[str]
     error_detail: str | None
@@ -1884,6 +1886,7 @@ class TaxYearSummary(_Model):
     tax_year: int
     user_id: int | None
     income_basis: TaxIncomeBasis
+    return_form_types: list[str] = Field(default_factory=list)
     income_by_category: list[IncomeCategoryAmount]
     memo_by_category: list[TaxMemoAmount]
     total_income_minor: int

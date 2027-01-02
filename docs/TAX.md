@@ -1,6 +1,6 @@
 # Income and tax analysis
 
-Personal Finance Analyzer can read your W-2, 1099 and Form 1040 PDFs and show what you earned, what was
+Personal Finance Analyzer can read your W-2, 1099, Form 1040 and Form 1040-NR PDFs and show what you earned, what was
 withheld, what you owed or got back, and your effective tax rate, year by year. It is a second,
 separate import path next to bank and card statements: tax forms are parsed locally by
 deterministic code and stay on your machine. An optional, off-by-default LLM fallback for the
@@ -18,10 +18,9 @@ the [README's privacy model](../README.md#privacy-model).
 $ pfa tax import w2-2024.pdf 1099-composite-2024.pdf return-2024.pdf
 ```
 
-or use **Income & tax › Import** in the web UI (`pfa serve`), which uploads the same
-files (the imported documents are then listed under **Income & tax › Documents**). Import is a single step: there is no preview-and-confirm phase, because there is nothing to
-choose (no issuer, no layout; the optional LLM fallback is a setting, not a step). A file is either recognised and stored, or reported as
-unsupported or unreadable.
+or use **Income & tax › Import** in the web UI (`pfa serve`). Web uploads are parsed locally
+and listed under **Income & tax › Documents**. If a file is unsupported or unreadable and an LLM
+is configured, you can review and confirm selected pages for an LLM read.
 
 Requirements:
 
@@ -71,8 +70,9 @@ nothing at all could be read ends as an error. Sections whose boxes are all zero
 | 1099-NEC, 1099-MISC | `tax_1099_nec_misc` | source | One parser, two form types; the heading decides |
 | Consolidated 1099 | `tax_1099_consolidated` | source | A broker's composite statement: 1099-INT, -DIV, -B and optionally -MISC / -OID sections, one form per account |
 | Form 1040 | `tax_1040` | return | Tax years 2022-2025, with Schedules D, 1, 2 and C when attached. Amounts are read after the line number repeated at the right of each row, so form numbers printed inline (line 16's "Check if any from Form(s): 1 8814 2 4972") are never taken for amounts. The filing status may be one option per row or all five on one row. A Schedule 1-A page is ignored |
+| Form 1040-NR | `tax_1040` | return | Verified layouts for tax years 2021–2025. Imports effectively connected income, AGI, taxable income, total tax, federal withholding, payments, and refund or amount owed. These are figures from the filed return. |
 
-Not supported: Form 1040-SR, 1040-NR and 1040-X (amended) returns, state returns, and 1099
+Not supported: Form 1040-SR and 1040-X (amended) returns, state returns, and 1099
 sections other than the above and 1099-OID inside a consolidated statement (for example 1099-R,
 which a consolidated statement skips with a warning). Amounts are USD only.
 
@@ -184,17 +184,17 @@ In `tax report --csv` memo rows have `section = memo` and are absent from `total
 
 ## Source forms versus the return
 
-A W-2 or 1099 describes income **as reported to you by a payer**: a *source* form. A Form 1040
+A W-2 or 1099 describes income **as reported to you by a payer**: a *source* form. A Form 1040 or 1040-NR
 describes the same income **as you filed it**, plus the tax computed on it: a *return*. They
 overlap, so adding them together would count every dollar twice. The return is authoritative: it
 already applies the $3,000 limit on a net capital loss and any adjustment you made. The rule, per
 user and tax year:
 
-| Figure | With a 1040 imported | Without a 1040 |
+| Figure | With a federal return imported | Without a federal return |
 |---|---|---|
 | Total income | Adjusted gross income (AGI), then taxable income, then the sum of return income items | Sum of source income items (net capital result floored at -$3,000) |
 | Income by category | Return income items | Source income items |
-| Federal withholding | Form 1040 line 25d when available, including a printed zero, with source forms as the fallback | Source forms |
+| Federal withholding | Form 1040 line 25d or Form 1040-NR lines 25d–25g when available, including a printed zero, with source forms as the fallback | Source forms |
 | State and local withholding, FICA | Source forms (the 1040 doesn't carry them) | Source forms |
 | Total tax, Schedule 2 taxes, payments, refund, amount owed, ordinary/preferential split | The return | n/a |
 
@@ -203,6 +203,10 @@ shows the sum of its listed items separately when the overview uses AGI or taxab
 income categories have their own basis in the API and CLI. It is `return` when a 1040 exists,
 `source_documents` when only W-2/1099 forms do, `mixed` when users differ, or `none` when
 there is nothing to read.
+
+For an imported Form 1040-NR, the overview uses the filed figures. Its income reflects effectively
+connected income. The resident federal estimate and the estimated ordinary/preferential tax split
+are unavailable for that return.
 
 **Reconciliation.** When both exist, the source-form sums are compared with the return one category
 at a time (W-2 wages, 1099 interest, 1099 dividends, 1099-B net capital gain, 1099 self-employment,
@@ -640,17 +644,21 @@ income (enter the taxable amount as other income); and state and local income ta
 
 ## LLM fallback (optional)
 
-Off by default. Deterministic parsing always runs first and its results always win. If you have an
-LLM configured (Settings -> LLM) you can additionally tick **Use the LLM for tax forms the built-in
-parsers can't read** (`[ingest] tax_llm_fallback = true`, or `pfa llm set
---tax-llm-fallback`). It then applies only to:
+Web uploads always run the local parsers. If a file cannot be read, **Review pages for LLM
+reading** opens the document's page picker when an LLM is configured. Sending pages requires a
+separate confirmation.
+
+For CLI and folder imports, the automatic fallback is off by default. To enable it, configure an
+LLM and select **Automatically retry unreadable tax forms in CLI and folder imports** under
+Settings › LLM, or set `[ingest] tax_llm_fallback = true` with `pfa llm set --tax-llm-fallback`.
+The local parsers run first. The fallback applies only to:
 
 - regions the parsers reported as unreadable (an unrecognised section, a form with a blank key
   box, a consolidated-statement section with no recognisable amounts), and
-- a whole file nothing could be read from, when it has a text layer and a tax year is printed on it
-  (or you pass one).
+- pages with a W-2 or 1099 heading and their continuations when no forms parsed, if the PDF
+  has a text layer and a tax year is available.
 
-A parseable file never triggers a request. `pfa tax import --no-llm` skips it for one run.
+A fully parsed file never triggers a request. `pfa tax import --no-llm` skips it for one run.
 
 **What is sent.** Only the text of the affected pages (at most 2 pages / 12,000 characters per
 request, at most 12 requests per file), after redaction: SSN / EIN shapes become `***-**-1234` /
@@ -672,16 +680,15 @@ with a warning.
 Forms read this way carry `extraction_method = llm` and their items `origin = llm`; they show as
 **AI-extracted - review** until you confirm or edit them, and the document gets the warning "Some
 values were read by your LLM; review them." Items filled into a consolidated statement keep the
-form as `parser` and are marked per item. A file that still yields nothing says so, and suggests
-turning the fallback on when an LLM is configured but it is off, or entering the figures manually.
+form as `parser` and are marked per item. You can also enter figures manually.
 
 ### Reading chosen pages on demand
 
 With an LLM configured, a document in **Income & tax › Documents** offers **Read pages with LLM...** (whatever
 `tax_llm_fallback` says): page thumbnails to pick from (preselected = the pages the automatic
 fallback would send), a collapsed **Show what would be sent** preview of the exact redacted text
-(no network call), and **Send selected pages to LLM** after a confirmation. Form 1040 pages and
-pages without text are never sent. New forms are tagged like the automatic fallback's and a form
+(no network call), and **Send selected pages to LLM** after a confirmation. Tax return pages (including Form 1040-NR) and pages
+without text are excluded. New forms are tagged like the automatic fallback's and a form
 already stored is skipped.
 
 **Without a kept PDF (the default) you select the file again.** The page tools need the PDF. When
@@ -730,7 +737,7 @@ an LLM unless you turn on the fallback below. If you hand a tax form to the stat
 text the importer could use. Try a searchable copy from the payer or tax software, or enter the figures manually.
 
 **"This PDF doesn't look like a supported tax form."** The status is `unsupported`. Check the form
-is on the [supported list](#supported-forms): 1040-SR, 1040-NR, 1040-X and state returns are not
+is on the [supported list](#supported-forms): 1040-SR, 1040-X and state returns are not
 read. A row for the file stays in `tax list`; remove it with `tax delete <id>`.
 
 **"Could not determine the tax year for this form."** The year isn't printed where the parser looks

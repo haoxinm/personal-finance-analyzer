@@ -97,7 +97,7 @@ counterpart except the layout mapper, transaction CSV import, and the forecast.
 
 ### Income & tax
 
-- **Import W-2, 1099-INT/DIV/B/NEC/MISC, consolidated 1099 and Form 1040 PDFs** (`pfa tax import`,
+- **Import W-2, 1099-INT/DIV/B/NEC/MISC, consolidated 1099, Form 1040 and Form 1040-NR PDFs** (`pfa tax import`,
   or **Income & tax › Import**) to see income by category and payer, withholding, refund or amount
   owed, effective and all-in tax rates, and a year-over-year comparison. W-2 and 1099 forms are the
   source of income and the 1040 the source of tax owed, so nothing is counted twice.
@@ -417,10 +417,11 @@ This is the reason to run this instead of a hosted budgeting app.
   nothing is ever requested. See [docs/TAX.md](docs/TAX.md#where-the-parameters-come-from-and-the-opt-in-update).
 - **Tax forms stay local unless you opt in.** W-2, 1099 and 1040 PDFs are read by deterministic
   local parsers, and the tax code imports neither an LLM nor an HTTP client
-  (`tests/test_architecture_guards.py`). The only exception is a separate, off-by-default switch,
-  `[ingest] tax_llm_fallback = true` (Settings -> LLM, or `llm set --tax-llm-fallback`), which
-  works only while an LLM is configured. With it on, just the pages the parsers could not read are
-  sent, redacted: SSNs, EINs and account numbers are masked to their last 4 digits, recipient /
+  (`tests/test_architecture_guards.py`). With an LLM configured, you can review and confirm
+  selected pages after a web upload. CLI and folder imports have a separate, off-by-default
+  automatic fallback for eligible unreadable pages, `[ingest] tax_llm_fallback = true`
+  (Settings › LLM, or `llm set --tax-llm-fallback`). Tax return pages, including 1040-NR, stay
+  local. For pages that are sent, SSNs, EINs and account numbers are masked to their last 4 digits, recipient /
   employee name and address rows are removed (best effort), and your personal-info entries from
   **Settings -> Privacy** (the same list and matching rules used for statements) are removed.
   Values read that way are tagged and marked "review", and `tax import --no-llm` turns it off for
@@ -662,8 +663,9 @@ PDFs in USD. For unreadable text, local OCR requires Tesseract with English lang
 | **1099-NEC / 1099-MISC** | source | Nonemployee compensation; rents, royalties and other income; withholding |
 | **Consolidated 1099** | source | A broker's composite statement: its 1099-INT, -DIV, -B and -MISC sections, per account |
 | **Form 1040** (2022-2025) | return | Income lines, Schedules D, 1, 2 and C, total tax, payments, refund or amount owed, and an estimated ordinary/preferential tax split |
+| **Form 1040-NR** (2021–2025) | return | Effectively connected income, AGI, taxable income, total tax, federal withholding, payments, and refund or amount owed |
 
-Not supported: 1040-SR, 1040-NR and 1040-X, state returns and handwritten forms. The exact boxes and
+Not supported: 1040-SR and 1040-X, state returns and handwritten forms. The exact boxes and
 how they map to categories are in [docs/TAX.md](docs/TAX.md).
 
 ## CLI reference

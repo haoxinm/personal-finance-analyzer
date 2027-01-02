@@ -84,9 +84,7 @@ def preview_pages(
     if not cfg.is_configured:
         return TaxPreview("none", "", cfg.model, [], [], 0, 0)
     terms = user_pii_terms(session, resolved, document.user_id)
-    plan = on_demand.load_plan(
-        pdf_path, pii_terms=terms, document_year=document.tax_year, pages=pages
-    )
+    plan = on_demand.plan_document_pages(document, pdf_path, pii_terms=terms, pages=pages)
     if pages is not None:
         present = {p.page_number for p in plan.extracted.pages}
         bad = sorted(set(pages) - present)

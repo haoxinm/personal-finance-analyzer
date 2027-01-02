@@ -174,6 +174,37 @@ def test_form_1040_pages_are_never_sent(
     assert fake.requests == []
 
 
+def test_nonresident_return_pages_are_excluded_from_preview_and_send(
+    client: TestClient, user_id: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _settings(auto=True)
+    fake = install(monkeypatch, FakeLLM(default=_reply()))
+    pdf = tmp_path / "nr.pdf"
+    render_lines_pdf(
+        pdf,
+        [
+            _UNREADABLE,
+            ["U.S. Nonresident Alien Income Tax Return 2024", "Wages 77,777.00"],
+            ["Return continuation", "Refund 55,555.00"],
+        ],
+    )
+    d = _post(client, user_id, pdf)["document"]
+    base = f"/api/tax/documents/{d['id']}"
+    page_infos = client.get(f"{base}/pages").json()
+    assert [p["page_number"] for p in page_infos if p["excluded_reason"]] == [2, 3]
+    preview = client.get(f"{base}/llm-preview", params={"pages": "1-3"}).json()
+    assert preview["pages"] == [1]
+    assert fake.requests == []
+    r = client.post(f"{base}/llm-fallback", json={"pages": [2, 3]})
+    assert r.status_code == 422
+    assert fake.requests == []
+    r = client.post(f"{base}/llm-fallback", json={"pages": [1, 2, 3]})
+    assert r.status_code == 200, r.text
+    assert r.json()["pages"] == [1]
+    assert len(fake.requests) == 1
+    assert all(amount not in str(fake.requests) for amount in ("77,777.00", "55,555.00"))
+
+
 def test_pages_list_marks_the_suggested_pages(client: TestClient, doc: dict[str, Any]) -> None:
     rows = client.get(f"/api/tax/documents/{doc['id']}/pages").json()
     assert [(r["page_number"], r["suggested"], r["excluded_reason"]) for r in rows] == [

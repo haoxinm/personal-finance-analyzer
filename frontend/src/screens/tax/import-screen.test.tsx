@@ -167,12 +167,12 @@ describe("TaxImportScreen", () => {
     expect(within(list).getByText("Imported with tax_w2 v1 · Local OCR")).toBeInTheDocument();
   });
 
-  it("links a failed file's manual entry to the Documents tab", async () => {
-    mockGet({ "/users": [USERS[0]] });
+  it("offers manual entry and preview-assisted LLM reading after a failed upload", async () => {
+    mockGet({ "/users": [USERS[0]], "/settings": { llm: { mode: "remote" } } });
     post.mockImplementation(() =>
       ok(
         importResponse({
-          document: document({ id: 12, status: "unsupported" }),
+          document: document({ id: 12, status: "unsupported", page_count: 2 }),
           status: "unsupported",
           skipped_duplicate_forms: 0,
           error: "Not a tax form",
@@ -184,5 +184,8 @@ describe("TaxImportScreen", () => {
     await userEvent.upload(screen.getByLabelText("Choose tax form PDFs"), pdf("scan.pdf"));
     const link = await screen.findByRole("link", { name: "Add figures manually" });
     expect(link).toHaveAttribute("href", "/tax/documents?doc=12&add=1");
+    expect(await screen.findByRole("link", { name: "Review pages for LLM reading" }))
+      .toHaveAttribute("href", "/tax/documents?doc=12&read-llm=1");
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final, cast
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, ValidationError
 
 from personal_finance_analyzer.config import LLMConfig
 from personal_finance_analyzer.core.errors import LLMError
@@ -61,6 +61,7 @@ from personal_finance_analyzer.core.tax_types import (
 from personal_finance_analyzer.core.types import ExtractedDoc, PageText, Word
 from personal_finance_analyzer.ingest.layout import Row, cluster_rows, parse_money
 from personal_finance_analyzer.ingest.tax.common import check_warning, sanitize_payer_name
+from personal_finance_analyzer.ingest.tax.fallback import other_form_pages
 from personal_finance_analyzer.ingest.tax.parsers._boxes import (
     STATE_CODE_WARNING,
     UNKNOWN_STATE,
@@ -76,7 +77,7 @@ from personal_finance_analyzer.llm.statement_parser import (
 )
 
 LLM_TAX_PARSER_ID: Final = "llm_tax"
-PROMPT_VERSION: Final = "2026-10-25.1"
+PROMPT_VERSION: Final = "2026-10-25.2"
 
 MAX_PAGES_PER_REQUEST: Final = 2
 MAX_CHARS_PER_REQUEST: Final = 12_000
@@ -140,29 +141,46 @@ identify the payer and must not be mined for amounts.
 
 
 class LLMTaxItem(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", json_schema_extra={"additionalProperties": False})
 
-    box: str
-    amount: str | float | int
-    jurisdiction: str | None = None
+    box: str = Field(description="Box key listed in the prompt for this form type")
+    amount: str | StrictFloat | StrictInt = Field(
+        description="Printed amount, preferably as a decimal string"
+    )
+    jurisdiction: str | None = Field(
+        default=None, description="Two-letter state code when applicable"
+    )
 
 
 class LLMTaxForm(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", json_schema_extra={"additionalProperties": False})
 
-    form_type: str
+    form_type: str = Field(json_schema_extra={"enum": list(FALLBACK_FORM_TYPES)})
     payer_name: str | None = None
     payer_tin_last4: str | int | None = None
     account_last4: str | int | None = None
     is_corrected: bool = False
-    pages: list[int] = []
-    items: list[LLMTaxItem] = []
+    pages: list[int] = Field(
+        default_factory=list, description="Page numbers from the request markers"
+    )
+    items: list[LLMTaxItem]
 
 
 class LLMTaxResult(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", json_schema_extra={"additionalProperties": False})
 
-    forms: list[LLMTaxForm] = []
+    forms: list[LLMTaxForm]
+
+
+def _output_schema() -> dict[str, Any]:
+    """Request all fields from structured-output providers; allow omitted metadata in text replies."""
+    schema = LLMTaxResult.model_json_schema()
+    for model in (schema, *schema["$defs"].values()):
+        properties = model["properties"]
+        model["required"] = list(properties)
+        for field in properties.values():
+            field.pop("default", None)
+    return schema
 
 
 # ------------------------------------------------------------------------------------------------
@@ -446,7 +464,7 @@ _SAFE_KIND: Final = re.compile(r"^[0-9A-Za-z][0-9A-Za-z \-]{0,19}$")
 def _region_pages(doc: ExtractedDoc, regions: Sequence[UnparsedRegion]) -> list[int]:
     have = {p.page_number for p in doc.pages}
     wanted = {p for r in regions for p in r.pages}
-    return sorted(wanted & have)
+    return sorted((wanted & have) - other_form_pages(doc))
 
 
 def _page_for_regions(page: PageText, regions: Sequence[UnparsedRegion]) -> PageText:
@@ -777,7 +795,7 @@ class TaxLLMExtractor:
         warnings: list[str] = []
         forms: list[ParsedTaxForm] = []
         rejections = Rejections()
-        schema = LLMTaxResult.model_json_schema()
+        schema = _output_schema()
         sent = 0
         for request in requests:
             sent += 1

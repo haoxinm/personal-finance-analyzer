@@ -197,6 +197,21 @@ describe("TaxOverviewScreen", () => {
     expect(withholding).toHaveTextContent("Form 1040");
   });
 
+  it("labels figures from Form 1040-NR and omits the resident estimate link", async () => {
+    mockGet({
+      ...FULL,
+      "/tax/summary": [summary({
+        total_income_basis: "adjusted_gross_income",
+        return_form_types: ["1040-NR"],
+      })],
+    });
+    renderScreen("/tax?year=2024");
+    expect(await screen.findByText("Adjusted gross income (Form 1040-NR)")).toBeInTheDocument();
+    const withholding = screen.getByText("Federal income tax withheld").closest("tr");
+    expect(withholding).toHaveTextContent("Form 1040-NR");
+    expect(screen.queryByRole("link", { name: /See estimate/ })).not.toBeInTheDocument();
+  });
+
   it("explains the effective rate as return-based, not withholding-based, and links to the estimate", async () => {
     mockGet({
       ...FULL,

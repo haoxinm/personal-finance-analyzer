@@ -34,13 +34,14 @@ from personal_finance_analyzer.ingest.layout import cluster_rows
 from personal_finance_analyzer.ingest.tax.common import MAX_TAX_YEAR, MIN_TAX_YEAR, check_warning
 from personal_finance_analyzer.ingest.tax.normalize import normalize_doc
 from personal_finance_analyzer.ingest.tax.orchestrator import ParseOutcome
-from personal_finance_analyzer.ingest.tax.segment import find_anchors, return_page_anchor
+from personal_finance_analyzer.ingest.tax.segment import find_anchors
 from personal_finance_analyzer.ingest.tax.year import detect_tax_year
 
 logger = get_logger("ingest.tax.fallback")
 
 FALLBACK_FAILED_WARNING = "The LLM fallback failed unexpectedly; the file was imported without it."
 REVIEW_WARNING = "Some values were read by your LLM; review them."
+RETURN_TYPES = frozenset({"1040", "1040-nr", "state-return"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,30 +60,30 @@ _FORM_LINE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
-#: A line that starts like a Form 1040 heading (for pages without word boxes).
+#: A line that starts like a Form 1040 heading, including extracted text without word boxes.
+_RETURN_NUMBER = r"1040(?:\s*[-\u2010\u2011\u2013]\s*(?:SR|NR))?\b"
 _FORM_1040_LINE = re.compile(
-    r"^\s*(?:(?:20\d{2}\s+)?Form\s+1040(?:\s*-\s*SR)?\b|1040(?:\s*-\s*SR)?\s+U\.?S\.?\b"
-    r"|U\.?S\.?\s+Individual\s+Income\s+Tax\s+Return)",
+    rf"^\s*(?:(?:20\d{{2}}\s+)?Form\s+{_RETURN_NUMBER}(?!\s*[,;])"
+    rf"|{_RETURN_NUMBER}\s+U\.?S\.?\b"
+    r"|U\.?S\.?\s+(?:Individual|Nonresident\s+Alien)\s+Income\s+Tax\s+Return)",
     re.IGNORECASE | re.MULTILINE,
 )
 
 
 def _page_evidence(page: PageText) -> str | None:
     """``"form"`` when `page` shows a W-2 / 1099 form heading, ``"other"`` when it shows another
-    form (Form 1040), else `None`. A mention inside running text does not count."""
+    form (a tax return), else `None`. A mention inside running text does not count."""
+    if _FORM_1040_LINE.search(page.text):
+        return "other"
     if page.words:
         rows = cluster_rows(page.words)
         anchors = find_anchors(rows, page.page_number)
-        if return_page_anchor(rows, anchors) is not None:
-            return "other"
         families = {a.family for a in anchors}
-        if any(f == "w2" or f.startswith("1099") for f in families):
-            return "form"
         if "1040" in families:
             return "other"
+        if any(f == "w2" or f.startswith("1099") for f in families):
+            return "form"
         return None
-    if _FORM_1040_LINE.search(page.text):
-        return "other"
     if _FORM_LINE.search(page.text):
         return "form"
     return None
@@ -118,8 +119,14 @@ def fallback_targets(
     det = outcome.document if outcome is not None else None
     if det is not None:
         blocked = other_form_pages(extracted)
+        if not blocked and any(form.form_type in RETURN_TYPES for form in det.forms):
+            return (), det.tax_year
         return (
-            tuple(r for r in det.unparsed if r.kind != "1040" and blocked.isdisjoint(r.pages)),
+            tuple(
+                r
+                for r in det.unparsed
+                if r.kind not in RETURN_TYPES and blocked.isdisjoint(r.pages)
+            ),
             det.tax_year,
         )
     regions = _whole_file_regions(extracted)
@@ -128,7 +135,7 @@ def fallback_targets(
 
 
 def other_form_pages(doc: ExtractedDoc) -> frozenset[int]:
-    """Pages that show another form (Form 1040) or continue one (pages after its heading, up to
+    """Pages that show another form (a tax return) or continue one (pages after its heading, up to
     the next W-2 / 1099 heading). Such pages are never sent to the LLM."""
     pages: set[int] = set()
     inside = False

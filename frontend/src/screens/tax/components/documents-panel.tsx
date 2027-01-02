@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/use-toast";
 import {
   ADD_PARAM,
   DOCUMENT_PARAM,
+  READ_LLM_PARAM,
   useCreateManualDocument,
   useDeleteTaxDocument,
   useLlmReadAvailable,
@@ -60,6 +61,7 @@ function DocumentRow({
       ? { ...rowDoc, user_id: movedTo }
       : rowDoc;
   const d = doc;
+  const displayFormTypes = d.display_form_types?.length ? d.display_form_types : d.form_types;
   const remove = useDeleteTaxDocument(d.user_id);
   const reassign = useReassignTaxDocument(rowDoc.user_id);
   const [moveTo, setMoveTo] = React.useState<number | null>(null);
@@ -97,6 +99,24 @@ function DocumentRow({
       { replace: true },
     );
   }, [addRequested, setSearchParams]);
+
+  const llmRequested =
+    searchParams.get(DOCUMENT_PARAM) === String(d.id) &&
+    searchParams.get(READ_LLM_PARAM) === "1";
+
+  React.useEffect(() => {
+    if (!llmRequested || !canReadWithLlm) return;
+    setLlmOpen(true);
+    rowRef.current?.scrollIntoView?.({ block: "nearest" });
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(READ_LLM_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [llmRequested, canReadWithLlm, setSearchParams]);
 
   async function onDelete() {
     try {
@@ -148,7 +168,7 @@ function DocumentRow({
     <li ref={rowRef} className="flex flex-col gap-2 p-3" data-testid="tax-document">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">{d.original_name}</span>
-        {[...new Set(d.form_types)].map((f) => (
+        {[...new Set(displayFormTypes)].map((f) => (
           <Badge key={f} variant="secondary">
             {formTypeLabel(f)}
           </Badge>
@@ -302,7 +322,7 @@ function DocumentRow({
       {d.error_detail ? (
         <p className="text-xs text-destructive">{d.error_detail}</p>
       ) : null}
-      {d.form_types.includes("1040") && d.tax_year != null && users.length > 1 ? (
+      {displayFormTypes.includes("1040") && d.tax_year != null && users.length > 1 ? (
         <p className="text-xs text-muted-foreground">
           {d.joint_return ? "Joint return." : "Filing jointly?"} Keep one copy under one person.
           In the estimate for {d.tax_year}, choose Married filing jointly and select the spouse.

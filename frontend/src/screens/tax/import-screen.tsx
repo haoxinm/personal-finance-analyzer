@@ -17,7 +17,7 @@ export default function TaxImportScreen() {
     <Page>
       <PageHeader
         title="Import tax forms"
-        description="Upload W-2, 1099 and 1040 PDFs to add them to your income and tax figures."
+        description="Upload W-2, 1099, Form 1040 or Form 1040-NR PDFs."
       />
       <Card>
         <CardContent className="pt-4">

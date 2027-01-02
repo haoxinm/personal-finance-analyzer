@@ -4,9 +4,7 @@ Upload hardening is shared with `/api/statements` (`api/services/uploads.py`). I
 synchronous step (`gateway.import_tax_document`); all tax SQL lives in `analytics/tax_query.py`.
 
 Privacy: responses expose only the last four digits of a taxpayer identifier and never
-`stored_path`; `payer_name` is local-only data. Tax data is never sent to an LLM unless the user opts in
-(`[ingest] tax_llm_fallback`, see `api/services/tax_llm.py`); then only redacted pages the built-in
-parsers could not read are sent. A user can also pick pages of a document (whose PDF copy is kept,
+`stored_path`; `payer_name` is local-only data. Web uploads are parsed locally. A user can pick pages of a document (whose PDF copy is kept,
 `[privacy] store_tax_pdf_copies`, or was re-selected by the user and is staged temporarily,
 `ingest/tax/staging.py`, `POST /tax/documents/{id}/source`), preview the exact redacted text and send just those pages
 (`/tax/documents/{id}/llm-preview`, `/llm-fallback`): that click is the consent, so it works
@@ -130,6 +128,7 @@ def _form_fields(form: TaxForm) -> dict[str, object]:
     return {
         "id": form.id,
         "form_type": schemas.TaxFormType(form.form_type),
+        "form_variant": form.form_variant,
         "role": form.role,
         "tax_year": form.tax_year,
         "payer_name": form.payer_name,
@@ -160,10 +159,14 @@ def _document(doc: TaxDocument) -> schemas.TaxDocument:
         parser_id=doc.parser_id,
         parser_version=doc.parser_version,
         extraction_methods=sorted(methods),
-        joint_return=any(f.form_type == "1040" and f.filing_status == "mfj" for f in doc.forms),
+        joint_return=any(
+            f.form_type == "1040" and f.form_variant is None and f.filing_status == "mfj"
+            for f in doc.forms
+        ),
         tax_year=doc.tax_year,
         status=doc.status,
         form_types=[schemas.TaxFormType(f.form_type) for f in doc.forms],
+        display_form_types=[f.form_variant or f.form_type for f in doc.forms],
         page_count=doc.page_count,
         warnings=_warnings(doc),
         error_detail=doc.error_detail,
@@ -216,17 +219,13 @@ async def upload_tax_document(
     pdf_path = save_upload(data)
 
     def _import() -> gateway.TaxImportResult:
-        # The opt-in LLM fallback can take seconds per request, so the whole import runs in a
-        # worker thread (the request's session is used by this one thread at a time, and the
-        # engine allows cross-thread use). The fallback is built first, outside any write.
-        fallback = tax_llm.build_tax_fallback(session, user_id)
+        # Keep extraction off the event loop. Web uploads always parse locally.
         return gateway.import_tax_document(
             session,
             pdf_path,
             user_id=user_id,
             original_name=original_name,
             tax_year=tax_year,
-            fallback=fallback,
         )
 
     result = await run_in_threadpool(_import)
@@ -340,7 +339,7 @@ def _page_infos(
 ) -> list[schemas.TaxPageInfo]:
     terms = tax_llm.pii_terms_for(session, doc.user_id, settings)
     try:
-        plan = on_demand.load_plan(pdf, pii_terms=terms, document_year=doc.tax_year)
+        plan = on_demand.plan_document_pages(doc, pdf, pii_terms=terms)
     except PfaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return [
@@ -462,7 +461,7 @@ def read_pages_with_llm(
 ) -> schemas.TaxLlmReadResponse:
     """Send exactly the chosen pages (redacted like the preview) to the configured LLM and merge
     what it reads into this document. Explicit per-document consent: allowed whenever the LLM
-    is configured, whatever ``[ingest] tax_llm_fallback`` says. Form 1040 pages and pages without
+    is configured, whatever ``[ingest] tax_llm_fallback`` says. Return pages (including Form 1040-NR) and pages without
     text are never sent. New forms are tagged as read by the LLM (needs review)."""
     doc, pdf = _document_with_pdf(session, document_id)
     extractor = tax_llm.build_on_demand_extractor(session, doc.user_id, settings)
@@ -545,6 +544,7 @@ def _summary(s: tax_query.TaxYearSummary) -> schemas.TaxYearSummary:
         tax_year=s.tax_year,
         user_id=s.user_id,
         income_basis=s.income_basis,
+        return_form_types=s.return_form_types,
         income_by_category=_income_amounts(s),
         memo_by_category=[
             schemas.TaxMemoAmount(category=k, label=_MEMO_LABELS.get(k, k), amount_minor=v)

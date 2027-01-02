@@ -191,9 +191,9 @@ describe("LlmSettingsSection", () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     renderSection(remoteSettings, onSave);
-    const box = screen.getByRole("checkbox", { name: /use the llm for tax forms/i });
+    const box = screen.getByRole("checkbox", { name: /automatically retry unreadable tax forms in CLI and folder imports/i });
     expect(box).not.toBeChecked();
-    expect(screen.getByText(/masked to the last 4 digits/i)).toBeInTheDocument();
+    expect(screen.getByText(/masked to the last four digits/i)).toBeInTheDocument();
     await user.click(box);
     await user.click(screen.getByRole("button", { name: /save llm settings/i }));
     expect(onSave).toHaveBeenCalledWith(expect.anything(), "auto", true);
