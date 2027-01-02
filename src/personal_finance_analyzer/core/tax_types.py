@@ -221,6 +221,7 @@ class ParsedTaxForm:
     taxes: tuple[ParsedTaxItem, ...]
     warnings: tuple[str, ...] = ()  # never raw document text or digit runs of 6 or more
     extraction_method: TaxOrigin = "parser"
+    form_variant: str | None = None  # e.g. 1040-NR within the 1040 return family
 
 
 #: ``(original page number, x0, top, x1, bottom)`` in PDF points (origin top-left).

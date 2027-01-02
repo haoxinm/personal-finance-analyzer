@@ -79,7 +79,7 @@ STATUS_DUPLICATE = "duplicate"
 STATUS_ERROR = "error"
 STATUS_UNSUPPORTED = "unsupported"
 
-UNSUPPORTED_MESSAGE = "This PDF doesn't look like a supported tax form (W-2, 1099, 1040)."
+UNSUPPORTED_MESSAGE = "This PDF doesn't look like a supported tax form (W-2, 1099, 1040 or 1040-NR)."
 GENERIC_ERROR_MESSAGE = "This tax form could not be read."
 _TAX_NO_TEXT = (
     "This PDF has no readable text layer. Install local Tesseract OCR to read scans, or upload "
@@ -166,7 +166,7 @@ def _form_fingerprint(
     parts = [
         str(user_id),
         str(tax_year),
-        form.form_type,
+        form.form_variant or form.form_type,
         payer_key,
         form.payer_tin_last4 or "",
         form.account_last4 or "",
@@ -229,6 +229,7 @@ def fingerprint_from_rows(
     before it, as `store_forms` computes them."""
     parsed = ParsedTaxForm(
         form_type=form.form_type,  # type: ignore[arg-type]
+        form_variant=form.form_variant,
         tax_year=form.tax_year,
         payer_name=form.payer_name,
         payer_tin_last4=form.payer_tin_last4,
@@ -574,6 +575,7 @@ def store_forms(
                 user_id=user_id,
                 tax_year=tax_year,
                 form_type=form.form_type,
+                form_variant=form.form_variant,
                 role=FORM_ROLE[form.form_type],
                 payer_name=form.payer_name,
                 payer_tin_last4=form.payer_tin_last4,

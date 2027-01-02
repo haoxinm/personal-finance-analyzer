@@ -443,6 +443,7 @@ def _build_income(form: TaxForm, data: IncomeItemData) -> IncomeItem:
         amount_minor=amount,
         currency="USD",
         source_form=_short_text(data.source_form, "source_form", MAX_SOURCE_FORM_LEN)
+        or form.form_variant
         or SOURCE_FORM_LABEL[form.form_type],
         box=_short_text(data.box, "box", MAX_BOX_LEN),
         label=_short_text(data.label, "label", MAX_LABEL_LEN),
@@ -460,6 +461,7 @@ def _build_tax(form: TaxForm, data: TaxItemData) -> TaxItem:
         amount_minor=_amount(data.amount_minor, "amount_minor", minimum=0),
         currency="USD",
         source_form=_short_text(data.source_form, "source_form", MAX_SOURCE_FORM_LEN)
+        or form.form_variant
         or SOURCE_FORM_LABEL[form.form_type],
         box=_short_text(data.box, "box", MAX_BOX_LEN),
         label=_short_text(data.label, "label", MAX_LABEL_LEN),
@@ -544,6 +546,8 @@ def update_form(session: Session, form_id: int, patch: Mapping[str, object]) -> 
         if "form_type" in patch:
             form_type = _form_type(patch["form_type"])
             values["form_type"] = form_type
+            if form_type != form.form_type:
+                values["form_variant"] = None
             values["role"] = FORM_ROLE[form_type]  # type: ignore[index]
         if "tax_year" in patch:
             values["tax_year"] = _year(patch["tax_year"])

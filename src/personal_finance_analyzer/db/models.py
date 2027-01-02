@@ -545,6 +545,7 @@ class TaxForm(Base):
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     tax_year: Mapped[int] = mapped_column(Integer, nullable=False)
     form_type: Mapped[str] = mapped_column(String, nullable=False)
+    form_variant: Mapped[str | None] = mapped_column(String, nullable=True)
     role: Mapped[str] = mapped_column(String, nullable=False)  # source | return
     payer_name: Mapped[str | None] = mapped_column(String, nullable=True)
     payer_tin_last4: Mapped[str | None] = mapped_column(String, nullable=True)
