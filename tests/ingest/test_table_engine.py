@@ -98,8 +98,10 @@ def test_classify_section_strips_holder_prefix_and_ignores_rate_tables() -> None
     assert classify_section("INTEREST CHARGES") is None  # the rate table, not transactions
 
 
-@pytest.mark.parametrize("heading", ["2031TotalsYTD", "2031Totals", "InterestChargedIn2031"])
-def test_compacted_summary_ends_activity(heading: str) -> None:
+@pytest.mark.parametrize(
+    "heading", ["2031TotalsYTD", "2031Totals", "InterestChargedIn2031", "Account Summary"]
+)
+def test_summary_ends_activity(heading: str) -> None:
     assert is_activity_end(heading)
 
 
@@ -273,6 +275,60 @@ def test_post_date_column_before_trans_date_column(tmp_path: Path) -> None:
 
 def _row_words(top: float, h: float, cells: list[tuple[str, float]]) -> list[Word]:
     return [Word(text=t, x0=x, x1=x + 5.0 * len(t), top=top, bottom=top + h) for t, x in cells]
+
+
+@pytest.mark.parametrize("first_label", ["Sale", "Trans."])
+def test_f_reads_stacked_header_and_wrapped_lines_with_sidebar(first_label: str) -> None:
+    words = _row_words(100, 0.25, [(first_label, 40), ("Post", 90)])
+    words += _row_words(104, 0.25, [("SIDEBAR", 500)])
+    words += _row_words(107, 0.25, [("POINTS", 500)])
+    words += _row_words(109, 0.25, [("Date", 40), ("Date", 90)])
+    words += _row_words(110.5, 0.25, [("Description", 144), ("Amount", 400)])
+    words += _row_words(118, 8, [("Fees Charged", 40)])
+    words += _row_words(128, 8, [("Total Fees Charged In This Billing Period", 40), ("0.00", 400)])
+    words += _row_words(140, 8, [("Standard Purchases", 40)])
+    words += _row_words(147, 0.25, [("02/03", 40), ("02/04", 90), ("SAMPLE SHOP", 140)])
+    words += _row_words(159.25, 0.25, [("ORDER DETAIL", 140), ("12.34", 400)])
+    words += _row_words(171.5, 0.25, [("DELIVERY DETAIL", 140)])
+    words += [Word(text="MARGIN", x0=7, x1=8, top=183.75, bottom=225)]
+    words += _row_words(183.75, 0.25, [("02/06", 90), ("SECOND SHOP", 140), ("2.34", 400)])
+    words += _row_words(196, 0.25, [("Account Summary", 140)])
+    words += _row_words(208.25, 0.25, [("02/10", 90), ("SUMMARY DETAIL", 140), ("5.12", 400)])
+    text = "2032 Totals Year-to-Date"
+    doc = ExtractedDoc("x", 1, (PageText(1, text, tuple(words), len(text)),), True)
+
+    selected = registry.select(doc)
+    assert selected.id == "layout_f_credit"
+    for parser in (selected, generic_table):
+        parsed = parser.parse(doc)
+        assert [
+            (t.transaction_date, t.posted_date, t.amount_minor, t.description)
+            for t in parsed.transactions
+        ] == [
+            (date(2032, 2, 3), date(2032, 2, 4), 1234, "SAMPLE SHOP ORDER DETAIL DELIVERY DETAIL"),
+            (None, date(2032, 2, 6), 234, "SECOND SHOP"),
+        ]
+        assert parsed.section_totals == (("Fees Charged", 0),)
+
+
+def test_generic_row_shape_does_not_append_an_adjacent_summary() -> None:
+    words = _row_words(100, 8, [("Date", 40), ("Description", 150), ("Amount", 360)])
+    for i in range(3):
+        words += _row_words(
+            112 + i * 12,
+            8,
+            [(f"06/0{i + 1}/2032", 40), (f"SAMPLE SHOP {i + 1}", 150), ("7.50", 360)],
+        )
+    words += _row_words(148, 8, [("Account Summary", 150)])
+    words += _row_words(160, 8, [("06/04/2032", 40), ("SAMPLE REWARDS DETAIL", 150), ("2.00", 360)])
+    doc = ExtractedDoc("x", 1, (PageText(1, "", tuple(words), 100),), True)
+
+    for parsed in (generic_table._parse_rows(doc), generic_table.parse(doc)):
+        assert [t.description for t in parsed.transactions] == [
+            "SAMPLE SHOP 1",
+            "SAMPLE SHOP 2",
+            "SAMPLE SHOP 3",
+        ]
 
 
 def _category_last_doc(rows: list[tuple[str, str, str, str]], sidebar: list[str] | None) -> object:

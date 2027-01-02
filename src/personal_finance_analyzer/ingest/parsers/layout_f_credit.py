@@ -22,8 +22,16 @@ _WANT = ("trans_date", "post_date", "description", "amount")
 def _fingerprint(scan: TableScan, doc: ExtractedDoc) -> float:
     for header in scan.headers:
         first = header.columns[0].label.lower()
-        if header.stack_height >= 2 and header.roles == _WANT and "sale" in first:
+        if header.stack_height < 2 or header.roles != _WANT:
+            continue
+        if "sale" in first:
             return 0.9 if scan.total_line_count or scan.section_headings else 0.6
+        # Some continuation pages replace “Sale” with “Trans.”. Their purchase subsections
+        # and period totals distinguish them from other dual-date tables.
+        if scan.total_line_count and any(
+            label.lower().startswith(("standard purch", "promo")) for label in scan.section_headings
+        ):
+            return 0.9
     return 0.0
 
 

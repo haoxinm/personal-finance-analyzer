@@ -54,6 +54,7 @@ from personal_finance_analyzer.ingest.layout import (
 from personal_finance_analyzer.ingest.table_engine import (
     TableScan,
     build_statement,
+    is_activity_end,
     scan_document,
 )
 
@@ -393,6 +394,8 @@ def _parse_table_band(
     for row, kind in zip(table_band.rows, table_band.row_kinds, strict=True):
         if is_page_marker(row.text):
             continue
+        if is_activity_end(row.text, after_data=previous is not None):
+            break
         if kind == "section":
             current_section = row.text.strip() or None
             previous = None

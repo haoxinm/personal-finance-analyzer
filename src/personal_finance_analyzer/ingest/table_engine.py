@@ -426,10 +426,11 @@ _END_MARKER_RE = re.compile(
     rf"^(?:\d{{4}}\s*)?(?:totals?\s*)?{_YEAR_TO_DATE}\b|^\d{{4}}\s*totals\b|"
     rf"^(?:total\s*)?(?:fees|interest)\s*(?:charged\s*)?"
     rf"(?:in\s*(?:19|20)\d{{2}}|{_YEAR_TO_DATE})\b|"
-    r"^interest charge calculation\b|^interest charges\s*:?$|^account messages\b|^important\b",
+    r"^interest charge calculation\b|^interest charges\s*:?$|^account messages\b|^important\b|"
+    r"^(?:account|activity|balance|payment|rewards?|statement|transactions?) summary\s*:?$",
     re.I,
 )
-_TOTAL_LINE_RE = re.compile(r"^total\b.*\bfor this period\b", re.I)
+_TOTAL_LINE_RE = re.compile(r"^total\b.*\b(?:for|in) this (?:billing )?period\b", re.I)
 #: A line printed under a row that is a pointer to another part of the statement, not part of the
 #: transaction (``SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW`` under a payment).
 _POINTER_LINE_RE = re.compile(r"^see details of your next\b", re.I)
@@ -601,9 +602,11 @@ def _drop_category_sidebar(rows: Sequence[Row], header: TableHeader) -> tuple[Wo
 
 
 def _table_words(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
+    # A vertical print identifier in the page margin can overlap a dated row.
+    left = header.x_min - 12.0
     # A trailing category can run past its label, so use gaps to distinguish a sidebar.
     if header.columns[-1].role == "category":
-        return _drop_category_sidebar(rows, header)
+        return tuple(w for w in _drop_category_sidebar(rows, header) if w.x1 >= left)
     edge = header.x_max
     cut = edge + 12.0
     last = header.columns[-1]
@@ -614,19 +617,22 @@ def _table_words(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
             w
             for row in rows
             for w in row.words
-            if w.x0 <= edge
-            or (
-                is_money_token(w.text)
-                and (
-                    w.x0 <= cut
-                    or (
-                        sectioned_credit
-                        and _nearest_money_col(w, (last,))[1] <= _MONEY_COLUMN_TOLERANCE
+            if w.x1 >= left
+            and (
+                w.x0 <= edge
+                or (
+                    is_money_token(w.text)
+                    and (
+                        w.x0 <= cut
+                        or (
+                            sectioned_credit
+                            and _nearest_money_col(w, (last,))[1] <= _MONEY_COLUMN_TOLERANCE
+                        )
                     )
                 )
             )
         )
-    return tuple(w for row in rows for w in row.words if w.x0 <= cut)
+    return tuple(w for row in rows for w in row.words if w.x1 >= left and w.x0 <= cut)
 
 
 def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = None) -> TableScan:
@@ -644,10 +650,19 @@ def scan_document(doc: ExtractedDoc, *, date_formats: Sequence[str] | None = Non
         if headers:
             # Each table owns its width. Cropping the page to its first header can remove the
             # columns of a wider table farther down the page.
-            kept = [w for row in rows[: headers[0].first_row] for w in row.words]
-            for idx, header in enumerate(headers):
-                end = headers[idx + 1].first_row if idx + 1 < len(headers) else len(rows)
-                kept.extend(_table_words(rows[header.first_row : end], header))
+            # The first pass may find just the lower lines of a stacked header when sidebar
+            # text is interleaved with the upper lines.
+            starts_at = [h.first_row for h in headers]
+            for i, start in enumerate(starts_at):
+                lower_bound = headers[i - 1].last_row + 1 if i else 0
+                top = rows[start].top
+                while start > lower_bound and top - rows[start - 1].top <= _MAX_STACK_GAP:
+                    start -= 1
+                starts_at[i] = start
+            kept = [w for row in rows[: starts_at[0]] for w in row.words]
+            ends_at = [*starts_at[1:], len(rows)]
+            for start, end, header in zip(starts_at, ends_at, headers, strict=True):
+                kept.extend(_table_words(rows[start:end], header))
             rows = _cluster(kept)
             headers = find_headers(rows, page_number=page.page_number)
         elif state.header is not None:
@@ -702,12 +717,21 @@ class _PageState:
     section: str | None = None
     section_kind: str | None = None
     prev: _ScanRow | None = None
-    prev_bottom: float = 0.0
+    prev_line: Row | None = None
+    pending: tuple[Row, int, list[tuple[PartialDate, float]], bool] | None = None
     orphan_amount: int | None = None
 
     def reset_continuity(self) -> None:
         self.prev = None
+        self.prev_line = None
+        self.pending = None
         self.orphan_amount = None
+
+
+def _adjacent_line(previous: Row, row: Row) -> bool:
+    # Some PDFs expose text bounding boxes with almost zero height while keeping normal line
+    # spacing. Use a small baseline-distance floor as well as the measured blank space.
+    return row.top - previous.bottom <= row.bottom - row.top + 1.0 or row.top - previous.top <= 13.0
 
 
 def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: bool) -> bool:
@@ -757,15 +781,36 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
         return True
 
     money_cols = [c for c in header.columns if c.role in _MONEY_ROLES]
+    pending = state.pending
+    state.pending = None
+    last_line = row
+    wrapped_amount = (
+        not dates
+        and pending is not None
+        and _adjacent_line(pending[0], row)
+        and row.words[0].x0 >= date_limit - 3.0
+        and any(is_money_token(word.text) for word in row.words)
+    )
+    if wrapped_amount and pending is not None:
+        # An amount may be aligned to the last line of a wrapped description.
+        previous, used, dates, month_name = pending
+        row = Row(
+            words=previous.words + row.words,
+            text=f"{previous.text} {text}",
+            top=previous.top,
+            bottom=row.bottom,
+        )
     if dates:
         txn = _read_data_row(row, used, dates, header, money_cols, state, scan)
         if txn is not None:
             scan.month_name_dates = scan.month_name_dates or month_name
             scan.rows.append(txn)
             state.prev = txn
-            state.prev_bottom = row.bottom
+            state.prev_line = last_line
             return True
         state.reset_continuity()
+        if not wrapped_amount and used < len(row.words):
+            state.pending = row, used, dates, month_name
         return True
 
     # Not a transaction. A wrapped description / FX line directly under one is folded in.
@@ -776,7 +821,6 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
         state.orphan_amount = None if value is None else (-value[0] if value[1] else value[0])
         return True
     prev = state.prev
-    first_x = date_cols[0].x0
     continuation_limit = min(
         (
             c.x0 - 3.0
@@ -787,9 +831,10 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
     )
     if (
         prev is not None
+        and state.prev_line is not None
         and row.words
-        and row.top - state.prev_bottom <= (row.bottom - row.top) + 1.0
-        and row.words[0].x0 > first_x + 4.0
+        and _adjacent_line(state.prev_line, row)
+        and row.words[0].x0 > date_cols[0].x0 + 4.0
     ):
         fx = _FX_LINE_RE.match(text) or PREFIXED_FX_LINE_RE.match(text)
         if fx is not None:
@@ -802,7 +847,7 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
         elif row.words[-1].x0 >= continuation_limit:
             state.reset_continuity()
             return True
-        state.prev_bottom = row.bottom
+        state.prev_line = row
         return True
     state.reset_continuity()
     return True
