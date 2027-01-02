@@ -65,6 +65,36 @@ export function useUploadStatement() {
   });
 }
 
+type CsvUploadFields = components["schemas"]["Body_upload_transaction_csv_api_statements_csv_post"];
+export type CsvAmountDirection = NonNullable<CsvUploadFields["amount_direction"]>;
+
+export function useUploadTransactionCsv() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ file, userId, accountId, amountDirection }: {
+      file: File;
+      userId: number;
+      accountId?: number;
+      amountDirection?: CsvAmountDirection;
+    }) => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("user_id", String(userId));
+      if (accountId !== undefined) form.append("account_id", String(accountId));
+      if (amountDirection !== undefined) form.append("amount_direction", amountDirection);
+      const { data, error } = await apiClient.POST("/statements/csv", {
+        body: form as unknown as CsvUploadFields,
+      });
+      throwIfError(error);
+      if (!data) throw new Error("CSV upload returned no data");
+      return data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+    },
+  });
+}
+
 export function useExtractStatement() {
   return useMutation({
     mutationFn: async ({

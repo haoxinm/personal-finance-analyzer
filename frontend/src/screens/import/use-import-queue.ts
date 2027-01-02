@@ -180,6 +180,7 @@ export type Action =
   | { type: "job_event"; clientId: string; event: JobEvent }
   | { type: "statement_refreshed"; clientId: string; statement: Statement; llmConfigured?: boolean }
   | { type: "needs_review_counted"; clientId: string; count: number | undefined }
+  | { type: "statement_handled_in_bulk"; statementId: number }
   | { type: "import_counted"; clientId: string; inserted: number; skippedDuplicates: number; absorbedManual?: number };
 
 function reducer(items: ImportItem[], action: Action): ImportItem[] {
@@ -276,6 +277,9 @@ function reducer(items: ImportItem[], action: Action): ImportItem[] {
 
     case "needs_review_counted":
       return patch(action.clientId, (item) => ({ ...item, needsReviewCount: action.count }));
+
+    case "statement_handled_in_bulk":
+      return items.filter((item) => item.statementId !== action.statementId);
 
     case "import_counted":
       return patch(action.clientId, (item) => ({

@@ -214,3 +214,37 @@ def test_list_is_newest_import_first_with_id_as_tiebreaker(
     tie_high = add("d", "2026-03-01T00:00:00Z")
     listed = [s["id"] for s in client.get("/api/statements").json()]
     assert listed == [tie_high, tie_low, middle, oldest]
+
+
+def test_local_extract_disables_llm_for_this_job_only(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from personal_finance_analyzer.api import deps
+    from personal_finance_analyzer.api.routers import statements
+    from personal_finance_analyzer.config import LLMConfig, Settings
+
+    settings = Settings(llm=LLMConfig(enabled=True, base_url="https://example.org", model="test"))
+    client.app.dependency_overrides[deps.get_settings] = lambda: settings
+    calls = []
+
+    def capture(*args: object, cfg: LLMConfig, **kwargs: object) -> str:
+        calls.append(cfg.enabled)
+        return "test-job"
+
+    monkeypatch.setattr(statements, "enqueue_import_then_classify", capture)
+    url = f"/api/statements/{_make_statement(session)}/extract"
+    body = {"issuer_id": 1, "parser_id": "auto", "local_only": True}
+    assert client.post(url, json={**body, "parser_id": "llm"}).status_code == 400
+    assert client.post(url, json=body).status_code == 202
+    assert client.post(url, json={**body, "local_only": False}).status_code == 202
+    assert calls == [False, True]
+
+
+@pytest.mark.parametrize("status,expected", [("parsed", 409), ("awaiting_extractor", 204)])
+def test_delete_only_unfinished(
+    client: TestClient, session: Session, status: str, expected: int
+) -> None:
+    statement_id = _make_statement(session, status=status)
+    url = f"/api/statements/{statement_id}"
+    assert client.delete(url, params={"only_unfinished": True}).status_code == expected
+    assert client.get(url).status_code == (200 if status == "parsed" else 404)

@@ -25,6 +25,7 @@ import {
   useBulkUpdateTransactions,
   useDeleteTransaction,
   useTransactionsGrid,
+  type BulkUpdatePatch,
 } from "./api";
 import { BulkBar } from "./bulk-bar";
 import type { ColumnsContext } from "./columns";
@@ -235,13 +236,12 @@ export default function TransactionsScreen() {
     }
   }
 
-  async function handleBulkApply(patch: { categoryKey: string; subcategoryKey: string }) {
+  async function handleBulkApply(patch: BulkUpdatePatch) {
     const requested = selectedIds.size;
     try {
       const result = await bulkUpdate.mutateAsync({
         transactionIds: Array.from(selectedIds),
-        categoryKey: patch.categoryKey,
-        subcategoryKey: patch.subcategoryKey,
+        ...patch,
       });
       if (result.updated < requested) {
         // Never report a partial update as a success: some ids no longer exist.
@@ -497,25 +497,27 @@ export default function TransactionsScreen() {
         accounts={accounts}
       />
 
-      <BulkBar
-        selectedCount={selectedIds.size}
-        totalMatching={total}
-        loadedCount={rows.length}
-        categories={categories}
-        onSelectAllMatching={() => void handleSelectAllMatching()}
-        onClear={() => {
-          setSelectedIds(new Set());
-          setAllMatchingSelected(false);
-        }}
-        onApply={(patch) => void handleBulkApply(patch)}
-        applying={bulkUpdate.isPending}
-        onRevert={() => void handleBulkRevert()}
-        reverting={revertToAutomatic.isPending}
-        selectingAll={allMatchingIds.isPending}
-        allMatchingSelected={allMatchingSelected}
-        onExclude={(excluded) => void handleBulkExclude(excluded)}
-        excluding={bulkExclude.isPending}
-      />
+      {selectedIds.size > 0 ? (
+        <BulkBar
+          selectedCount={selectedIds.size}
+          totalMatching={total}
+          loadedCount={rows.length}
+          categories={categories}
+          onSelectAllMatching={() => void handleSelectAllMatching()}
+          onClear={() => {
+            setSelectedIds(new Set());
+            setAllMatchingSelected(false);
+          }}
+          onApply={(patch) => void handleBulkApply(patch)}
+          applying={bulkUpdate.isPending}
+          onRevert={() => void handleBulkRevert()}
+          reverting={revertToAutomatic.isPending}
+          selectingAll={allMatchingIds.isPending}
+          allMatchingSelected={allMatchingSelected}
+          onExclude={(excluded) => void handleBulkExclude(excluded)}
+          excluding={bulkExclude.isPending}
+        />
+      ) : null}
 
       {grid.isLoading || sel.isLoading ? (
         <LoadingState rows={8} />

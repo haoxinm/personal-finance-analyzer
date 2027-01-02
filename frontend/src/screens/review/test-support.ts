@@ -50,7 +50,7 @@ export interface AcceptBody {
   subcategory_key: string;
   create_rule: boolean;
   similar_ids: number[];
-  kind?: string;
+  kind?: Transaction["kind"];
 }
 
 export function createApiFetchMock(state: {
@@ -127,7 +127,10 @@ export function createApiFetchMock(state: {
       const snapshot = (txn: Transaction) => ({
         transaction_id: txn.id,
         before: stateOf(txn, txn.needs_review),
-        after: stateOf(txn, false),
+        after: {
+          ...stateOf(txn, false),
+          kind: txn.id === body.transaction_id ? body.kind ?? txn.kind : txn.kind,
+        },
       });
       const primary = accepted ?? makeTransaction({ id: body.transaction_id });
       return jsonResponse({
@@ -138,6 +141,7 @@ export function createApiFetchMock(state: {
           excluded: false,
           category_key: body.category_key,
           subcategory_key: body.subcategory_key,
+          kind: body.kind ?? primary.kind,
         },
         similar_ids: applied.map((txn) => txn.id),
         undo: {

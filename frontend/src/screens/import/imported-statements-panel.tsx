@@ -30,12 +30,14 @@ import {
   statementSource,
   formatPeriod,
   hasNoTransactions,
+  isTransactionCsv,
   periodsOverlap,
   plural,
   sortStatements,
   statementTransactionsUrl,
   transactionCountText,
 } from "./statement-format";
+import { canFinishLocally, isUnfinished, useBulkStatementActions } from "./use-bulk-statement-actions";
 import { useStatementSort } from "./use-statement-sort";
 import { errorMessage, useSafeToast } from "./use-safe-toast";
 
@@ -86,6 +88,22 @@ export interface OpenRequest {
 
 /** Statements that still need the user: awaiting an extractor, or whose import failed. */
 const FINISHABLE: ReadonlySet<Statement["status"]> = new Set(["pending", "awaiting_extractor", "error", "unsupported_layout"]);
+
+function statementNeedsAttention(statement: Statement): boolean {
+  return isUnfinished(statement) || statement.user_id == null || Boolean(statement.error_detail) ||
+    attentionFlags(statement).length > 0 ||
+    (!isTransactionCsv(statement) && statement.pdf_missing &&
+      !statement.attention_dismissed?.includes("pdf_missing")) ||
+    ((statement.reconciliation_delta_minor ?? 0) !== 0 &&
+      !statement.attention_dismissed?.includes("reconciliation_mismatch"));
+}
+
+function attentionFlags(statement: Statement, dismissed = false): string[] {
+  const flags = (dismissed ? statement.attention_dismissed : statement.attention) ?? [];
+  return isTransactionCsv(statement)
+    ? flags.filter((flag) => flag !== "pdf_missing" && flag !== "layout_drift" && flag !== "sign_flip")
+    : flags;
+}
 
 function DeleteConfirm({
   statement,
@@ -138,7 +156,7 @@ function DeleteConfirm({
           restore them.
         </p>
       ) : null}
-      {statement.pdf_in_place ? (
+      {isTransactionCsv(statement) ? null : statement.pdf_in_place ? (
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -293,7 +311,12 @@ function useAttentionActions(statement: Statement) {
   };
 }
 
-function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: RowContext; note?: string }) {
+function StatementRow({ statement, ctx, note, selection }: {
+  statement: Statement;
+  ctx: RowContext;
+  note?: string;
+  selection?: { checked: boolean; disabled: boolean; onChange: () => void };
+}) {
   const [mode, setMode] = React.useState<RowMode>("idle");
   const [highlight, setHighlight] = React.useState(false);
   const rowRef = React.useRef<HTMLLIElement>(null);
@@ -309,14 +332,15 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
   const delta = statement.reconciliation_delta_minor;
   const parsed = statement.status === "parsed";
   const noRows = hasNoTransactions(statement);
-  const pdfMissing = parsed && statement.pdf_missing;
-  const reimportBlocked = !statement.has_pdf || statement.pdf_missing;
+  const pdf = !isTransactionCsv(statement);
+  const pdfMissing = pdf && parsed && statement.pdf_missing;
+  const reimportBlocked = !pdf || !statement.has_pdf || statement.pdf_missing;
   const reasonId = `no-pdf-${statement.id}`;
   const unassigned = statement.user_id == null;
   const notes = attentionNotes(statement);
   const attn = useAttentionActions(statement);
-  const activeFlags = statement.attention ?? [];
-  const dismissedFlags = statement.attention_dismissed ?? [];
+  const activeFlags = attentionFlags(statement);
+  const dismissedFlags = attentionFlags(statement, true);
   const dismissedNotes = attentionNotes(statement, "dismissed");
   const canChangePerson = parsed && ctx.people.length > 1;
   const showCurrency = Boolean(statement.currency) && ctx.defaultCurrency !== undefined && statement.currency !== ctx.defaultCurrency;
@@ -327,6 +351,10 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
     setMode(next);
   };
   const close = () => setMode("idle");
+
+  React.useEffect(() => {
+    if (selection?.checked) setMode("idle");
+  }, [selection?.checked]);
 
   // Back to the buttons: put focus on the one that opened the panel.
   React.useEffect(() => {
@@ -366,6 +394,16 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
       data-testid="imported-statement"
     >
       <div className="flex flex-wrap items-center gap-2">
+        {selection ? (
+          <input
+            type="checkbox"
+            aria-label={`Select ${name}`}
+            className="h-4 w-4 accent-primary"
+            checked={selection.checked}
+            disabled={selection.disabled || mode !== "idle"}
+            onChange={selection.onChange}
+          />
+        ) : null}
         <span className="min-w-0 max-w-full truncate font-medium" title={name}>
           {name}
         </span>
@@ -532,17 +570,18 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
               <Link to={statementTransactionsUrl(statement.id)}>View transactions</Link>
             </Button>
           ) : null}
-          {FINISHABLE.has(statement.status) && ctx.onFinishImport ? (
+          {pdf && FINISHABLE.has(statement.status) && ctx.onFinishImport ? (
             <Button
               size="sm"
               variant="outline"
+              disabled={selection?.checked}
               onClick={() => ctx.onFinishImport?.(statement)}
               aria-label={`Finish import of ${name}`}
             >
               Finish import
             </Button>
           ) : null}
-          {parsed ? (
+          {parsed && pdf ? (
             <Button
               ref={reimportBtn}
               size="sm"
@@ -585,12 +624,12 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
               Change person…
             </Button>
           ) : null}
-          <Button ref={deleteBtn} size="sm" variant="ghost" onClick={() => open("delete")} aria-label={`Delete ${name}`}>
+          <Button ref={deleteBtn} size="sm" variant="ghost" disabled={selection?.checked} onClick={() => open("delete")} aria-label={`Delete ${name}`}>
             Delete…
           </Button>
         </div>
       ) : null}
-      {parsed && reimportBlocked && mode === "idle" && !notes.some((n) => n.code === "pdf_missing") ? (
+      {parsed && pdf && reimportBlocked && mode === "idle" && !notes.some((n) => n.code === "pdf_missing") ? (
         <p id={reasonId} className="text-xs text-muted-foreground">
           {pdfMissing ? PDF_MISSING_REASON : NO_PDF_REASON}
         </p>
@@ -635,18 +674,30 @@ function StatementRow({ statement, ctx, note }: { statement: Statement; ctx: Row
  * discarded), Change person and Delete. A statement that read nothing is flagged here, not
  * shown as a success.
  */
-export function ImportedStatementsPanel({
-  userId,
-  onFinishImport,
-  request,
-  onRequestHandled,
-}: {
+interface ImportedStatementsPanelProps {
   userId: number | null;
   onFinishImport?: (statement: Statement) => void;
+  isStatementImporting?: (statementId: number) => boolean;
+  claimForBulkAction?: (statementId: number) => (() => void) | undefined;
+  onBulkActionSuccess?: (statementId: number) => void;
   request?: OpenRequest | null;
   /** Called once a request has been taken by its row, so the owner can clear it. */
   onRequestHandled?: (nonce: number) => void;
-}) {
+}
+
+export function ImportedStatementsPanel(props: ImportedStatementsPanelProps) {
+  return <PersonStatementsPanel key={props.userId ?? "all"} {...props} />;
+}
+
+function PersonStatementsPanel({
+  userId,
+  onFinishImport,
+  isStatementImporting,
+  claimForBulkAction,
+  onBulkActionSuccess,
+  request,
+  onRequestHandled,
+}: ImportedStatementsPanelProps) {
   // The API's `user_id` is the account's owner, or the person an unfinished statement was uploaded
   // for, so one per-user query lists everything that belongs to this person.
   const statements = useStatements(userId ?? undefined);
@@ -655,6 +706,11 @@ export function ImportedStatementsPanel({
   const specs = useLayoutSpecs();
   const users = useUsers();
   const settings = useImportSettings();
+  const bulk = useBulkStatementActions(userId, isStatementImporting, claimForBulkAction, onBulkActionSuccess);
+  const bulkConfirmRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (bulk.confirmation) bulkConfirmRef.current?.focus();
+  }, [bulk.confirmation]);
   const [showAll, setShowAll] = React.useState(false);
   const handledNonces = React.useRef(new Set<number>());
   const onHandledRef = React.useRef(onRequestHandled);
@@ -685,6 +741,18 @@ export function ImportedStatementsPanel({
     () => sortStatements(statements.data ?? [], sort, (s) => accountLabel(s.account_id)),
     [statements.data, sort, accountLabel],
   );
+  const attentionRows: Statement[] = [];
+  const otherRows: Statement[] = [];
+  for (const row of rows) {
+    (statementNeedsAttention(row) ? attentionRows : otherRows).push(row);
+  }
+  const unfinished = attentionRows.filter(isUnfinished);
+  const selectable = unfinished.filter((row) => !isStatementImporting?.(row.id));
+  const selectableIds = new Set(selectable.map((row) => row.id));
+  const selected = selectable.filter((row) => bulk.selectedIds.has(row.id));
+  const finishable = selected.filter(canFinishLocally);
+  const allSelected = selectable.length > 0 && selected.length === selectable.length;
+  const bulkLocked = bulk.confirmation !== null || bulk.progress !== null;
 
   // A request for a statement outside the current person's list (a folder problem that belongs to
   // someone else): fetch it and show it pinned above the list, so "Re-import…" always lands
@@ -755,10 +823,11 @@ export function ImportedStatementsPanel({
 
   // A request for a row beyond the first page must be able to reach it.
   const requestedId = request?.statementId;
+  const requestedPosition = otherRows.findIndex((row) => row.id === requestedId);
   React.useEffect(() => {
-    if (requestedId !== undefined && rows.findIndex((r) => r.id === requestedId) >= INITIAL_ROWS) setShowAll(true);
-  }, [requestedId, rows]);
-  const visible = showAll ? rows : rows.slice(0, INITIAL_ROWS);
+    if (requestedPosition >= INITIAL_ROWS) setShowAll(true);
+  }, [requestedId, requestedPosition]);
+  const visible = [...attentionRows, ...(showAll ? otherRows : otherRows.slice(0, INITIAL_ROWS))];
 
   return (
     <Card id="imported-statements" data-testid="imported-statements-panel" role="region" aria-labelledby="imported-statements-title">
@@ -779,10 +848,97 @@ export function ImportedStatementsPanel({
           </div>
         ) : statements.isError ? (
           <ErrorState description="Could not load the imported statements." onRetry={() => void statements.refetch()} />
-        ) : rows.length === 0 && !pinned ? (
+        ) : rows.length === 0 && !pinned && !bulk.outcome && !bulk.progress ? (
           <p className="text-sm text-muted-foreground">No statements imported yet.</p>
         ) : (
           <>
+            {unfinished.length > 0 && !bulk.progress ? (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                {selectable.length > 0 ? (
+                  <>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-primary"
+                        ref={(input) => { if (input) input.indeterminate = selected.length > 0 && !allSelected; }}
+                        checked={allSelected}
+                        disabled={bulkLocked}
+                        onChange={() => bulk.setSelectedIds(allSelected ? new Set() : selectableIds)}
+                      />
+                      Select all unfinished ({selectable.length})
+                    </label>
+                    <span aria-live="polite">{selected.length} selected</span>
+                    <Button size="sm" variant="outline" disabled={bulkLocked || finishable.length === 0} onClick={() => bulk.setConfirmation("finish")}>
+                      Finish selected…
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={bulkLocked || selected.length === 0} onClick={() => bulk.setConfirmation("delete")}>
+                      Delete selected…
+                    </Button>
+                    {selected.length > finishable.length ? (
+                      <span className="text-xs text-muted-foreground">
+                        {plural(selected.length - finishable.length, "selected statement")} can only be reviewed individually or deleted.
+                      </span>
+                    ) : null}
+                  </>
+                ) : null}
+                {unfinished.length > selectable.length ? (
+                  <span className="text-xs text-muted-foreground">Statements currently importing are unavailable for bulk actions.</span>
+                ) : null}
+              </div>
+            ) : null}
+            {bulk.confirmation ? (
+              <div
+                ref={bulkConfirmRef}
+                role="alertdialog"
+                aria-label={bulk.confirmation === "finish" ? "Confirm finish selected" : "Confirm delete selected"}
+                aria-describedby="bulk-statement-confirmation"
+                tabIndex={-1}
+                className="flex flex-col gap-3 rounded-md border p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") bulk.setConfirmation(null);
+                }}
+              >
+                {bulk.confirmation === "finish" ? (
+                  <p id="bulk-statement-confirmation">Finish {plural(finishable.length, "statement")} with local auto-detection? Transaction classification will also run locally.</p>
+                ) : (
+                  <p id="bulk-statement-confirmation">
+                    Delete {plural(selected.length, "statement")} and {plural(selected.reduce((count, row) => count + (row.txn_count ?? 0) + (row.manual_count ?? 0), 0), "transaction")}?
+                    {" "}Original files are kept. The app’s stored copies and transaction edits are removed. This can’t be undone.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant={bulk.confirmation === "delete" ? "destructive" : "default"}
+                    disabled={(bulk.confirmation === "delete" ? selected : finishable).length === 0}
+                    onClick={() => {
+                      if (bulk.confirmation === "delete") void bulk.run("delete", selected);
+                      else void bulk.run("finish", finishable);
+                    }}
+                  >
+                    {bulk.confirmation === "delete" ? "Delete statements" : "Finish statements"}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => bulk.setConfirmation(null)}>Cancel</Button>
+                </div>
+              </div>
+            ) : null}
+            {bulk.progress ? (
+              <p role="status" className="flex items-center gap-2 text-sm">
+                <Spinner /> {bulk.progress.completed} of {bulk.progress.total} statements processed
+              </p>
+            ) : null}
+            {bulk.outcome ? (
+              <div role="status" className="text-sm">
+                <p>{plural(bulk.outcome.succeeded, "statement")} {bulk.outcome.action === "delete" ? "deleted" : "finished"}.
+                  {bulk.outcome.failures.length ? ` ${plural(bulk.outcome.failures.length, "statement")} could not be completed.` : null}
+                </p>
+                {bulk.outcome.failures.length ? (
+                  <ul className="list-disc pl-5">
+                    {bulk.outcome.failures.map(({ id, name, detail }) => <li key={id}><span className="font-medium">{name}</span> · {detail}</li>)}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
             <ul className="flex flex-col gap-2">
               {pinned ? (
                 <StatementRow
@@ -793,10 +949,19 @@ export function ImportedStatementsPanel({
                 />
               ) : null}
               {visible.map((statement) => (
-                <StatementRow key={statement.id} statement={statement} ctx={ctx} />
+                <StatementRow
+                  key={statement.id}
+                  statement={statement}
+                  ctx={ctx}
+                  selection={selectableIds.has(statement.id) ? {
+                    checked: bulk.selectedIds.has(statement.id),
+                    disabled: bulkLocked,
+                    onChange: () => bulk.toggle(statement.id),
+                  } : undefined}
+                />
               ))}
             </ul>
-            {rows.length > INITIAL_ROWS ? (
+            {otherRows.length > INITIAL_ROWS ? (
               <Button
                 size="sm"
                 variant="ghost"

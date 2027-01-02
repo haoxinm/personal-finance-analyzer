@@ -23,12 +23,14 @@ const usd = new Intl.NumberFormat("en-US", {
 export function IncomeBreakdown({ summary }: { summary: TaxSummary }) {
   const bars = React.useMemo(() => toIncomeBars(summary), [summary]);
   const slices = React.useMemo(() => donutSlices(bars), [bars]);
-  const total = summary.total_income_minor;
+  const total = bars.reduce((sum, bar) => sum + bar.value, 0);
+  const totalLabel =
+    summary.total_income_basis === "income_items" ? "Total income" : "Listed income subtotal";
   if (bars.length === 0) {
     return (
       <EmptyState
         title="No income recorded"
-        description="No income was found for this year."
+        description="The imported forms have no itemized income for this year."
       />
     );
   }
@@ -118,7 +120,7 @@ export function IncomeBreakdown({ summary }: { summary: TaxSummary }) {
               </tr>
             ))}
             <tr className="border-t-2 border-border font-medium">
-              <td className="py-1.5">Total income</td>
+              <td className="py-1.5">{totalLabel}</td>
               <td className="py-1.5 text-right">
                 <Money tone="neutral" minorUnits={total} />
               </td>

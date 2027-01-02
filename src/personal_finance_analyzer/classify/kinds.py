@@ -43,7 +43,7 @@ from personal_finance_analyzer.core.types import Kind, KindHint
 #: PAYMENT - THANK YOU", "CARD AUTOPAY PAYMENT", ...). Used both to resolve the ambiguous
 #: ``'payment_or_refund'`` hint and, on a credit account with no hint at all, as a general payment
 #: pattern for an inflow.
-_PAYMENT_RE = re.compile(r"\b(PAYMENT|AUTOPAY|PMT)\b", re.IGNORECASE)
+_PAYMENT_RE = re.compile(r"\b(?:PAYMENT|AUTO\s*PAY|DIRECT\s*PAY|PMT)\b", re.IGNORECASE)
 
 #: A card payment specifically — the same phrasing Layout D resolves itself (§2c), kept here so
 #: the generic (hint-less) fallback path applies the identical rule (A26). Every alternative names

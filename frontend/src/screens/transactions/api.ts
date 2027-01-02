@@ -86,9 +86,8 @@ export function useTransactionsGrid(filters: SpendQueryParams, grid: GridParams,
   });
 }
 
-/** Everything a change to a transaction's inclusion, existence or amount moves: the grid, the
- *  statement cards (counts, reconciliation), every chart and total, the review queue. */
-function invalidateAfterRowChange(queryClient: ReturnType<typeof useQueryClient>) {
+/** Refresh cached transaction lists and totals after a row changes. */
+export function invalidateAfterRowChange(queryClient: ReturnType<typeof useQueryClient>) {
   for (const key of ["transactions", "statements", "analytics", "dashboard", "review", "net-worth", "tax"]) {
     void queryClient.invalidateQueries({ queryKey: [key] });
   }
@@ -148,14 +147,17 @@ export function useBulkExclude() {
   });
 }
 
-export interface BulkUpdateInput {
-  transactionIds: number[];
+export interface BulkUpdatePatch {
   categoryKey?: string | null;
   subcategoryKey?: string | null;
   kind?: Kind | null;
 }
 
-/** `POST /transactions/bulk-update` (§3.12): applies one label to an explicit list of ids
+interface BulkUpdateInput extends BulkUpdatePatch {
+  transactionIds: number[];
+}
+
+/** `POST /transactions/bulk-update` (§3.12): applies a label, kind, or both to an explicit list of ids
  *  (the caller resolves "the filtered selection" into ids before calling this — see
  *  `useAllMatchingIds` for "select everything the current filter matches"). */
 export function useBulkUpdateTransactions() {
@@ -173,9 +175,7 @@ export function useBulkUpdateTransactions() {
       throwIfError(error);
       return data!;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    },
+    onSuccess: () => invalidateAfterRowChange(queryClient),
   });
 }
 

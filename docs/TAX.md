@@ -192,14 +192,17 @@ user and tax year:
 
 | Figure | With a 1040 imported | Without a 1040 |
 |---|---|---|
-| Total income and income by category | The return | Source forms (net capital result floored at -$3,000) |
-| Federal withholding | Source forms; the return's line 25d only if no source form carries it | Source forms |
+| Total income | Adjusted gross income (AGI), then taxable income, then the sum of return income items | Sum of source income items (net capital result floored at -$3,000) |
+| Income by category | Return income items | Source income items |
+| Federal withholding | Form 1040 line 25d when available, including a printed zero, with source forms as the fallback | Source forms |
 | State and local withholding, FICA | Source forms (the 1040 doesn't carry them) | Source forms |
 | Total tax, Schedule 2 taxes, payments, refund, amount owed, ordinary/preferential split | The return | n/a |
 
-The year is labelled with its **income basis**: `return` when a 1040 exists, `source documents`
-when only W-2/1099 forms do, `mixed` in an all-users view where the users differ, `none` when
-there is nothing to read. Rates are computed on the resulting total income.
+The overview labels the income figure used for the total and the rates. The category breakdown
+shows the sum of its listed items separately when the overview uses AGI or taxable income. The
+income categories have their own basis in the API and CLI. It is `return` when a 1040 exists,
+`source_documents` when only W-2/1099 forms do, `mixed` when users differ, or `none` when
+there is nothing to read.
 
 **Reconciliation.** When both exist, the source-form sums are compared with the return one category
 at a time (W-2 wages, 1099 interest, 1099 dividends, 1099-B net capital gain, 1099 self-employment,
@@ -209,8 +212,9 @@ or duplicate form may have been imported"). The usual cause of "less" is a form 
 yet. Other income only warns when the source forms exceed the return, since the return's pension
 and Social Security lines have no supported source form. The source-form capital result is floored
 at -$3,000 before it is compared, like the return. Federal withholding on the source forms is also
-compared with the return's line 25d. These warnings never change the income shown, which stays on
-the return.
+compared with the return's line 25d. The overview uses the return's figure where it is recorded.
+If an older import omitted a printed zero, review the Form 1040 in Documents and enter zero
+for federal withholding, or replace the import so the parser records it.
 
 **No return: the capital-loss limit.** Without a 1040 the tool can't know your filing status, so
 a combined net capital loss (short plus long term) is limited to $3,000 (married filing separately
@@ -230,7 +234,7 @@ numerator isn't available, for example no return was imported.
 | Rate | Formula |
 |---|---|
 | Federal effective rate | total federal tax (return) / total income |
-| Federal withholding rate | federal income tax withheld (source forms) / total income |
+| Federal withholding rate | federal income tax withheld / total income |
 | All-in rate | headline total tax (federal + Social Security + Medicare + state) / total income |
 
 The all-in rate is the **headline total tax** (see "Headline tax" below) divided by total income,
@@ -327,11 +331,11 @@ imported their own W-2s:
 - link the spouses in the **tax profile** (`joint_with_user_id`, filing status `mfj`; either
   spouse's profile is enough). In the **All users** view the spouse's W-2/1099 income, which the
   joint return already contains, is then **not added again** (a warning says so), and a second copy
-  of the same return imported for the spouse is ignored. Each user's withholding, FICA and state
-  figures are still added, so the household totals are right. Without the link nothing says the two
-  users are married, and the All users view adds both users' source-form income to the return's
-  (the return's income is the whole household's, so it is counted twice): link them, or import the
-  household's forms under one user;
+  of the same return imported for the spouse is counted once. The household uses the joint
+  return's federal withholding when available and sums the spouses' source withholding as the
+  fallback. FICA and state figures are still added. The overview keeps a return with a missing
+  filing status and asks you to check it before relying on the household totals. With no link,
+  the All users view adds each user's figures independently;
 - in the **per-user** rows each user keeps their own figures: the user who holds the return shows
   the joint return's income, tax and refund, with a warning that they cover both spouses; the
   other spouse's row shows their own W-2s;
@@ -742,8 +746,9 @@ capital gain).** Usually a form is missing, or a corrected one was imported alon
 original. Income stays on the return either way. See [Corrected forms](#corrected-forms), and for joint returns
 [Joint returns](#joint-returns).
 
-**"No W-2/1099 source documents were imported for this year."** Income and federal withholding come
-from the return. Import the W-2 and 1099 forms to see income by payer, state and FICA figures.
+**"No W-2/1099 source documents were imported for this year."** The overview uses the figures
+available on the return. Import the W-2 and 1099 forms to see income by payer, state withholding
+and FICA figures.
 
 **"N Form 1040 returns were imported for this year."** Only the latest is used. Delete the others
 with `tax delete`.

@@ -40,6 +40,9 @@ from tests.fixtures.gen.base import format_row, render_lines_pdf
         ("$1,234.56", 123456, False),
         ("  12.34  ", 1234, False),
         ("1,234,567.89", 123456789, False),
+        (".37", 37, False),
+        ("$ -.38", 38, True),
+        ("(.39)", 39, True),
     ],
 )
 def test_parse_money_shapes(text: str, expected_minor: int, expected_negative: bool) -> None:

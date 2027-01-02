@@ -54,6 +54,7 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
+    CENT_AMOUNT_PATTERN,
     Band,
     Row,
     assign_to_bands,
@@ -64,6 +65,7 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
+from personal_finance_analyzer.ingest.table_engine import is_activity_end
 
 _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
 
@@ -80,7 +82,7 @@ _AMOUNT_BAND_WIDTH = 300.0
 #: A continuation line carrying a foreign-currency amount for the row above it, e.g.
 #: ``"FX 125.00 EUR RATE 1.0870"`` (the rate suffix is optional).
 _FX_RE = re.compile(
-    r"^FX\s+(?P<amount>[\d,]+\.\d{2})\s+(?P<currency>[A-Z]{3})"
+    rf"^FX\s+(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
     r"(?:\s+RATE\s+(?P<rate>\d+(?:\.\d+)?))?$"
 )
 
@@ -285,6 +287,8 @@ class LayoutCCreditParser:
         for row in block_rows:
             if is_page_marker(row.text):
                 continue
+            if is_activity_end(row.text.strip(), after_data=last_index_in_section is not None):
+                break
             cells = assign_to_bands(row, bands)
             amount_text = cells["amount"].strip()
             date_text = cells["date"].strip()

@@ -323,9 +323,15 @@ def test_summary_end_to_end(client: TestClient, user_id: int) -> None:
 
 
 def test_summary_with_return_has_liability_and_refund(client: TestClient, user_id: int) -> None:
+    _upload(client, "tax_w2", "normal", user_id)
     _upload(client, "tax_1040", "normal_wages_only", user_id)
     (summary,) = client.get("/api/tax/summary").json()
     assert summary["income_basis"] == "return"
+    assert summary["total_income_basis"] == "adjusted_gross_income"
+    assert summary["total_income_minor"] == 8500000
+    assert summary["federal_withholding_basis"] == "return"
+    withheld = {r["category"]: r["amount_minor"] for r in summary["withheld"]}
+    assert withheld["federal_income_tax_withheld"] == 1135900
     liability = {r["category"]: r["amount_minor"] for r in summary["liability"]}
     assert liability["total_federal_tax"] == 1054700
     assert summary["refund_minor"] == 81200

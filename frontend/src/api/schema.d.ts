@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/statements/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Transaction Csv
+         * @description Import transactions and classify them locally. The source CSV is not retained.
+         */
+        post: operations["upload_transaction_csv_api_statements_csv_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/statements/{statement_id}": {
         parameters: {
             query?: never;
@@ -2577,6 +2597,17 @@ export interface components {
             /** Tax Year */
             tax_year?: number | null;
         };
+        /** Body_upload_transaction_csv_api_statements_csv_post */
+        Body_upload_transaction_csv_api_statements_csv_post: {
+            /** File */
+            file: string;
+            /** User Id */
+            user_id: number;
+            /** Account Id */
+            account_id?: number | null;
+            /** Amount Direction */
+            amount_direction?: ("positive_spending" | "positive_income") | null;
+        };
         /** BuiltinForecastPreset */
         BuiltinForecastPreset: {
             /** Key */
@@ -2851,6 +2882,8 @@ export interface components {
         };
         /** ExtractRequest */
         ExtractRequest: {
+            /** Local Only */
+            local_only?: boolean;
             /** Issuer Id */
             issuer_id: number;
             /** Layout Spec Id */
@@ -5425,6 +5458,16 @@ export interface components {
             memo_by_category: components["schemas"]["TaxMemoAmount"][];
             /** Total Income Minor */
             total_income_minor: number;
+            /**
+             * Total Income Basis
+             * @enum {string}
+             */
+            total_income_basis: "adjusted_gross_income" | "taxable_income" | "income_items" | "mixed";
+            /**
+             * Federal Withholding Basis
+             * @enum {string}
+             */
+            federal_withholding_basis: "return" | "source_documents" | "none" | "mixed";
             /** Withheld */
             withheld: components["schemas"]["TaxCategoryAmount"][];
             /** Fica */
@@ -5626,6 +5669,21 @@ export interface components {
             subcategory_key?: string | null;
             /** Notes */
             notes?: string | null;
+        };
+        /** TransactionCsvUploadResponse */
+        TransactionCsvUploadResponse: {
+            /** Statement Id */
+            statement_id: number;
+            /** Account Id */
+            account_id: number;
+            /** Inserted */
+            inserted: number;
+            /** Skipped Duplicates */
+            skipped_duplicates: number;
+            /** Parsed Count */
+            parsed_count: number;
+            /** Duplicate */
+            duplicate: boolean;
         };
         /**
          * TransactionIds
@@ -6246,6 +6304,39 @@ export interface operations {
             };
         };
     };
+    upload_transaction_csv_api_statements_csv_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_transaction_csv_api_statements_csv_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionCsvUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_statement_api_statements__statement_id__get: {
         parameters: {
             query?: never;
@@ -6282,6 +6373,7 @@ export interface operations {
             query?: {
                 /** @description Also delete the PDF file when it is one you put in the documents folder yourself (kept by default). The app's own copy is always deleted. */
                 delete_pdf?: boolean;
+                only_unfinished?: boolean;
             };
             header?: never;
             path: {

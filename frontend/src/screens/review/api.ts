@@ -62,7 +62,7 @@ export async function acceptReview(body: {
   subcategoryKey: string;
   createRule: boolean;
   similarIds: number[];
-  /** A suggestion from a rule with a kind override also sets this row's kind. */
+  /** Sets the accepted row's kind. Other pending rows keep their own kinds. */
   kind?: Transaction["kind"];
 }): Promise<ReviewAcceptResponse> {
   const { data, error } = await apiClient.POST("/review/accept", {

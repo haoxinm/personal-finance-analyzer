@@ -43,6 +43,8 @@ export function summary(over: Partial<TaxSummary> = {}): TaxSummary {
       },
     ],
     total_income_minor: 11288260,
+    total_income_basis: "income_items",
+    federal_withholding_basis: "return",
     withheld: [
       {
         category: "federal_income_tax_withheld",

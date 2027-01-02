@@ -15,6 +15,7 @@ import { CategoryBadge } from "@/components/primitives/category-badge";
 import { Money } from "@/components/primitives/money";
 import { useToast } from "@/components/ui/use-toast";
 import { EditPopover, type EditPopoverProps } from "@/screens/transactions/edit-popover";
+import { KINDS, type Kind } from "@/screens/transactions/types";
 import { usePaneShortcutsEnabled, useSelectedUser } from "@/hooks/use-selected-user";
 
 import { fetchUncategorizedCount } from "./api";
@@ -122,7 +123,7 @@ export default function ReviewScreen() {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
       // The edit dialog owns the keyboard (its selects and buttons would otherwise trigger j/k/Enter/1-9).
-      if (editingRef.current) return;
+      if (editingRef.current || queue.isMutating) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement) {
@@ -251,6 +252,8 @@ export default function ReviewScreen() {
             stagedCategoryKey={queue.stagedForCurrent?.categoryKey}
             stagedSubcategoryKey={queue.stagedForCurrent?.subcategoryKey}
             onStage={queue.stage}
+            stagedKind={queue.stagedForCurrent?.kind}
+            onStageKind={queue.stageKind}
             similarCount={queue.similarForCurrent.length}
             applyToSimilar={queue.applyToSimilar}
             onApplyToSimilarChange={queue.setApplyToSimilar}
@@ -309,6 +312,8 @@ interface TransactionCardProps {
   stagedCategoryKey?: string;
   stagedSubcategoryKey?: string;
   onStage: (categoryKey: string, subcategoryKey: string) => void;
+  stagedKind?: Kind;
+  onStageKind: (kind: Kind) => void;
   /** Other queue rows from the same merchant, and whether accepting also applies to them. */
   similarCount: number;
   applyToSimilar: boolean;
@@ -330,6 +335,8 @@ function TransactionCard({
   stagedCategoryKey,
   stagedSubcategoryKey,
   onStage,
+  stagedKind,
+  onStageKind,
   similarCount,
   applyToSimilar,
   onApplyToSimilarChange,
@@ -364,6 +371,21 @@ function TransactionCard({
         </div>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-4">
+        <label className="flex flex-col items-start gap-1 text-xs text-muted-foreground">
+          Kind
+          <select
+            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm text-foreground"
+            value={stagedKind ?? transaction.kind}
+            onChange={(event) => onStageKind(event.target.value as Kind)}
+            disabled={disabled}
+          >
+            {KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {kind}
+              </option>
+            ))}
+          </select>
+        </label>
         <CategoryPicker
           categories={categories}
           stagedCategoryKey={effectiveCategoryKey}
@@ -385,9 +407,14 @@ function TransactionCard({
               checked={applyToSimilar}
               onChange={(event) => onApplyToSimilarChange(event.target.checked)}
             />
-            Also apply to {similarCount} other pending transaction{similarCount === 1 ? "" : "s"} from
+            Also apply the category to {similarCount} other pending transaction{similarCount === 1 ? "" : "s"} from
             this merchant
           </label>
+        ) : null}
+        {stagedKind && ruleLabel ? (
+          <p className="text-xs text-muted-foreground">
+            Choosing Always categorize also saves this kind for future imports from the merchant.
+          </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Button

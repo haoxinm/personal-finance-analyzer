@@ -9,6 +9,7 @@ import {
   headlineBasisNote,
   headlineTax,
   refundOrOwed,
+  totalIncomeBasisLabel,
   type TaxSummary,
 } from "../logic";
 
@@ -68,7 +69,7 @@ export function SummaryCards({ summary }: { summary: TaxSummary }) {
     >
       <StatCard
         label="Total income"
-        hint={`${summary.document_count} document${summary.document_count === 1 ? "" : "s"}`}
+        hint={totalIncomeBasisLabel(summary)}
       >
         <Money tone="neutral" minorUnits={summary.total_income_minor} />
       </StatCard>

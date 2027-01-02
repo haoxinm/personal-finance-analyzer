@@ -29,6 +29,7 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
+    CENT_AMOUNT_PATTERN,
     Row,
     cluster_rows,
     extract_period_and_balances,
@@ -61,7 +62,7 @@ _MASK_RE = re.compile(r"\bending in\s+(\d{4})\b", re.IGNORECASE)
 #: A continuation line printing the original foreign-currency amount and exchange rate, e.g.
 #: ``FOREIGN CURRENCY AMOUNT 35.00 GBP EXCH RATE 1.20000``.
 _FX_LINE_RE = re.compile(
-    r"^FOREIGN CURRENCY AMOUNT\s+([\d,]+\.\d{2})\s+([A-Z]{3})\s+EXCH(?:ANGE)? RATE\s+([\d.]+)$",
+    rf"^FOREIGN CURRENCY AMOUNT\s+({CENT_AMOUNT_PATTERN})\s+([A-Z]{{3}})\s+EXCH(?:ANGE)? RATE\s+([\d.]+)$",
     re.IGNORECASE,
 )
 

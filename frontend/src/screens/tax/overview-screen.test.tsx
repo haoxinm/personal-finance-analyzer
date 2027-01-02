@@ -186,6 +186,17 @@ describe("TaxOverviewScreen", () => {
     expect(within(card).queryByTestId("federal-basis")).not.toBeInTheDocument();
   });
 
+  it("labels the total income and federal withholding taken from Form 1040", async () => {
+    mockGet({
+      ...FULL,
+      "/tax/summary": [summary({ total_income_basis: "adjusted_gross_income" })],
+    });
+    renderScreen("/tax?year=2024");
+    expect(await screen.findByText("Adjusted gross income (Form 1040)")).toBeInTheDocument();
+    const withholding = screen.getByText("Federal income tax withheld").closest("tr");
+    expect(withholding).toHaveTextContent("Form 1040");
+  });
+
   it("explains the effective rate as return-based, not withholding-based, and links to the estimate", async () => {
     mockGet({
       ...FULL,

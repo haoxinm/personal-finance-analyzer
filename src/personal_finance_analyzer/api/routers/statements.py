@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Annotated, cast, get_args
 
 from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.api import schemas
@@ -30,6 +31,7 @@ from personal_finance_analyzer.api.deps import (
 from personal_finance_analyzer.api.services import crud, gateway, job_tasks, statement_preview
 from personal_finance_analyzer.api.services.job_tasks import enqueue_import_then_classify
 from personal_finance_analyzer.api.services.uploads import (
+    MAX_UPLOAD_BYTES,
     read_pdf_upload,
     sanitize_original_name,
     save_upload,
@@ -38,6 +40,7 @@ from personal_finance_analyzer.core.errors import PfaError
 from personal_finance_analyzer.db.models import Account, Issuer, LayoutSpec, Statement, User
 from personal_finance_analyzer.ingest.extract import extract
 from personal_finance_analyzer.ingest.pages import load_pages, parse_page_spec, validate_pages
+from personal_finance_analyzer.ingest.transaction_csv import AmountDirection, TransactionCsvError
 
 #: Bounds on a rendered page image's width in pixels: thumbnails are ~160-400, the readable page
 #: viewer asks for the maximum (a letter page at 1600 px is ~190 dpi, enough to read small print).
@@ -244,6 +247,52 @@ async def upload_statement(
         statement=_statement_response(session, statement),
         proposal=_proposal_schema(proposal),
         duplicate=proposal.status == "duplicate",
+    )
+
+
+@router.post(
+    "/statements/csv", response_model=schemas.TransactionCsvUploadResponse, status_code=201
+)
+def upload_transaction_csv(
+    file: UploadFile,
+    session: SessionDep,
+    settings: SettingsDep,
+    user_id: Annotated[int, Form()],
+    account_id: Annotated[int | None, Form()] = None,
+    amount_direction: Annotated[AmountDirection | None, Form()] = None,
+) -> schemas.TransactionCsvUploadResponse:
+    """Import transactions and classify them locally. The source CSV is not retained."""
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="file exceeds the 25 MB upload limit")
+    original_name = sanitize_original_name(file.filename or "transactions.csv", "transactions.csv")
+    try:
+        result = gateway.import_transaction_csv(
+            session,
+            data,
+            original_name=original_name,
+            user_id=user_id,
+            account_id=account_id,
+            amount_direction=amount_direction,
+        )
+    except TransactionCsvError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    if result.transaction_ids:
+        gateway.classify_deterministic(
+            session,
+            result.transaction_ids,
+            confidence_threshold=settings.llm.confidence_threshold,
+            learning=settings.classify,
+        )
+    session.commit()
+    return schemas.TransactionCsvUploadResponse(
+        statement_id=result.statement_id,
+        account_id=result.account_id,
+        inserted=result.inserted,
+        skipped_duplicates=result.skipped_duplicates,
+        parsed_count=result.parsed_count,
+        duplicate=result.duplicate,
     )
 
 
@@ -583,10 +632,16 @@ def delete_statement(
             "folder yourself (kept by default). The app's own copy is always deleted."
         ),
     ] = False,
+    only_unfinished: bool = False,
 ) -> None:
+    if only_unfinished:
+        # Serialize the status check and removal with other writers, including import jobs.
+        session.execute(text("BEGIN IMMEDIATE"))
     statement = crud.get_statement(session, statement_id)
     if statement is None:
         raise HTTPException(status_code=404, detail="statement not found")
+    if only_unfinished and statement.status == "parsed":
+        raise HTTPException(status_code=409, detail="Statement has already been imported.")
     in_place = statement.pdf_in_place
     stored_path, sha256 = crud.delete_statement(session, statement)
     session.commit()
@@ -796,6 +851,8 @@ def extract_statement(
     statement = crud.get_statement(session, statement_id)
     if statement is None:
         raise HTTPException(status_code=404, detail="statement not found")
+    if body.local_only and body.parser_id == "llm":
+        raise HTTPException(status_code=400, detail="Local imports require a non-LLM extractor.")
     if body.remember and body.layout_spec_id is not None:
         problem = crud.remembered_spec_problem(session, body.issuer_id, body.layout_spec_id)
         if problem is not None:
@@ -813,7 +870,7 @@ def extract_statement(
         parser_id=body.parser_id,
         layout_spec_id=body.layout_spec_id,
         remember=body.remember,
-        cfg=settings.llm,
+        cfg=settings.llm.model_copy(update={"enabled": False}) if body.local_only else settings.llm,
         pages=body.pages,
     )
     return schemas.JobIdResponse(job_id=job_id)

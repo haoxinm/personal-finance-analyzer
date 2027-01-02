@@ -24,7 +24,7 @@ $ pfa serve       # opens the local web UI
 ## What's in it
 
 The web UI is organized in four sections (plus a user bar, below); everything in it has a CLI
-counterpart except the layout mapper and the forecast.
+counterpart except the layout mapper, transaction CSV import, and the forecast.
 
 ### Spending
 
@@ -33,6 +33,9 @@ counterpart except the layout mapper and the forecast.
   merchant description. Pick which pages to keep and parse; for layouts the built-in templates
   don't handle, map the columns by hand (a reusable layout spec) or opt in to the LLM extractor
   for that statement. Re-importing a PDF or an overlapping period never creates duplicates.
+- **Import transaction CSVs** from Discover and other bank or card exports. Choose the owner and
+  account under **Spending › Import**, then review how many transactions were added or already
+  present. See [Importing transaction CSVs](#importing-transaction-csvs) for supported formats.
 - **Classify every transaction** into a fixed two-level category taxonomy via a rules-first
   cascade: kind detection, your own rules, ~120 built-in rules, the issuer's own category column,
   a cache of past classifications, then an LLM only for what nothing local could resolve; the rest
@@ -589,6 +592,26 @@ looks off:
   existing" reaches them (an edit you made by hand stays).
 - **Reconciliation** uses whichever the layout provides: section subtotals, running balance, or
   the opening/closing balance equation, and banners a warning when they don't add up.
+
+### Importing transaction CSVs
+
+In **Spending › Import**, choose the owner and open **Import transactions from CSV**. Select a
+UTF-8 export with a header row, up to 10,000 transaction rows and 25 MB. Commas, semicolons, and
+tabs are supported as delimiters.
+
+- **Discover exports** include transaction and posting dates, a description, a signed amount, and
+  a category. They use positive amounts for spending. **Automatic (Discover only)** uses the owner's
+  Discover credit account, creates one if needed, or asks you to choose if more than one matches.
+- **Other bank or card exports** need an existing account and columns for the date, description,
+  and either a signed amount or separate debit and credit amounts. Headers such as `Date`,
+  `Description`, `Amount`, `Debit`, and `Credit` are supported. With a single amount column,
+  choose what positive numbers represent. Use **Automatic** when debit and credit have separate
+  columns. Amounts use the currency of the selected account.
+
+CSV imports use local classification and skip exact overlaps with existing transactions on the same
+account. Rows with different dates or descriptions may need review. Each import appears under
+**Imported statements** with the new and duplicate row counts. The app stores the imported
+transactions and import record and discards the source CSV after upload.
 
 ## Supported statement layouts
 

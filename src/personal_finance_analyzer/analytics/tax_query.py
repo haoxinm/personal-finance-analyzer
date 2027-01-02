@@ -11,11 +11,11 @@ as received (a net capital loss is negative); tax amounts are non-negative magni
 **Source vs return (D4).** W-2 / 1099 forms (role ``source``) and the 1040 (role ``return``)
 describe the same income, so they are never added together. Per (user, tax year):
 
-- *A 1040 exists* (``income_basis`` ``"return"``): total income AND the income category breakdown
-  come from the return. It is authoritative and already applies the $3,000 capital-loss limit.
-  Withholding (federal, state, local) and FICA come from the source forms, because the 1040 does not
-  carry FICA or state figures; federal withholding falls back to the return's line 25d only when no
-  source form carries it. Source-form sums are compared with the return per category (wages,
+- *A 1040 exists* (``income_basis`` ``"return"``): total income uses line 11 AGI, then line 15
+  taxable income, then the sum of the return's income items. The category breakdown uses the
+  return's income items, which already reflect the capital-loss limit. Federal withholding uses
+  line 25d when present, with source forms as a fallback. State and local withholding and FICA
+  come from source forms. Source-form sums are compared with the return per category (wages,
   interest, dividends, net capital result, self-employment, other income); a difference of more than
   $1 raises a reconciliation warning ("... is $X less than the return reports - some forms may not
   be imported"). ``other`` only warns when the source forms exceed the return, because the return's
@@ -31,7 +31,7 @@ describe the same income, so they are never added together. Per (user, tax year)
 - Liability, payments and refund/owed always come from the return.
 
 **Memo items (D5).** ``qualified_dividends`` and any item stored with ``is_memo`` are excluded from
-``total_income_minor``. ``qualified_dividends`` is still listed in ``income_by_category`` (flagged
+the income-item sum. ``qualified_dividends`` is still listed in ``income_by_category`` (flagged
 via ``memo_by_category``); other memo items (e.g. tax-exempt interest) appear only in
 ``memo_by_category["tax_exempt"]``.
 
@@ -39,7 +39,7 @@ via ``memo_by_category``); other memo items (e.g. tax-exempt interest) appear on
 numerator is unavailable):
 
 - ``federal_effective_rate`` = ``total_federal_tax`` (return) / total income;
-- ``withholding_rate`` = federal income tax withheld (sources) / total income;
+- ``withholding_rate`` = federal income tax withheld / total income;
 - ``all_in_rate`` = the headline total (``headline.total_minor``: federal tax on the headline basis
   [return, else estimate, else withholding] + FICA + state) / total income, so it always matches
   the "Total tax" figure next to it. The Additional Medicare Tax (Schedule 2 line 11) is withheld
@@ -84,6 +84,8 @@ from personal_finance_analyzer.db.models import (
 )
 
 IncomeBasis = Literal["source_documents", "return", "none", "mixed"]
+TotalIncomeBasis = Literal["adjusted_gross_income", "taxable_income", "income_items", "mixed"]
+FederalWithholdingBasis = Literal["return", "source_documents", "none", "mixed"]
 #: Where the headline federal figure comes from (``mixed``: an all-users view whose users differ).
 HeadlineBasis = Literal["return", "estimate", "withholding", "mixed"]
 
@@ -174,6 +176,8 @@ class TaxYearSummary:
     income_by_category: dict[IncomeCategory, int]
     memo_by_category: dict[str, int]
     total_income_minor: int
+    total_income_basis: TotalIncomeBasis
+    federal_withholding_basis: FederalWithholdingBasis
     withheld: dict[TaxCategory, int]
     fica: dict[TaxCategory, int]
     liability: dict[TaxCategory, int]
@@ -223,6 +227,10 @@ class _Resolved:
     """Per-(user, year) resolved figures, summable across users."""
 
     basis: IncomeBasis = "none"
+    total_income: int = 0
+    total_income_basis: TotalIncomeBasis | None = None
+    federal_withholding_basis: FederalWithholdingBasis = "none"
+    source_federal_withheld: int | None = None
     income: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     memo: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     withheld: dict[str, int] = field(default_factory=lambda: defaultdict(int))
@@ -236,8 +244,9 @@ class _Resolved:
     forms: int = 0
     warnings: list[str] = field(default_factory=list)
     superseded: list[SupersededForm] = field(default_factory=list)
-    #: Joint return (filing status mfj / qss) of the latest 1040, when it was read.
+    #: The latest 1040 was filed as married filing jointly.
     joint_return: bool = False
+    return_filing_status: str | None = None
     #: Per-user estimate of total federal tax (no return, source forms present), set by
     #: `run_tax_summary`; ``None`` when it could not be computed.
     estimate_total: int | None = None
@@ -414,12 +423,16 @@ def _supersede_plan(session: Session, query: TaxQuery) -> tuple[list[SupersededF
     return sorted(replaced, key=lambda f: f.form_id), matched
 
 
-def _return_status(session: Session, form_ids: Collection[int]) -> dict[int, str | None]:
-    """Filing status printed on each 1040 form id."""
+def _return_details(
+    session: Session, form_ids: Collection[int]
+) -> dict[int, tuple[str | None, int | None, int | None]]:
+    """Filing status, AGI and taxable income on each 1040 form id."""
     if not form_ids:
         return {}
-    stmt = select(TaxForm.id, TaxForm.filing_status).where(TaxForm.id.in_(form_ids))
-    return {int(i): st for i, st in session.execute(stmt)}
+    stmt = select(
+        TaxForm.id, TaxForm.filing_status, TaxForm.agi_minor, TaxForm.taxable_income_minor
+    ).where(TaxForm.id.in_(form_ids))
+    return {int(i): (status, agi, taxable) for i, status, agi, taxable in session.execute(stmt)}
 
 
 def household_links(session: Session, query: TaxQuery) -> dict[tuple[int, int], int]:
@@ -518,7 +531,7 @@ def _resolve(
     form_rows: list[Any],
     return_rows: list[Any],
     superseded: list[SupersededForm] | None = None,
-    return_status: dict[int, str | None] | None = None,
+    return_details: dict[int, tuple[str | None, int | None, int | None]] | None = None,
 ) -> dict[_Key, _Resolved]:
     latest_return: dict[_Key, int] = {}
     return_count: dict[_Key, int] = {}
@@ -557,12 +570,19 @@ def _resolve(
 
     src_tax: dict[_Key, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     ret_tax: dict[_Key, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    state_tax: dict[_Key, int] = {}
     for user_id, year, role, form_type, form_id, category, total in tax_rows:
         key = (user_id, year)
         keys.add(key)
         if not counted(key, role, form_type, form_id):
             continue
-        (src_tax if role == "source" else ret_tax)[key][category] += int(total or 0)
+        amount = int(total or 0)
+        if role == "source":
+            src_tax[key][category] += amount
+        elif form_type == "1040":
+            ret_tax[key][category] += amount
+        elif category == "state_income_tax_liability":
+            state_tax[key] = state_tax.get(key, 0) + amount
 
     docs: dict[_Key, int] = defaultdict(int)
     forms: dict[_Key, int] = defaultdict(int)
@@ -601,7 +621,14 @@ def _resolve(
         ret = ret_tax[key]
         if has_return:
             r.basis = "return"
-            r.joint_return = (return_status or {}).get(latest_return[key]) in ("mfj", "qss")
+            r.return_filing_status, agi, taxable = (return_details or {}).get(
+                latest_return[key], (None, None, None)
+            )
+            r.joint_return = r.return_filing_status == "mfj"
+            if agi is not None:
+                r.total_income, r.total_income_basis = agi, "adjusted_gross_income"
+            elif taxable is not None:
+                r.total_income, r.total_income_basis = taxable, "taxable_income"
             income, memo = ret_income[key], ret_memo[key]
             if return_count[key] > 1:
                 r.warnings.append(
@@ -611,8 +638,8 @@ def _resolve(
                 )
             if key not in has_source:
                 r.warnings.append(
-                    "No W-2/1099 source documents were imported for this year; income comes from "
-                    "the tax return, and federal withholding from its line 25d."
+                    "No W-2/1099 source documents were imported for this year. The overview "
+                    "uses the figures available on the tax return."
                 )
             _reconcile(r, src_income[key], ret_income[key], has_source=key in has_source)
         elif key in has_source:
@@ -627,6 +654,11 @@ def _resolve(
                 )
         else:
             income, memo = {}, {}
+        if r.total_income_basis is None and r.basis != "none":
+            r.total_income = sum(
+                income.get(c, 0) for c in INCOME_CATEGORIES if c not in MEMO_INCOME_CATEGORIES
+            )
+            r.total_income_basis = "income_items"
         for cat, amount in income.items():
             r.income[cat] += amount
         for cat, amount in memo.items():
@@ -640,19 +672,25 @@ def _resolve(
         for cat in _FICA:
             r.fica[cat] = src_cat_tax.get(cat, 0)
         fed = "federal_income_tax_withheld"
-        if has_return and "federal_income_tax_withheld" in ret:
-            if fed not in src_cat_tax:
-                r.withheld[fed] = ret[fed]
-            elif abs(src_cat_tax[fed] - ret[fed]) > _RECONCILE_TOLERANCE_MINOR:
+        r.source_federal_withheld = src_cat_tax.get(fed)
+        if fed in ret:
+            r.withheld[fed] = ret[fed]
+            r.federal_withholding_basis = "return"
+            if fed in src_cat_tax and abs(src_cat_tax[fed] - ret[fed]) > _RECONCILE_TOLERANCE_MINOR:
                 r.warnings.append(
-                    f"Federal tax withheld on source forms ({_fmt(src_cat_tax[fed])}) differs from "
-                    f"the return's line 25d ({_fmt(ret[fed])}). Withholding shown is from the "
-                    "source forms."
+                    f"Federal tax withheld on this user's source forms ({_fmt(src_cat_tax[fed])}) "
+                    f"differs from Form 1040 line 25d ({_fmt(ret[fed])}). The overview uses "
+                    "the return's figure."
                 )
+        elif fed in src_cat_tax:
+            r.federal_withholding_basis = "source_documents"
 
         for cat in _LIABILITY:
             if cat in ret:
                 r.liability[cat] = ret[cat]
+        if key in state_tax:
+            state = "state_income_tax_liability"
+            r.liability[state] = r.liability.get(state, 0) + state_tax[key]
         if "total_payments" in ret:
             r.payments = ret["total_payments"]
         if "refund" in ret:
@@ -692,10 +730,21 @@ def _merge(parts: list[_Resolved]) -> _Resolved:
     m = _Resolved()
     bases = {p.basis for p in parts}
     m.basis = bases.pop() if len(bases) == 1 else "mixed"
+    income_bases = {p.total_income_basis for p in parts if p.total_income_basis is not None}
+    if income_bases:
+        m.total_income_basis = income_bases.pop() if len(income_bases) == 1 else "mixed"
+    withholding_bases = {
+        p.federal_withholding_basis for p in parts if p.federal_withholding_basis != "none"
+    }
+    if withholding_bases:
+        m.federal_withholding_basis = (
+            withholding_bases.pop() if len(withholding_bases) == 1 else "mixed"
+        )
     head_bases = {p.headline_basis for p in parts}
     m.headline_basis = head_bases.pop() if len(head_bases) == 1 else "mixed"
     net_result: int | None = None  # refund (+) / owed (-) summed over the parts that have one
     for p in parts:
+        m.total_income += p.total_income
         for d_out, d_in in (
             (m.income, p.income),
             (m.memo, p.memo),
@@ -730,22 +779,45 @@ def _apply_households(
 
     A married-filing-jointly 1040 already contains both spouses' income. With spouses linked in
     `tax_profiles` (``joint_with_user_id``) and a return imported for one of them (the lowest
-    user id if both), the other spouse's source-form income and memo items are not added again,
-    and a second copy of the same return is ignored: their liability, payments and refund stay
-    with the primary. Withholding, FICA and state figures of every user are unaffected. Edits
-    `parts` in place and adds a warning to the skipped user's figures.
+    user id if both), the other spouse's source-form income and memo items are not added again.
+    A second joint return is ignored: its liability, payments and refund stay with the primary.
+    Returns with a separate or unknown filing status are kept. The joint return supplies federal
+    withholding when available, with combined source withholding as the fallback. FICA and
+    state figures are retained. Edits `parts` in place and warns when figures are skipped.
     """
     for uid, r in parts.items():
         spouse = links.get((uid, year))
         if spouse is None or spouse not in parts or spouse == uid:
             continue
-        primary = min((u for u in (uid, spouse) if parts[u].basis == "return"), default=None)
+        if r.basis == "return" and not r.joint_return:
+            continue
+        primary = min((u for u in (uid, spouse) if parts[u].joint_return), default=None)
         if primary is None or primary == uid:
             continue
+        household = parts[primary]
+        fed = "federal_income_tax_withheld"
+        if household.federal_withholding_basis != "return":
+            if r.federal_withholding_basis == "return":
+                household.withheld[fed] = r.withheld[fed]
+                household.federal_withholding_basis = "return"
+            elif r.source_federal_withheld is not None:
+                household.withheld[fed] += r.source_federal_withheld
+                household.federal_withholding_basis = "source_documents"
+        if household.headline_basis == "withholding":
+            household.headline_federal = household.withheld[fed]
+
         r.income.clear()
         r.memo.clear()
+        r.total_income = 0
+        r.total_income_basis = None
+        r.withheld[fed] = 0
+        r.federal_withholding_basis = "none"
         if r.basis == "return":  # the same joint return imported under both users
-            r.liability.clear()
+            r.liability = {
+                cat: amount
+                for cat, amount in r.liability.items()
+                if cat == "state_income_tax_liability"
+            }
             r.payments = r.refund = r.owed = None
             r.derived = False
         r.basis = "return"
@@ -795,16 +867,23 @@ def _finalize(year: int, user_id: int | None, r: _Resolved) -> TaxYearSummary:
     income_by_category: dict[IncomeCategory, int] = {
         c: r.income.get(c, 0) for c in INCOME_CATEGORIES
     }
-    total_income = sum(v for c, v in income_by_category.items() if c not in MEMO_INCOME_CATEGORIES)
+    total_income = r.total_income
     withheld: dict[TaxCategory, int] = {c: r.withheld.get(c, 0) for c in _WITHHELD}
     fica: dict[TaxCategory, int] = {c: r.fica.get(c, 0) for c in _FICA}
     liability: dict[TaxCategory, int] = {c: r.liability[c] for c in _LIABILITY if c in r.liability}
 
     fed_withheld = withheld["federal_income_tax_withheld"]
     federal = liability.get("total_federal_tax")
-    has_any_tax = bool(federal is not None or any(withheld.values()) or any(fica.values()))
+    has_federal_withholding = r.federal_withholding_basis != "none"
+    has_any_tax = (
+        federal is not None
+        or has_federal_withholding
+        or any(withheld.values())
+        or any(fica.values())
+        or "state_income_tax_liability" in liability
+    )
     headline: HeadlineTax | None = None
-    if has_any_tax or r.estimate_total is not None:
+    if has_any_tax or r.headline_basis != "withholding":
         headline = HeadlineTax(
             federal_minor=r.headline_federal,
             federal_basis=r.headline_basis,
@@ -819,6 +898,8 @@ def _finalize(year: int, user_id: int | None, r: _Resolved) -> TaxYearSummary:
         income_by_category=income_by_category,
         memo_by_category=dict(r.memo),
         total_income_minor=total_income,
+        total_income_basis=r.total_income_basis or "income_items",
+        federal_withholding_basis=r.federal_withholding_basis,
         withheld=withheld,
         fica=fica,
         liability=liability,
@@ -828,7 +909,7 @@ def _finalize(year: int, user_id: int | None, r: _Resolved) -> TaxYearSummary:
         refund_or_owed_derived=r.derived,
         federal_effective_rate=_rate(federal, total_income),
         all_in_rate=_rate(headline.total_minor if headline is not None else None, total_income),
-        withholding_rate=_rate(fed_withheld if any(withheld.values()) else None, total_income),
+        withholding_rate=_rate(fed_withheld if has_federal_withholding else None, total_income),
         document_count=r.documents,
         form_count=r.forms,
         warnings=list(r.warnings),
@@ -877,7 +958,7 @@ def run_tax_summary(session: Session, query: TaxQuery) -> list[TaxYearSummary]:
         _form_rows(session, query, excluded, sorted(matched)),
         return_rows,
         superseded,
-        _return_status(session, [int(row[2]) for row in return_rows]),
+        _return_details(session, [int(row[2]) for row in return_rows]),
     )
     _attach_estimates(session, resolved)
     for r in resolved.values():
@@ -893,9 +974,10 @@ def run_tax_summary(session: Session, query: TaxQuery) -> list[TaxYearSummary]:
                     "spouses, not only this user."
                 )
             elif (
-                spouse is not None
+                r.basis != "return"
+                and spouse is not None
                 and (spouse, year) in resolved
-                and resolved[(spouse, year)].basis == "return"
+                and resolved[(spouse, year)].joint_return
             ):
                 r.warnings.append(
                     "This user's income is also included in the joint return imported for "
@@ -908,6 +990,16 @@ def run_tax_summary(session: Session, query: TaxQuery) -> list[TaxYearSummary]:
     for (uid, year), r in sorted(resolved.items()):
         by_year[year][uid] = r
     for year, parts in by_year.items():
+        for uid, part in parts.items():
+            if (
+                part.basis == "return"
+                and part.return_filing_status is None
+                and links.get((uid, year)) in parts
+            ):
+                part.warnings.append(
+                    "A Form 1040 for a linked spouse has no filing status. Check its filing "
+                    "status to ensure the household totals count a joint return only once."
+                )
         _apply_households(parts, links, year)
     single_user = (
         query.user_ids[0] if query.user_ids is not None and len(query.user_ids) == 1 else None
@@ -1025,7 +1117,7 @@ def source_figures(session: Session, user_id: int, tax_year: int) -> SourceFigur
     if latest is not None:
         figures = ReturnFigures(
             form_id=latest,
-            filing_status=_return_status(session, [latest]).get(latest),
+            filing_status=_return_details(session, [latest])[latest][0],
             total_tax_minor=ret.get("total_federal_tax"),
             withheld_minor=ret.get("federal_income_tax_withheld"),
             refund_minor=ret.get("refund"),

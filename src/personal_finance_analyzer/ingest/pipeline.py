@@ -35,16 +35,18 @@ concrete `Kind` before the `INSERT`.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, case, delete, func, select, update
+from sqlalchemy import CursorResult, case, delete, func, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
@@ -63,6 +65,7 @@ from personal_finance_analyzer.core.paths import ensure_home, staging_dir
 from personal_finance_analyzer.core.pii import merge_entries
 from personal_finance_analyzer.core.types import (
     USER_CLASSIFIED,
+    AccountHint,
     ExtractedDoc,
     Kind,
     ParsedStatement,
@@ -77,6 +80,7 @@ from personal_finance_analyzer.db.models import (
     Statement,
     TemplateName,
     Transaction,
+    User,
 )
 from personal_finance_analyzer.db.pii_terms import user_pii_terms
 from personal_finance_analyzer.ingest import issuer_match
@@ -97,6 +101,12 @@ from personal_finance_analyzer.ingest.registry import (
     default_label,
     discover_all_parsers,
     select_template_first,
+)
+from personal_finance_analyzer.ingest.transaction_csv import (
+    CSV_PARSER_ID,
+    AmountDirection,
+    TransactionCsvError,
+    parse_transaction_csv,
 )
 
 logger = get_logger("ingest.pipeline")
@@ -178,6 +188,17 @@ class ImportResult:
     #: Hand-added (manual) rows a later import found on the statement: they were merged into the
     #: parsed row and deleted.
     absorbed_manual: int = 0
+
+
+@dataclass(frozen=True)
+class CsvImportResult:
+    statement_id: int
+    account_id: int
+    inserted: int
+    skipped_duplicates: int
+    parsed_count: int
+    duplicate: bool
+    transaction_ids: tuple[int, ...] = ()
 
 
 # ------------------------------------------------------------------------------------------------
@@ -824,7 +845,9 @@ def confirm_import(
         parsed=parsed,
         user_id=user_id,
         issuer_id=issuer_id,
-        parser=parser,
+        parser_id=parser.id,
+        parser_version=parser.version,
+        parser_account_type=parser.account_type,
         layout_spec_id=layout_spec_id,
         remember=remember,
         remember_as_auto=remember_as_auto,
@@ -1027,6 +1050,120 @@ def extractor_exists(
 # ------------------------------------------------------------------------------------------------
 
 
+def import_transaction_csv(
+    session: Session,
+    data: bytes,
+    *,
+    original_name: str,
+    user_id: int,
+    account_id: int | None,
+    amount_direction: AmountDirection | None,
+) -> CsvImportResult:
+    """Import a CSV through the statement dedupe pipeline. The caller commits the fresh session."""
+    export = parse_transaction_csv(data, amount_direction)
+    # Reserve the writer before resolving the account and checking exact-file idempotency.
+    session.execute(text("BEGIN IMMEDIATE"))
+    if session.get(User, user_id) is None:
+        raise TransactionCsvError("The selected owner does not exist.")
+    if account_id is None:
+        if not export.discover:
+            raise TransactionCsvError("Choose an account for this CSV format.")
+        account = _discover_csv_account(session, user_id)
+    else:
+        selected_account = session.get(Account, account_id)
+        if selected_account is None or selected_account.user_id != user_id:
+            raise TransactionCsvError("The selected account does not belong to this owner.")
+        account = selected_account
+
+    # Match exact bytes within the current account, including after a statement move.
+    digest = hashlib.sha256(data).hexdigest()
+    existing = session.scalar(
+        select(Statement)
+        .where(
+            Statement.parser_id == CSV_PARSER_ID,
+            Statement.account_id == account.id,
+            Statement.file_sha256.endswith(f"-{digest}"),
+        )
+        .order_by(Statement.id)
+        .limit(1)
+    )
+    if existing is not None:
+        parsed_count = existing.parsed_row_count or 0
+        return CsvImportResult(existing.id, account.id, 0, parsed_count, parsed_count, True)
+
+    posted = [row.posted_date for row in export.transactions]
+    parsed = ParsedStatement(
+        account_hint=AccountHint(None, None, account.currency),
+        period_start=min(posted),
+        period_end=max(posted),
+        stated_total_minor=None,
+        transactions=export.transactions,
+    )
+    statement = Statement(
+        user_id=user_id,
+        account_id=account.id,
+        issuer_id=account.issuer_id,
+        file_sha256=f"csv-{uuid.uuid4().hex}-{digest}",
+        original_name=original_name,
+        status=STATUS_PARSED,
+    )
+    session.add(statement)
+    session.flush()
+    result = _persist_parsed_statement(
+        session,
+        statement=statement,
+        parsed=parsed,
+        user_id=user_id,
+        issuer_id=account.issuer_id,
+        parser_id=CSV_PARSER_ID,
+        parser_version="1",
+        parser_account_type=account.account_type,
+        layout_spec_id=None,
+        remember=False,
+        commit=False,
+        resolved_account=account,
+    )
+    return CsvImportResult(
+        statement.id,
+        account.id,
+        result.inserted,
+        result.skipped_duplicates,
+        result.parsed_count,
+        False,
+        result.transaction_ids,
+    )
+
+
+def _discover_csv_account(session: Session, user_id: int) -> Account:
+    issuer = session.scalar(select(Issuer).where(Issuer.slug == "discover"))
+    if issuer is None:
+        issuer = Issuer(name="Discover", slug="discover", match_terms='["discover"]')
+        session.add(issuer)
+        session.flush()
+    accounts = list(
+        session.scalars(
+            select(Account).where(
+                Account.user_id == user_id,
+                Account.issuer_id == issuer.id,
+                Account.account_type == "credit",
+            )
+        )
+    )
+    if len(accounts) > 1:
+        raise TransactionCsvError("Choose which Discover credit account should receive this CSV.")
+    if accounts:
+        return accounts[0]
+    return _resolve_account(
+        session,
+        user_id=user_id,
+        issuer_id=issuer.id,
+        account_type="credit",
+        mask="",
+        currency="USD",
+        issuer_name=issuer.name,
+    )
+
+
 def _persist_parsed_statement(
     session: Session,
     *,
@@ -1034,13 +1171,16 @@ def _persist_parsed_statement(
     parsed: ParsedStatement,
     user_id: int,
     issuer_id: int,
-    parser: StatementParser,
+    parser_id: str,
+    parser_version: str,
+    parser_account_type: str,
     layout_spec_id: int | None,
     remember: bool,
     commit: bool = True,
     absorb: bool = True,
     manual_baseline: Counter[tuple[str, int]] | None = None,
     remember_as_auto: bool = False,
+    resolved_account: Account | None = None,
 ) -> ImportResult:
     """Insert `parsed`'s rows and mark `statement` parsed. Commits (twice: the rows, then the
     transfer pairing) unless `commit=False`, which `reparse` uses so the rebuild and the restore of
@@ -1054,7 +1194,7 @@ def _persist_parsed_statement(
     settings = load_settings()
     if statement.flip_sign:
         parsed = _flipped(parsed)
-    account_type = parsed.account_hint.account_type or parser.account_type
+    account_type = parsed.account_hint.account_type or parser_account_type
     mask = parsed.account_hint.mask or ""
     currency = parsed.account_hint.currency or settings.ingest.default_currency
     # (A new account takes the hint's currency; an existing one keeps the user's.)
@@ -1062,7 +1202,7 @@ def _persist_parsed_statement(
     issuer = session.get(Issuer, issuer_id)
     if issuer is None:
         raise PfaError(f"no issuers row with id={issuer_id}")
-    account = _resolve_account(
+    account = resolved_account or _resolve_account(
         session,
         user_id=user_id,
         issuer_id=issuer_id,
@@ -1141,8 +1281,8 @@ def _persist_parsed_statement(
 
     statement.status = STATUS_PARSED
     statement.error_detail = None
-    statement.parser_id = parser.id
-    statement.parser_version = parser.version
+    statement.parser_id = parser_id
+    statement.parser_version = parser_version
     statement.account_id = account.id
     statement.issuer_id = issuer_id
     statement.layout_spec_id = layout_spec_id
@@ -1168,7 +1308,7 @@ def _persist_parsed_statement(
             issuer.default_spec_id = layout_spec_id
             issuer.default_parser_id = None
         else:
-            issuer.default_parser_id = parser.id
+            issuer.default_parser_id = parser_id
             issuer.default_spec_id = None
         issuer.last_used_at = _utcnow_iso()
 
@@ -1478,16 +1618,16 @@ def _insert_transactions(session: Session, rows: list[dict[str, object]]) -> lis
     `(account_id, dedupe_hash)` (§3.5) via `INSERT ... ON CONFLICT DO NOTHING`, and return the ids
     that were actually inserted (via `RETURNING`, which reports only the rows the conflict clause
     did not drop)."""
-    if not rows:
-        return []
-    stmt = (
-        sqlite_insert(Transaction)
-        .values(rows)
-        .on_conflict_do_nothing(index_elements=["account_id", "dedupe_hash"])
-        .returning(Transaction.id)
-    )
-    result = session.execute(stmt)
-    return [row[0] for row in result]
+    inserted_ids: list[int] = []
+    for batch in batched(rows, 500):
+        stmt = (
+            sqlite_insert(Transaction)
+            .values(batch)
+            .on_conflict_do_nothing(index_elements=["account_id", "dedupe_hash"])
+            .returning(Transaction.id)
+        )
+        inserted_ids.extend(session.scalars(stmt))
+    return inserted_ids
 
 
 # ------------------------------------------------------------------------------------------------
@@ -1796,7 +1936,9 @@ def reparse(
         parsed=parsed,
         user_id=account.user_id,
         issuer_id=account.issuer_id,
-        parser=parser,
+        parser_id=parser.id,
+        parser_version=parser.version,
+        parser_account_type=parser.account_type,
         layout_spec_id=layout_spec_id,
         remember=False,  # reparse is an explicit override; it never rewrites the remembered spec
         commit=False,  # rebuild + edit restore are one transaction, committed by the caller

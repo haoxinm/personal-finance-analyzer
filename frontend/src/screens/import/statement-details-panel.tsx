@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 import { usePatchAccountCurrency, usePatchStatementDetails } from "./imported-statements-api";
-import { formatPeriod, plural } from "./statement-format";
+import { formatPeriod, isTransactionCsv, plural } from "./statement-format";
 import { errorMessage, useSafeToast } from "./use-safe-toast";
 
 type Statement = components["schemas"]["Statement"];
@@ -126,8 +126,8 @@ function PeriodSection({ statement }: { statement: Statement }) {
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Changing the period does not change transaction dates; fix dates on the rows, or re-import with another
-        extractor.
+        Changing the period does not change transaction dates. Fix dates on the transaction rows.
+        {isTransactionCsv(statement) ? null : " You can also re-import with another extractor."}
       </p>
       {invalid ? (
         <p role="alert" className="text-xs text-destructive">

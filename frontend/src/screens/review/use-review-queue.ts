@@ -2,17 +2,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 
 import { useToast } from "@/components/ui/use-toast";
+import { invalidateAfterRowChange } from "@/screens/transactions/api";
 
 import { acceptReview, fetchNeedsReviewQueue, undoReview } from "./api";
 import type { Transaction, UndoEntry } from "./types";
 
-export interface StagedPick {
+interface CategoryPick {
   categoryKey: string;
   subcategoryKey: string;
 }
 
+interface StagedPick extends Partial<CategoryPick> {
+  kind?: Transaction["kind"];
+}
+
 /** A one-click suggestion (`SuggestionChips`) applied to the current row. */
-export interface SuggestionPick extends StagedPick {
+export interface SuggestionPick extends CategoryPick {
   /** A rule's kind override, applied together with the category. */
   kind?: Transaction["kind"];
 }
@@ -31,6 +36,8 @@ export interface UseReviewQueueResult {
   previous: () => void;
   /** Stages a category/subcategory pick for the current transaction, without saving it yet. */
   stage: (categoryKey: string, subcategoryKey: string) => void;
+  /** Stages a kind for the current transaction, without saving it yet. */
+  stageKind: (kind: Transaction["kind"]) => void;
   stagedForCurrent: StagedPick | undefined;
   /** The other queue rows from the same merchant as the current one (same non-empty
    * `merchant_key`): what "apply to the rest" would also categorize. */
@@ -136,7 +143,21 @@ export function useReviewQueue(userIds?: number[], enabled = true): UseReviewQue
   const stage = React.useCallback(
     (categoryKey: string, subcategoryKey: string) => {
       if (!current) return;
-      setStaged((prev) => ({ ...prev, [current.id]: { categoryKey, subcategoryKey } }));
+      setStaged((prev) => ({
+        ...prev,
+        [current.id]: { ...prev[current.id], categoryKey, subcategoryKey },
+      }));
+    },
+    [current],
+  );
+
+  const stageKind = React.useCallback(
+    (kind: Transaction["kind"]) => {
+      if (!current) return;
+      setStaged((prev) => ({
+        ...prev,
+        [current.id]: { ...prev[current.id], kind: kind === current.kind ? undefined : kind },
+      }));
     },
     [current],
   );
@@ -144,8 +165,7 @@ export function useReviewQueue(userIds?: number[], enabled = true): UseReviewQue
   // Accepting or undoing changes categories, kinds and (via a rule) possibly other rows, so the
   // Transactions grid and every analytics view that is cached elsewhere in the app are stale.
   const invalidateClassificationQueries = React.useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    void queryClient.invalidateQueries({ queryKey: ["analytics"] });
+    invalidateAfterRowChange(queryClient);
   }, [queryClient]);
 
   const accept = React.useCallback(
@@ -182,7 +202,7 @@ export function useReviewQueue(userIds?: number[], enabled = true): UseReviewQue
           subcategoryKey,
           createRule,
           similarIds: similar.map((t) => t.id),
-          kind: suggestion?.kind,
+          kind: pick?.kind,
         });
         // The server skips any row that no longer qualifies; only the applied ones leave the queue.
         const applied = new Set(result.similar_ids);
@@ -201,9 +221,9 @@ export function useReviewQueue(userIds?: number[], enabled = true): UseReviewQue
         setCanUndo(true);
         invalidateClassificationQueries();
         setStaged((prev) => {
-          if (!(txn.id in prev)) return prev;
           const rest = { ...prev };
           delete rest[txn.id];
+          for (const id of applied) delete rest[id];
           return rest;
         });
         toast({
@@ -319,6 +339,7 @@ export function useReviewQueue(userIds?: number[], enabled = true): UseReviewQue
     next,
     previous,
     stage,
+    stageKind,
     stagedForCurrent: current ? staged[current.id] : undefined,
     similarForCurrent,
     applyToSimilar,

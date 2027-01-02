@@ -489,6 +489,48 @@
         }
       }
     },
+    "/statements/csv": {
+      "post": {
+        "tags": [
+          "statements"
+        ],
+        "summary": "Upload Transaction Csv",
+        "description": "Import transactions and classify them locally. The source CSV is not retained.",
+        "operationId": "upload_transaction_csv_api_statements_csv_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_transaction_csv_api_statements_csv_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionCsvUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/statements/{statement_id}": {
       "get": {
         "tags": [
@@ -608,6 +650,16 @@
               "title": "Delete Pdf"
             },
             "description": "Also delete the PDF file when it is one you put in the documents folder yourself (kept by default). The app's own copy is always deleted."
+          },
+          {
+            "name": "only_unfinished",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Only Unfinished"
+            }
           }
         ],
         "responses": {
@@ -9549,6 +9601,51 @@
         ],
         "title": "Body_upload_tax_document_api_tax_documents_post"
       },
+      "Body_upload_transaction_csv_api_statements_csv_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "amount_direction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "positive_spending",
+                  "positive_income"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Direction"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "user_id"
+        ],
+        "title": "Body_upload_transaction_csv_api_statements_csv_post"
+      },
       "BuiltinForecastPreset": {
         "properties": {
           "key": {
@@ -10356,6 +10453,10 @@
       },
       "ExtractRequest": {
         "properties": {
+          "local_only": {
+            "type": "boolean",
+            "title": "Local Only"
+          },
           "issuer_id": {
             "type": "integer",
             "title": "Issuer Id"
@@ -17624,6 +17725,26 @@
             "type": "integer",
             "title": "Total Income Minor"
           },
+          "total_income_basis": {
+            "type": "string",
+            "enum": [
+              "adjusted_gross_income",
+              "taxable_income",
+              "income_items",
+              "mixed"
+            ],
+            "title": "Total Income Basis"
+          },
+          "federal_withholding_basis": {
+            "type": "string",
+            "enum": [
+              "return",
+              "source_documents",
+              "none",
+              "mixed"
+            ],
+            "title": "Federal Withholding Basis"
+          },
           "withheld": {
             "items": {
               "$ref": "#/components/schemas/TaxCategoryAmount"
@@ -17756,6 +17877,8 @@
           "income_by_category",
           "memo_by_category",
           "total_income_minor",
+          "total_income_basis",
+          "federal_withholding_basis",
           "withheld",
           "fica",
           "liability",
@@ -18267,6 +18390,44 @@
         ],
         "title": "TransactionCreate",
         "description": "`POST /api/transactions`: add a row by hand to an imported statement. The account and\nperson come from the statement. Without a category the deterministic cascade (never the LLM)\nfiles it; with one it is a one-time edit."
+      },
+      "TransactionCsvUploadResponse": {
+        "properties": {
+          "statement_id": {
+            "type": "integer",
+            "title": "Statement Id"
+          },
+          "account_id": {
+            "type": "integer",
+            "title": "Account Id"
+          },
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "skipped_duplicates": {
+            "type": "integer",
+            "title": "Skipped Duplicates"
+          },
+          "parsed_count": {
+            "type": "integer",
+            "title": "Parsed Count"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "title": "Duplicate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "statement_id",
+          "account_id",
+          "inserted",
+          "skipped_duplicates",
+          "parsed_count",
+          "duplicate"
+        ],
+        "title": "TransactionCsvUploadResponse"
       },
       "TransactionIds": {
         "properties": {

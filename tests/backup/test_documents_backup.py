@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import tomllib
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 from personal_finance_analyzer.backup import archive
 from personal_finance_analyzer.backup.errors import BackupError, BackupFormatError
 from personal_finance_analyzer.core import documents as docs
+from personal_finance_analyzer.core.paths import PFA_HOME_ENV, documents_dir
 
 from .support import STATEMENT_REL, TAX_REL, USER_NAME, pdf_bytes, seed_home, table_rows, tree
 
@@ -88,6 +90,45 @@ def test_documents_folder_can_live_elsewhere(tmp_path: Path, home: Path) -> None
     empty = tmp_path / "empty.pfabackup"
     archive.create_backup(empty, passphrase=None, home=home)
     assert not any(n.startswith("documents/") for n in _members(empty))
+
+
+@pytest.mark.parametrize("legacy_config", [False, True])
+@pytest.mark.parametrize("configured_destination", [False, True])
+def test_restore_uses_destination_documents_path(
+    tmp_path: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy_config: bool,
+    configured_destination: bool,
+) -> None:
+    seed_home(home, documents=home / "source-pdfs")
+    config = home / "config.toml"
+    with config.open("a", encoding="utf-8") as fh:
+        fh.write('\n[storage]\ndocuments_dir = "source-pdfs"\n')
+    backup = tmp_path / "b.pfabackup"
+    with monkeypatch.context() as patch:
+        if legacy_config:
+            # Older exports copied the source machine's storage path into the archive.
+            patch.setattr(archive, "_portable_config", lambda raw: raw)
+        archive.create_backup(backup, passphrase=None)
+    with zipfile.ZipFile(backup) as zf:
+        exported = tomllib.loads(zf.read("config.toml").decode("utf-8"))
+        assert ("storage" in exported) is legacy_config
+
+    destination = _target(tmp_path)
+    expected = destination / ("destination-pdfs" if configured_destination else "documents")
+    if configured_destination:
+        destination.mkdir(parents=True)
+        (destination / "config.toml").write_text(
+            '[storage]\ndocuments_dir = "destination-pdfs"\n', encoding="utf-8"
+        )
+    monkeypatch.setenv(PFA_HOME_ENV, str(destination))
+
+    restored = archive.restore_backup(backup, passphrase=None, replace=configured_destination)
+
+    assert restored.documents_dir == documents_dir() == expected
+    assert (expected / STATEMENT_REL).read_bytes() == pdf_bytes("statement")
+    assert (expected / TAX_REL).read_bytes() == pdf_bytes("taxform")
 
 
 def test_awaiting_uploads_travel_in_incoming(

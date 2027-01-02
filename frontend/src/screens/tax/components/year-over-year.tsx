@@ -19,7 +19,7 @@ import {
   headlineBasisNote,
   yearOverYear,
   yearPointLabel,
-  type HeadlineBasis,
+  type YearPoint,
   type TaxSummary,
 } from "../logic";
 
@@ -63,7 +63,7 @@ export function YearOverYear({
         aria-label={`Income and tax by year: ${points
           .map(
             (p) =>
-              `${p.year} income ${usd.format(p.income / 100)}, tax ${usd.format(p.tax / 100)}${
+              `${p.year} income ${usd.format(p.income / 100)} (${p.incomeBasisLabel}), tax ${usd.format(p.tax / 100)}${
                 p.basis ? ` (${headlineBasisLabel(p.basis)})` : ""
               }`,
           )
@@ -82,17 +82,12 @@ export function YearOverYear({
               {...CHART_AXIS_PROPS}
             />
             <Tooltip
-              formatter={(value: number, name: string) => [
-                usd.format(value / 100),
-                name,
-              ]}
-              labelFormatter={(label: string, payload) => {
-                const basis = (
-                  payload?.[0]?.payload as { basis?: string | null } | undefined
-                )?.basis;
-                return basis
-                  ? `${label} · tax ${headlineBasisLabel(basis as HeadlineBasis)}`
-                  : label;
+              formatter={(value: number, name: string, entry) => {
+                const point = entry.payload as YearPoint;
+                const basis = entry.dataKey === "income"
+                  ? point.incomeBasisLabel
+                  : point.basis && headlineBasisLabel(point.basis);
+                return [usd.format(value / 100), basis ? `${name} (${basis})` : name];
               }}
               {...CHART_TOOLTIP_PROPS}
             />
@@ -127,7 +122,7 @@ export function YearOverYear({
           className="text-xs text-muted-foreground"
           data-testid="year-over-year-note"
         >
-          Lighter tax bars are years without a Form 1040:{" "}
+          Lighter tax bars include figures based on estimates or withholding.{" "}
           {bases.map((b) => headlineBasisNote(b)).join(" ")}
         </p>
       ) : null}

@@ -56,4 +56,15 @@ describe("IncomeBreakdown with a net capital loss", () => {
       "$7,000.00",
     );
   });
+  it("shows the listed income subtotal when the overview uses AGI", () => {
+    render(<IncomeBreakdown summary={{
+      ...s,
+      total_income_minor: 675000,
+      total_income_basis: "adjusted_gross_income",
+    }} />);
+    expect(screen.getByText("Listed income subtotal").closest("tr")).toHaveTextContent(
+      "$7,000.00",
+    );
+  });
+
 });

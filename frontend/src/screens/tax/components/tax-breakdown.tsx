@@ -44,6 +44,9 @@ function GroupRows({
           <tr key={r.key} className="border-t border-border">
             <td className="py-1.5">
               {r.label}
+              {r.basis ? (
+                <span className="ml-2 text-xs text-muted-foreground">{r.basis}</span>
+              ) : null}
               {r.estimate ? (
                 <Badge
                   variant="outline"

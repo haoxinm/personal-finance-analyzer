@@ -2,7 +2,8 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 
-import type { Category, Kind } from "./types";
+import type { BulkUpdatePatch } from "./api";
+import { KINDS, type Category, type Kind } from "./types";
 
 export interface BulkBarProps {
   selectedCount: number;
@@ -11,7 +12,7 @@ export interface BulkBarProps {
   categories: Category[];
   onSelectAllMatching: () => void;
   onClear: () => void;
-  onApply: (patch: { categoryKey: string; subcategoryKey: string; kind?: Kind }) => void;
+  onApply: (patch: BulkUpdatePatch) => void;
   applying?: boolean;
   /** Hand every selected row that was edited by hand back to automatic classification. */
   onRevert?: () => void;
@@ -26,7 +27,7 @@ export interface BulkBarProps {
 }
 
 /**
- * The bulk-relabel bar: appears once at least one row is selected, and applies one label to
+ * The bulk-edit bar: appears once at least one row is selected, and applies a category or kind to
  * every selected transaction via `POST /transactions/bulk-update` (§3.12). "Select all N
  * matching filters" resolves the *whole* filtered set into ids first (`useAllMatchingIds`) —
  * without it, a selection could only ever cover what has scrolled into memory so far.
@@ -49,15 +50,23 @@ export function BulkBar({
 }: BulkBarProps) {
   const [categoryKey, setCategoryKey] = React.useState("");
   const [subcategoryKey, setSubcategoryKey] = React.useState("");
+  const [kind, setKind] = React.useState<Kind | "">("");
   const [confirming, setConfirming] = React.useState(false);
 
-  if (selectedCount === 0) return null;
-
   const selectedCategory = categories.find((c) => c.key === categoryKey);
-  const canApply = categoryKey !== "" && subcategoryKey !== "" && !applying;
-  const subcategoryName = selectedCategory?.subcategories.find((s) => s.key === subcategoryKey)?.name;
+  const selectedSubcategory = selectedCategory?.subcategories.find((s) => s.key === subcategoryKey);
+  const patch: BulkUpdatePatch = {
+    ...(selectedSubcategory ? { categoryKey, subcategoryKey } : {}),
+    ...(kind ? { kind } : {}),
+  };
+  const hasChanges = categoryKey ? selectedSubcategory !== undefined : kind !== "";
+  const canApply = hasChanges && !applying;
 
-  if (confirming && selectedCategory) {
+  if (confirming && allMatchingSelected && hasChanges) {
+    const changes = [
+      selectedCategory && selectedSubcategory && `category to ${selectedCategory.name} / ${selectedSubcategory.name}`,
+      kind && `kind to ${kind}`,
+    ].filter(Boolean).join(" and ");
     return (
       <div
         role="alertdialog"
@@ -65,12 +74,7 @@ export function BulkBar({
         className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3"
       >
         <span className="text-sm">
-          Set{" "}
-          <strong>
-            {selectedCategory.name} / {subcategoryName}
-          </strong>{" "}
-          on all <strong>{selectedCount.toLocaleString()}</strong> matching transactions? This replaces
-          their current category. Each one is edited once; no rule is created.
+          Set <strong>{changes}</strong> on all <strong>{selectedCount.toLocaleString()}</strong> matching transactions?
         </span>
         <Button
           type="button"
@@ -78,7 +82,7 @@ export function BulkBar({
           disabled={applying}
           onClick={() => {
             setConfirming(false);
-            onApply({ categoryKey, subcategoryKey });
+            onApply(patch);
           }}
         >
           {applying ? "Applying…" : `Yes, apply to ${selectedCount.toLocaleString()}`}
@@ -131,6 +135,19 @@ export function BulkBar({
           </option>
         ))}
       </select>
+      <select
+        className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+        value={kind}
+        onChange={(e) => setKind(e.target.value as Kind | "")}
+        aria-label="Bulk kind"
+      >
+        <option value="">Leave kind unchanged</option>
+        {KINDS.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
 
       <Button
         type="button"
@@ -138,7 +155,7 @@ export function BulkBar({
         disabled={!canApply}
         onClick={() => {
           if (allMatchingSelected) setConfirming(true);
-          else onApply({ categoryKey, subcategoryKey });
+          else onApply(patch);
         }}
       >
         {applying ? "Applying…" : `Apply to ${selectedCount}`}
