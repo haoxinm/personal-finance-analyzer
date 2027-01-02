@@ -261,7 +261,18 @@ class StatementUploadResponse(_Model):
     duplicate: bool = False
 
 
+class TransactionCsvUploadResponse(_Model):
+    statement_id: int
+    account_id: int
+    inserted: int
+    skipped_duplicates: int
+    parsed_count: int
+    duplicate: bool
+
+
 class ExtractRequest(_Model):
+    #: Disable LLM parsing and classification for this import, independent of global settings.
+    local_only: bool = Field(default_factory=bool)
     issuer_id: int
     layout_spec_id: int | None = None
     #: A built-in parser id (incl. `"generic_table"`), `"auto"` (best template, resolved on the

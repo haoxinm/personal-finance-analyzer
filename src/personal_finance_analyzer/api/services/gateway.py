@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from personal_finance_analyzer.config import ClassifyConfig, LLMConfig
 from personal_finance_analyzer.core.tax_types import TaxFallbackExtractor
 from personal_finance_analyzer.core.types import Kind
+from personal_finance_analyzer.ingest.transaction_csv import AmountDirection
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,17 @@ class ImportResult:
     previous_txn_count: int | None = None
     remembered: bool = False
     absorbed_manual: int = 0
+
+
+@dataclass(frozen=True)
+class CsvImportResult:
+    statement_id: int
+    account_id: int
+    inserted: int
+    skipped_duplicates: int
+    parsed_count: int
+    duplicate: bool
+    transaction_ids: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -152,6 +164,29 @@ def propose_import(
     return cast(
         ImportProposal,
         fn(session, pdf_path, user_id=user_id, original_name=original_name, in_place=in_place),
+    )
+
+
+def import_transaction_csv(
+    session: Session,
+    data: bytes,
+    *,
+    original_name: str,
+    user_id: int,
+    account_id: int | None,
+    amount_direction: AmountDirection | None,
+) -> CsvImportResult:
+    fn = _resolve("personal_finance_analyzer.ingest.pipeline", "import_transaction_csv")
+    return cast(
+        CsvImportResult,
+        fn(
+            session,
+            data,
+            original_name=original_name,
+            user_id=user_id,
+            account_id=account_id,
+            amount_direction=amount_direction,
+        ),
     )
 
 
