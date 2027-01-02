@@ -1261,6 +1261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rules/match-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Match Preview */
+        post: operations["match_preview_api_rules_match_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rules/{rule_id}/apply-preview": {
         parameters: {
             query?: never;
@@ -4006,6 +4023,21 @@ export interface components {
             kind_changes: number;
             /** All Users */
             all_users: boolean;
+            /**
+             * Skipped Protected
+             * @default 0
+             */
+            skipped_protected: number;
+            /**
+             * Skipped Priority
+             * @default 0
+             */
+            skipped_priority: number;
+            /**
+             * Skipped Unchanged
+             * @default 0
+             */
+            skipped_unchanged: number;
         };
         /** RuleApplyResponse */
         RuleApplyResponse: {
@@ -4015,6 +4047,11 @@ export interface components {
         };
         /** RuleCreate */
         RuleCreate: {
+            /**
+             * Priority
+             * @default 100
+             */
+            priority: number;
             /** User Id */
             user_id?: number | null;
             /** Pattern */
@@ -4030,6 +4067,26 @@ export interface components {
             /** Subcategory Key */
             subcategory_key: string;
             kind?: components["schemas"]["Kind"] | null;
+        };
+        /** RuleMatchPreview */
+        RuleMatchPreview: {
+            /** Matches */
+            matches: number;
+            /** Searched */
+            searched: number;
+        };
+        /** RuleMatchPreviewRequest */
+        RuleMatchPreviewRequest: {
+            /** Pattern */
+            pattern: string;
+            /**
+             * Match Type
+             * @default contains
+             * @enum {string}
+             */
+            match_type: "exact" | "contains" | "regex";
+            /** User Id */
+            user_id?: number | null;
         };
         /**
          * RuleSnapshot
@@ -4056,6 +4113,8 @@ export interface components {
         };
         /** RuleUpdate */
         RuleUpdate: {
+            /** Priority */
+            priority?: number | null;
             /** Pattern */
             pattern?: string | null;
             /** Category Key */
@@ -8582,6 +8641,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    match_preview_api_rules_match_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleMatchPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleMatchPreview"];
                 };
             };
             /** @description Validation Error */

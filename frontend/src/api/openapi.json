@@ -4883,6 +4883,47 @@
         }
       }
     },
+    "/rules/match-preview": {
+      "post": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Match Preview",
+        "operationId": "match_preview_api_rules_match_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleMatchPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleMatchPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/rules/{rule_id}/apply-preview": {
       "get": {
         "tags": [
@@ -13670,6 +13711,21 @@
           "all_users": {
             "type": "boolean",
             "title": "All Users"
+          },
+          "skipped_protected": {
+            "type": "integer",
+            "title": "Skipped Protected",
+            "default": 0
+          },
+          "skipped_priority": {
+            "type": "integer",
+            "title": "Skipped Priority",
+            "default": 0
+          },
+          "skipped_unchanged": {
+            "type": "integer",
+            "title": "Skipped Unchanged",
+            "default": 0
           }
         },
         "type": "object",
@@ -13701,6 +13757,11 @@
       },
       "RuleCreate": {
         "properties": {
+          "priority": {
+            "type": "integer",
+            "title": "Priority",
+            "default": 100
+          },
           "user_id": {
             "anyOf": [
               {
@@ -13752,6 +13813,58 @@
           "subcategory_key"
         ],
         "title": "RuleCreate"
+      },
+      "RuleMatchPreview": {
+        "properties": {
+          "matches": {
+            "type": "integer",
+            "title": "Matches"
+          },
+          "searched": {
+            "type": "integer",
+            "title": "Searched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "matches",
+          "searched"
+        ],
+        "title": "RuleMatchPreview"
+      },
+      "RuleMatchPreviewRequest": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "title": "Pattern"
+          },
+          "match_type": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ],
+            "title": "Match Type",
+            "default": "contains"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "title": "RuleMatchPreviewRequest"
       },
       "RuleSnapshot": {
         "properties": {
@@ -13816,6 +13929,17 @@
       },
       "RuleUpdate": {
         "properties": {
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
           "pattern": {
             "anyOf": [
               {

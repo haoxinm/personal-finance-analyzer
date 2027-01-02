@@ -1151,7 +1151,7 @@ class Rule(_Model):
     subcategory_key: str
     kind: Kind | None = None
     source: str
-    #: `exact`, `contains` or `regex`, matched against the merchant key.
+    #: `exact`, `contains` or `regex`, matched against transaction text.
     match_type: str = "contains"
     #: Lower runs first. Among user rules, `priority` then `id` decides which one matches.
     priority: int = 100
@@ -1209,9 +1209,24 @@ class RuleApplyPreview(_Model):
     kind_changes: int
     #: The rule has no owner, so it applies to every user's transactions.
     all_users: bool
+    skipped_protected: int = 0
+    skipped_priority: int = 0
+    skipped_unchanged: int = 0
+
+
+class RuleMatchPreviewRequest(_Model):
+    pattern: str
+    match_type: Literal["exact", "contains", "regex"] = "contains"
+    user_id: int | None = None
+
+
+class RuleMatchPreview(_Model):
+    matches: int
+    searched: int
 
 
 class RuleCreate(_Model):
+    priority: int = 100
     user_id: int | None = None
     pattern: str
     match_type: Literal["exact", "contains", "regex"] = "contains"
@@ -1221,6 +1236,7 @@ class RuleCreate(_Model):
 
 
 class RuleUpdate(_Model):
+    priority: int | None = None
     pattern: str | None = None
     category_key: str | None = None
     subcategory_key: str | None = None

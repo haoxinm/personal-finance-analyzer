@@ -158,6 +158,7 @@ describe("RulesTab", () => {
 
   it("shows a live match count for a valid contains pattern", async () => {
     setUpHandlers({
+      "POST /rules/match-preview": () => ({ matches: 1, searched: 2 }),
       "GET /transactions": () => ({
         items: [
           {

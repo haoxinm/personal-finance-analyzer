@@ -1413,3 +1413,42 @@ def test_dynamic_store_label_is_capped_and_stripped(session: Session) -> None:
     ).scalar_one()
     assert len(sub.label) <= 60 and len(sub.key) <= 60
     assert "\u202e" not in sub.label and "\x00" not in sub.label
+
+
+def test_user_rule_matches_raw_description_during_classification(
+    session: Session, engine: Engine
+) -> None:
+    account = _account(session)
+    statement = _statement(session)
+    txn = _txn(
+        session,
+        account=account,
+        statement=statement,
+        description="AMZN.COM ORDER 123",
+        merchant_key="different",
+    )
+    cat_id, sub_id = _category_subcategory(session, "grocery", "grocery_stores")
+    session.add(
+        Rule(
+            user_id=None,
+            match_type="regex",
+            pattern=r"^AMZN\.COM",
+            category_id=cat_id,
+            subcategory_id=sub_id,
+            priority=10,
+            enabled=True,
+            source="user",
+        )
+    )
+    session.commit()
+    cascade.classify_transactions(
+        make_session_factory(engine),
+        [txn.id],
+        cfg=_no_provider_cfg(),
+        group_id="raw-rule",
+        progress_cb=_noop_progress,
+    )
+    session.expire_all()
+    result = session.get(Transaction, txn.id)
+    assert result is not None and result.classified_by == "user_rule"
+    assert result.category_id == cat_id

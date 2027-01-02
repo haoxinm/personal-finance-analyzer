@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.api import schemas
 from personal_finance_analyzer.api.deps import SessionDep
 from personal_finance_analyzer.api.services import crud
 from personal_finance_analyzer.classify import cascade
-from personal_finance_analyzer.db.models import Category, Subcategory
+from personal_finance_analyzer.classify.rules import user_rule_matches
+from personal_finance_analyzer.db.models import Category, Subcategory, Transaction
 from personal_finance_analyzer.db.models import Rule as RuleModel
 
 router = APIRouter(tags=["rules"])
@@ -39,6 +41,22 @@ def list_rules(session: SessionDep) -> list[schemas.Rule]:
     return [_rule_schema(session, r) for r in crud.list_rules(session)]
 
 
+@router.post("/rules/match-preview", response_model=schemas.RuleMatchPreview)
+def match_preview(
+    body: schemas.RuleMatchPreviewRequest, session: SessionDep
+) -> schemas.RuleMatchPreview:
+    rule = RuleModel(pattern=body.pattern, match_type=body.match_type)
+    query = select(Transaction)
+    if body.user_id is not None:
+        query = query.where(Transaction.user_id == body.user_id)
+    rows = session.execute(query.execution_options(yield_per=500)).scalars()
+    searched = matches = 0
+    for txn in rows:
+        searched += 1
+        matches += int(user_rule_matches(rule, txn))
+    return schemas.RuleMatchPreview(matches=matches, searched=searched)
+
+
 @router.post("/rules", response_model=schemas.Rule, status_code=201)
 def create_rule(body: schemas.RuleCreate, session: SessionDep) -> schemas.Rule:
     category = crud.category_by_key(session, body.category_key)
@@ -52,6 +70,7 @@ def create_rule(body: schemas.RuleCreate, session: SessionDep) -> schemas.Rule:
     rule = crud.create_rule(
         session,
         user_id=body.user_id,
+        priority=body.priority,
         pattern=body.pattern,
         match_type=body.match_type,
         category_id=category.id,
@@ -87,6 +106,9 @@ def preview_apply_rule(
         user_count=preview.user_count,
         kind_changes=preview.kind_changes,
         all_users=preview.all_users,
+        skipped_protected=preview.skipped_protected,
+        skipped_priority=preview.skipped_priority,
+        skipped_unchanged=preview.skipped_unchanged,
     )
 
 
@@ -131,6 +153,9 @@ def update_rule(rule_id: int, body: schemas.RuleUpdate, session: SessionDep) -> 
                 status_code=400, detail=f"unknown subcategory {body.subcategory_key!r}"
             )
         subcategory_id = subcategory.id
+
+    if body.priority is not None:
+        rule.priority = body.priority
 
     if "kind" in body.model_fields_set:
         rule.kind_override = body.kind

@@ -78,7 +78,7 @@ import logging
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -96,6 +96,7 @@ from personal_finance_analyzer.classify.rules import (
     resolve_issuer_category,
     rule_matches,
     sync_builtin_rules,
+    user_rule_matches,
 )
 from personal_finance_analyzer.classify.taxonomy import (
     TaxonomySnapshot,
@@ -663,67 +664,56 @@ def _upsert_exact_rule(
 # --------------------------------------------------------------------------------------------
 
 
-def rule_target_ids(session: Session, rule: Rule, *, include_user_edits: bool = False) -> list[int]:
-    """Ids of existing transactions `rule` would reclassify if applied now.
-
-    A transaction qualifies when `rule` is the *first* enabled user rule matching its
-    `merchant_key` (so a higher-priority rule is never overridden), it is not a payment/transfer
-    (those never reach rules, step 1), the user has not corrected it by hand
-    (`classified_by='user'` is final, I6), and applying the rule would actually change it.
-    """
+def _rule_application_rows(
+    session: Session, rule: Rule, *, include_user_edits: bool
+) -> Iterator[tuple[Transaction, str]]:
+    """Yield each text match and its application status in one streaming pass."""
     if rule.source != "user" or not rule.enabled:
-        return []
+        return
     user_rules, _ = _load_rule_sets(session)
+    rows = session.execute(select(Transaction).execution_options(yield_per=500)).scalars()
+    for txn in rows:
+        if not _rule_applies_to_user(rule, txn.user_id) or not user_rule_matches(rule, txn):
+            continue
+        if not include_user_edits and (
+            txn.kind in _NON_SPEND_KINDS or txn.classified_by == USER_CLASSIFIED
+        ):
+            yield txn, "protected"
+            continue
+        first = next(
+            (
+                candidate
+                for candidate in user_rules
+                if _rule_applies_to_user(candidate, txn.user_id)
+                and user_rule_matches(candidate, txn)
+            ),
+            None,
+        )
+        if first is None or first.id != rule.id:
+            yield txn, "priority"
+            continue
+        already = (
+            txn.category_id == rule.category_id
+            and txn.subcategory_id == rule.subcategory_id
+            and not txn.needs_review
+            and (
+                rule.kind_override is None
+                or rule.kind_override == txn.kind
+                or txn.source == "manual"
+            )
+        )
+        yield txn, "unchanged" if already else "target"
 
-    eligibility = (
-        []
-        if include_user_edits
-        else [
-            Transaction.kind.not_in(tuple(_NON_SPEND_KINDS)),
-            Transaction.classified_by.is_distinct_from(USER_CLASSIFIED),
-        ]
-    )
-    candidate_keys = session.execute(
-        select(Transaction.merchant_key).where(*eligibility).distinct()
-    ).scalars()
-    matching_keys = [key for key in candidate_keys if key and _safe_rule_matches(rule, key)]
 
-    targets: list[int] = []
-    for start in range(0, len(matching_keys), 500):
-        chunk = matching_keys[start : start + 500]
-        rows = session.execute(
-            select(Transaction).where(
-                Transaction.merchant_key.in_(chunk),
-                *eligibility,
-            )
-        ).scalars()
-        for txn in rows:
-            if not _rule_applies_to_user(rule, txn.user_id):
-                continue
-            first = next(
-                (
-                    candidate
-                    for candidate in user_rules
-                    if _rule_applies_to_user(candidate, txn.user_id)
-                    and _safe_rule_matches(candidate, txn.merchant_key)
-                ),
-                None,
-            )
-            if first is None or first.id != rule.id:
-                continue
-            already = (
-                txn.category_id == rule.category_id
-                and txn.subcategory_id == rule.subcategory_id
-                and not txn.needs_review
-                and (
-                    rule.kind_override is None
-                    or rule.kind_override == txn.kind
-                    or txn.source == "manual"
-                )
-            )
-            if not already:
-                targets.append(txn.id)
-    return targets
+def rule_target_ids(session: Session, rule: Rule, *, include_user_edits: bool = False) -> list[int]:
+    """Ids of rows this rule would change, respecting protection and rule precedence."""
+    return [
+        txn.id
+        for txn, status in _rule_application_rows(
+            session, rule, include_user_edits=include_user_edits
+        )
+        if status == "target"
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -736,27 +726,40 @@ class RuleApplyPreview:
     user_count: int
     kind_changes: int
     all_users: bool
+    skipped_protected: int = 0
+    skipped_priority: int = 0
+    skipped_unchanged: int = 0
 
 
 def preview_rule_application(
     session: Session, rule: Rule, *, include_user_edits: bool = False
 ) -> RuleApplyPreview:
     """Count what `apply_rule_to_existing(session, rule)` would change, without changing it."""
-    targets = [
-        session.get(Transaction, txn_id)
-        for txn_id in rule_target_ids(session, rule, include_user_edits=include_user_edits)
-    ]
-    rows = [t for t in targets if t is not None]
-    kind_changes = sum(
-        1
-        for t in rows
-        if rule.kind_override is not None and rule.kind_override != t.kind and t.source != "manual"
-    )
+    matches = kind_changes = protected = priority = unchanged = 0
+    users: set[int] = set()
+    for txn, status in _rule_application_rows(session, rule, include_user_edits=include_user_edits):
+        if status == "target":
+            matches += 1
+            users.add(txn.user_id)
+            kind_changes += int(
+                rule.kind_override is not None
+                and rule.kind_override != txn.kind
+                and txn.source != "manual"
+            )
+        elif status == "protected":
+            protected += 1
+        elif status == "priority":
+            priority += 1
+        else:
+            unchanged += 1
     return RuleApplyPreview(
-        matches=len(rows),
-        user_count=len({t.user_id for t in rows}),
+        matches=matches,
+        user_count=len(users),
         kind_changes=kind_changes,
         all_users=rule.user_id is None,
+        skipped_protected=protected,
+        skipped_priority=priority,
+        skipped_unchanged=unchanged,
     )
 
 
@@ -1468,7 +1471,14 @@ def _classify_deterministic(
             classified_by="kind",
         )
 
-    user_rule = first_matching_rule(user_rules, user_id=txn.user_id, merchant_key=txn.merchant_key)
+    user_rule = next(
+        (
+            rule
+            for rule in user_rules
+            if _rule_applies_to_user(rule, txn.user_id) and user_rule_matches(rule, txn)
+        ),
+        None,
+    )
     if user_rule is not None:
         return _outcome_from_rule(session, user_rule, classified_by="user_rule")
 

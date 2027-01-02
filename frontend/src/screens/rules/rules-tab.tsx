@@ -27,8 +27,8 @@ type Kind = components["schemas"]["Kind"];
 const MATCH_TYPES: RuleMatchType[] = ["contains", "exact", "regex"];
 const KINDS: Kind[] = ["purchase", "refund", "payment", "transfer", "fee", "interest", "adjustment"];
 
-function MatchPreviewBadge({ pattern, matchType }: { pattern: string; matchType: RuleMatchType }) {
-  const preview = useRuleMatchPreview(pattern, matchType, pattern.trim().length > 0);
+function MatchPreviewBadge({ pattern, matchType, ownerId }: { pattern: string; matchType: RuleMatchType; ownerId?: number }) {
+  const preview = useRuleMatchPreview(pattern, matchType, pattern.trim().length > 0, ownerId);
 
   if (pattern.trim().length === 0) return null;
   if (preview.patternError) {
@@ -80,9 +80,10 @@ interface RuleFormState {
   matchType: RuleMatchType;
   categorySubcategory: string; // "category_key::subcategory_key"
   kind: Kind | "";
+  priority: number;
 }
 
-const EMPTY_FORM: RuleFormState = { pattern: "", matchType: "contains", categorySubcategory: "", kind: "" };
+const EMPTY_FORM: RuleFormState = { pattern: "", matchType: "contains", categorySubcategory: "", kind: "", priority: 100 };
 
 function CategorySubcategorySelect({
   value,
@@ -137,6 +138,7 @@ function RuleCreateForm({ options, initialPattern = "", ownerId }: { options: Ca
     const body = {
         pattern: form.pattern.trim(),
         match_type: form.matchType,
+        priority: form.priority,
         category_key: categoryKey,
         subcategory_key: subcategoryKey,
         kind: form.kind === "" ? null : form.kind,
@@ -177,7 +179,7 @@ function RuleCreateForm({ options, initialPattern = "", ownerId }: { options: Ca
             onChange={(e) => setForm((f) => ({ ...f, pattern: e.target.value }))}
             aria-label="Pattern"
           />
-          <MatchPreviewBadge pattern={form.pattern} matchType={form.matchType} />
+          <MatchPreviewBadge pattern={form.pattern} matchType={form.matchType} ownerId={ownerId} />
         </div>
         <select
           className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
@@ -212,6 +214,10 @@ function RuleCreateForm({ options, initialPattern = "", ownerId }: { options: Ca
           ))}
         </select>
       </div>
+      <label className="flex max-w-xs flex-col gap-1 text-xs">Priority
+        <Input type="number" aria-label="Priority" value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: Number(e.target.value) }))} />
+        Lower numbers run first; ties use the older rule first.
+      </label>
       <div>
         <Button type="submit" disabled={!canSubmit || createRule.isPending}>
           {createRule.isPending ? "Adding…" : "Add rule"}
@@ -250,6 +256,7 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
   const [editing, setEditing] = React.useState(false);
   const [pattern, setPattern] = React.useState(rule.pattern);
   const [kind, setKind] = React.useState<Kind | "">(rule.kind ?? "");
+  const [priority, setPriority] = React.useState(rule.priority);
   const [categorySubcategory, setCategorySubcategory] = React.useState(
     `${rule.category_key}::${rule.subcategory_key}`,
   );
@@ -262,6 +269,7 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
 
   function startEdit() {
     setPattern(rule.pattern);
+    setPriority(rule.priority);
     setKind(rule.kind ?? "");
     setCategorySubcategory(`${rule.category_key}::${rule.subcategory_key}`);
     setEditing(true);
@@ -271,7 +279,7 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
     const [categoryKey, subcategoryKey] = categorySubcategory.split("::");
     if (!categoryKey || !subcategoryKey || pattern.trim().length === 0) return;
     updateRule.mutate(
-      { id: rule.id, body: { pattern: pattern.trim(), category_key: categoryKey, subcategory_key: subcategoryKey, kind: kind || null } },
+      { id: rule.id, body: { priority, pattern: pattern.trim(), category_key: categoryKey, subcategory_key: subcategoryKey, kind: kind || null } },
       {
         onSuccess: (updated) => {
           toast({ title: "Rule updated", variant: "success" });
@@ -318,6 +326,10 @@ function RuleRow({ rule, options }: { rule: Rule; options: CategoryOption[] }) {
             <option value="">No kind override</option>
             {KINDS.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
+        </label>
+        <label className="flex max-w-xs flex-col gap-1 text-xs">Priority
+          <Input type="number" aria-label="Edit priority" value={priority} onChange={(e) => setPriority(Number(e.target.value))} />
+          Lower numbers run first; ties use the older rule first.
         </label>
         <div className="flex gap-2">
           <Button size="sm" onClick={() => save(false)} disabled={updateRule.isPending}>

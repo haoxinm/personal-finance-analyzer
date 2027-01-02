@@ -60,7 +60,7 @@ from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.classify import cascade
 from personal_finance_analyzer.classify.learning import LearnedIndex, LearnedMatch
-from personal_finance_analyzer.classify.rules import rule_matches
+from personal_finance_analyzer.classify.rules import rule_matches, user_rule_matches
 from personal_finance_analyzer.config import ClassifyConfig
 from personal_finance_analyzer.core.errors import ConfigError
 from personal_finance_analyzer.core.types import USER_CLASSIFIED
@@ -131,6 +131,9 @@ class TxnFacts:
     user_id: int
     statement_id: int
     merchant_key: str
+    description_raw: str
+    description_clean: str
+    merchant_canonical: str | None
     kind: str
     issuer_category: str | None
     classified_by: str | None
@@ -143,6 +146,9 @@ _FACT_COLUMNS = (
     Transaction.user_id,
     Transaction.statement_id,
     Transaction.merchant_key,
+    Transaction.description_raw,
+    Transaction.description_clean,
+    Transaction.merchant_canonical,
     Transaction.kind,
     Transaction.issuer_category,
     Transaction.classified_by,
@@ -157,6 +163,9 @@ def facts_of(txn: Transaction) -> TxnFacts:
         user_id=txn.user_id,
         statement_id=txn.statement_id,
         merchant_key=txn.merchant_key,
+        description_raw=txn.description_raw,
+        description_clean=txn.description_clean,
+        merchant_canonical=txn.merchant_canonical,
         kind=txn.kind,
         issuer_category=txn.issuer_category,
         classified_by=txn.classified_by,
@@ -197,7 +206,7 @@ class CandidateResolver:
         self._user_rules, self._builtin_rules = cascade._load_rule_sets(session)
         self._maps: dict[str, MerchantMap | None] = {}
         self._parser_ids: dict[int, str | None] = {}
-        self._user_rule_memo: dict[tuple[int, str], Rule | None] = {}
+        self._user_rule_memo: dict[tuple[object, ...], Rule | None] = {}
         self._builtin_memo: dict[tuple[int, str], Rule | None] = {}
 
     # ---- batched reads --------------------------------------------------------------------
@@ -309,14 +318,23 @@ class CandidateResolver:
         found: list[Candidate | None] = []
 
         user_key = (f.user_id, f.merchant_key)
-        if user_key not in self._user_rule_memo:
-            self._user_rule_memo[user_key] = cascade.first_matching_rule(
-                self._user_rules,
-                user_id=f.user_id,
-                merchant_key=f.merchant_key,
-                matches=_safe_matches,
+        text_key = (
+            f.user_id,
+            f.merchant_key,
+            f.merchant_canonical,
+            f.description_clean,
+            f.description_raw,
+        )
+        if text_key not in self._user_rule_memo:
+            self._user_rule_memo[text_key] = next(
+                (
+                    rule
+                    for rule in self._user_rules
+                    if cascade._rule_applies_to_user(rule, f.user_id) and user_rule_matches(rule, f)
+                ),
+                None,
             )
-        found.append(self._rule_candidate(SOURCE_USER_RULE, self._user_rule_memo[user_key]))
+        found.append(self._rule_candidate(SOURCE_USER_RULE, self._user_rule_memo[text_key]))
 
         row = self._map_row(f.merchant_key)
         if row is not None and row.source in cascade.USER_PIN_SOURCES:
@@ -470,7 +488,8 @@ def conflict_flags(
     """
     resolver = CandidateResolver(session, learning=learning)
     facts = [
-        TxnFacts(*row) for row in session.execute(select(*_FACT_COLUMNS).where(*conditions)).all()
+        TxnFacts(*row)  # type: ignore[call-arg]
+        for row in session.execute(select(*_FACT_COLUMNS).where(*conditions)).all()
     ]
     resolver.prefetch(f for f in facts if f.classified_by != USER_CLASSIFIED)
     return {f.id: resolver.conflict(f) for f in facts}

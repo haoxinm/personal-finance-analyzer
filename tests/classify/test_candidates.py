@@ -328,11 +328,11 @@ def test_rules_are_matched_once_per_distinct_merchant_not_once_per_row(
     monkeypatch.setattr(candidates, "rule_matches", counting)
 
     candidates.candidates_for_transactions(session, txns)
-    assert calls == rule_count  # 40 rows, one merchant: each rule evaluated once
+    assert calls == rule_count - 1  # Built-in rules are evaluated once for this merchant.
 
     calls = 0
     candidates.conflict_flags(session, [Transaction.id > 0])
-    assert calls == rule_count
+    assert calls == rule_count - 1
 
 
 # --------------------------------------------------------------------------------------------

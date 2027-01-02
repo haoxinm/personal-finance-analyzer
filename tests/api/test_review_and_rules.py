@@ -633,6 +633,9 @@ def test_apply_preview_reports_matches_users_and_kind_changes_without_changing_a
         "matches": 2,
         "user_count": 1,
         "kind_changes": 2,  # both purchases would become fees
+        "skipped_protected": 0,
+        "skipped_priority": 0,
+        "skipped_unchanged": 0,
         "all_users": True,  # rules made on the Rules screen have no owner
     }
     session.expire_all()
@@ -676,3 +679,39 @@ def test_apply_returns_an_undo_token_that_reverses_it(client: TestClient, sessio
     assert kept is not None and kept.classified_by == "user"
     # The rule itself is not part of the token: it survives, ready to be applied again.
     assert session.get(Rule, rule["id"]) is not None
+
+
+def test_rule_matches_transaction_text_and_priority(client: TestClient, session: Session) -> None:
+    seed = base(session)
+    txn = _pending(session, 91, seed, merchant_key="unrelated")
+    txn.description_raw = "AMZN.COM ORDER 123"
+    txn.description_clean = "AMAZON MARKETPLACE"
+    txn.merchant_canonical = "Amazon"
+    session.commit()
+    for pattern, match_type in [
+        ("amzn.com", "contains"),
+        ("AMAZON", "contains"),
+        ("^AMZN\\.COM", "regex"),
+    ]:
+        preview = client.post(
+            "/api/rules/match-preview", json={"pattern": pattern, "match_type": match_type}
+        )
+        assert preview.json()["matches"] == 1
+    first = _create_rule(client, "amazon", priority=200)
+    _create_rule(client, "AMZN.COM", priority=10)
+    preview = client.get(f"/api/rules/{first['id']}/apply-preview").json()
+    assert preview["skipped_priority"] == 1
+    assert client.patch(f"/api/rules/{first['id']}", json={"priority": 1}).json()["priority"] == 1
+    assert client.post(f"/api/rules/{first['id']}/apply").json()["updated"] == 1
+
+
+def test_pathological_regex_is_bounded(client: TestClient, session: Session) -> None:
+    seed = base(session)
+    txn = _pending(session, 92, seed, merchant_key="a" * 2000 + "!")
+    txn.description_raw = txn.description_clean = txn.merchant_key
+    session.commit()
+    response = client.post(
+        "/api/rules/match-preview", json={"pattern": "(a+)+$", "match_type": "regex"}
+    )
+    assert response.status_code == 200
+    assert response.json()["matches"] == 0

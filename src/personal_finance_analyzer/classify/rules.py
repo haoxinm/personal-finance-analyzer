@@ -10,12 +10,8 @@ database (`taxonomy.resolve_pair`, following merges) when they are *used*, never
   cascade's rule lookups (steps 2 and 4) are a single, uniform `rules` query differing only in
   `source`. Never deletes a row, and never touches a `source='user'` row.
 
-Every rule (user or builtin) is matched against `merchant_key`, never `description_raw` or
-`description_clean`: `merchant_key` is already lowercased and stripped of store numbers and
-redaction tokens (§3.6, A27), so a pattern like ``"STARBUCKS"`` matches every store number and
-punctuation variant of the same merchant with one `contains` rule. `kinds.py`, by contrast,
-matches against `description_clean`, because kind words ("PAYMENT", "FEE", "INTEREST") are not
-merchant identity and `merchant_key` reduction is tuned for the latter, not the former.
+User rules match merchant key, canonical name, and cleaned and raw descriptions locally.
+Built-in rules match the reduced merchant key only. Regex matching is time-limited.
 - `issuer_category_map.yaml` — cascade step 5 (A16). A pure lookup, `(parser_id, label) ->
   (category, subcategory)`; never written to the database.
 """
@@ -26,6 +22,7 @@ import re
 from dataclasses import dataclass
 from importlib import resources
 
+import regex  # type: ignore[import-untyped]
 import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -81,13 +78,33 @@ def rule_matches_text(match_type: str, pattern: str, merchant_key: str) -> bool:
     if match_type == "contains":
         return pattern.casefold() in merchant_key.casefold()
     if match_type == "regex":
-        return re.search(pattern, merchant_key, re.IGNORECASE) is not None
+        try:
+            return regex.search(pattern, merchant_key, regex.IGNORECASE, timeout=0.02) is not None
+        except (regex.error, TimeoutError):
+            return False
     raise ConfigError(f"unknown rule match_type {match_type!r}")
 
 
 def rule_matches(rule: Rule, merchant_key: str) -> bool:
     """`rule_matches_text` against a persisted `Rule` row."""
     return rule_matches_text(rule.match_type, rule.pattern, merchant_key)
+
+
+def user_rule_matches(rule: Rule, txn: object) -> bool:
+    """Match a user rule against the locally stored transaction text."""
+    return any(
+        rule_matches(rule, value)
+        for value in dict.fromkeys(
+            getattr(txn, field, None)
+            for field in (
+                "merchant_key",
+                "merchant_canonical",
+                "description_clean",
+                "description_raw",
+            )
+        )
+        if value
+    )
 
 
 # ------------------------------------------------------------------------------------------------

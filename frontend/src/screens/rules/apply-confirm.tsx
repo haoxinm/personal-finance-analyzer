@@ -39,6 +39,9 @@ export function ApplyConfirm({
       ) : (
         <p>Apply &ldquo;{pending.pattern}&rdquo; to <strong>{plural(preview.matches, "existing transaction")}</strong>? Each one gets the rule&rsquo;s category and is no longer flagged for review.</p>
       )}
+      {(preview.skipped_protected || preview.skipped_priority || preview.skipped_unchanged) ? (
+        <p>Skipped: {preview.skipped_protected ?? 0} protected edits or payments, {preview.skipped_priority ?? 0} claimed by an earlier rule, {preview.skipped_unchanged ?? 0} already matching the result.</p>
+      ) : null}
       {preview.all_users ? (
         <p data-testid="apply-scope">
           This rule has no owner, so it applies to every user&rsquo;s transactions
