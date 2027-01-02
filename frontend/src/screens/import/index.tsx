@@ -19,6 +19,7 @@ import {
   useLayoutSpecs,
   useUploadStatement,
 } from "./api";
+import { CsvImportPanel } from "./csv-import-panel";
 import { FolderImportsPanel } from "./folder-imports-panel";
 import { ImportedStatementsPanel, type OpenRequest } from "./imported-statements-panel";
 import { IssuerExtractorPicker } from "./issuer-extractor-picker";
@@ -375,7 +376,7 @@ function ImportScreen() {
   const header = (
     <PageHeader
       title="Import statements"
-      description="Drop one or more statement PDFs. Each is matched to an issuer and extractor automatically; override either before importing."
+      description="Upload statement PDFs or a transaction CSV. PDFs are matched to an issuer and extractor that you can change before importing."
     />
   );
 
@@ -432,6 +433,8 @@ function ImportScreen() {
           </p>
         ) : null}
       </div>
+
+      <CsvImportPanel userId={selectedUserId} />
 
       <SummaryBar items={items} />
 

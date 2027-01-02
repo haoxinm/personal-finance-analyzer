@@ -92,7 +92,7 @@ const FINISHABLE: ReadonlySet<Statement["status"]> = new Set(["pending", "awaiti
 function statementNeedsAttention(statement: Statement): boolean {
   return isUnfinished(statement) || statement.user_id == null || Boolean(statement.error_detail) ||
     attentionFlags(statement).length > 0 ||
-    (!isTransactionCsv(statement) && (statement.pdf_missing || !statement.has_pdf) &&
+    (!isTransactionCsv(statement) && statement.pdf_missing &&
       !statement.attention_dismissed?.includes("pdf_missing")) ||
     ((statement.reconciliation_delta_minor ?? 0) !== 0 &&
       !statement.attention_dismissed?.includes("reconciliation_mismatch"));
