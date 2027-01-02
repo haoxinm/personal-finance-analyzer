@@ -45,11 +45,14 @@ _TIERS: tuple[tuple[re.Pattern[str], ...], ...] = (
     (
         re.compile(rf"\b{_YEAR}\s+form\s+(?:w-?2|1099|1040)\b", re.I),
         re.compile(
-            rf"\bform\s+(?:w-?2|1099(?:-[a-z]{{1,4}})?|1040(?:-[a-z]{{1,2}})?)\s*\(?\s*{_YEAR}\b",
+            rf"\bform\s+(?:w-?2|1099(?:-[a-z]{{1,4}})?|1040(?:\s*-\s*[a-z]{{1,2}})?)\s*\(?\s*{_YEAR}\b",
             re.I,
         ),
         re.compile(rf"\bwage\s+and\s+tax\s+statement\s*[:\-\u2013]?\s*{_YEAR}\b", re.I),
-        re.compile(rf"\bindividual\s+income\s+tax\s+return\s*[:\-\u2013]?\s*{_YEAR}\b", re.I),
+        re.compile(
+            rf"\b(?:individual|nonresident\s+alien)\s+income\s+tax\s+return\s*[:\-\u2013]?\s*{_YEAR}\b",
+            re.I,
+        ),
     ),
 )
 

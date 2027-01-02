@@ -224,6 +224,8 @@ def golden_dict(doc: ParsedTaxDocument) -> dict[str, Any]:
     # Provenance defaults (all deterministic output) are absent in goldens that predate the
     # LLM fallback; a non-default value (``llm``) stays visible.
     for form in result.get("forms", []):
+        if form.get("form_variant") is None:
+            form.pop("form_variant", None)
         if form.get("extraction_method") == "parser":
             form.pop("extraction_method")
         for item in (*form.get("income", []), *form.get("taxes", [])):

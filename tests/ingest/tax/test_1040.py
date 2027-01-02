@@ -129,7 +129,6 @@ def test_detect_fixtures(variant: str) -> None:
     "heading",
     [
         "Form 1040-SR U.S. Tax Return for Seniors 2024",
-        "Form 1040-NR U.S. Nonresident Alien Income Tax Return 2024",
         "Form 1040-X Amended U.S. Individual Income Tax Return 2024",
     ],
 )

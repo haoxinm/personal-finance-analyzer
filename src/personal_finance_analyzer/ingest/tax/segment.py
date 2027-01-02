@@ -47,8 +47,13 @@ _MIN_GAP = 4.0
 _PREAMBLE_PITCH = 14.0
 
 _A1099 = re.compile(r"^(?:20\d{2}\s+)?(?:Form\s*)?1099\s*-\s*([A-Z]{1,4})\b", re.I)
-_RETURN_TITLE = re.compile(r"U\.S\.\s+Individual\s+Income\s+Tax\s+Return\b", re.I)
-_A1040 = re.compile(rf"^(?:Form\s*1040\b(?!\s*[,;])|{_RETURN_TITLE.pattern})", re.I)
+_RETURN_TITLE = re.compile(
+    r"U\.S\.\s+(?:Individual|Nonresident\s+Alien)\s+Income\s+Tax\s+Return\b", re.I
+)
+_A1040 = re.compile(
+    rf"^(?:(?:Form\s*1040|(?:mroF\s+)?1040\s*-\s*NR)\b(?!\s*[,;])|{_RETURN_TITLE.pattern})",
+    re.I,
+)
 _RETURN_TOTAL = re.compile(r"This is your total tax|These are your total payments", re.I)
 W2_SSN_LABEL = re.compile(r"Employee['\u2019]?s\s+social\s+security\s+number", re.I)
 W2_COPY_MARKER = re.compile(r"\bCopy\s+([ABCD12])\b", re.I)

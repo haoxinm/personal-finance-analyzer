@@ -1,4 +1,4 @@
-"""Form 1040 parser (software-generated, one visual row per line), tax years 2022-2025.
+"""Form 1040 and 1040-NR parser (one visual row per line).
 
 Parser id ``tax_1040``; role "return" (D4). Emits income lines from the return itself (wages,
 interest, dividends, capital gain, business and other income), the liability lines (total tax,
@@ -28,15 +28,15 @@ Layout handling
 * ``refund`` is line 35a (refund received), else line 34 less line 36 (applied to next year).
 
 Units and signs: minor units; only capital gains (1040 line 7, Schedule D lines 7 and 15) may be
-negative (D6). 1040-SR, 1040-NR and 1040-X are not supported (`detect` returns 0.0, `parse`
-raises `UnsupportedLayoutError`).
+negative (D6). 1040-NR uses its own line table and no resident federal tax estimate.
+1040-SR and 1040-X are unsupported.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 from personal_finance_analyzer.core.errors import ParserError, UnsupportedLayoutError
@@ -63,8 +63,10 @@ from personal_finance_analyzer.ingest.tax.fields import (
 
 #: Tax years whose line layout has been verified against the IRS form.
 SUPPORTED_1040_YEARS: Final[tuple[int, ...]] = (2022, 2023, 2024, 2025)
+SUPPORTED_1040_NR_YEARS: Final[tuple[int, ...]] = (2021, 2022, 2023, 2024, 2025)
 
 _SOURCE_FORM = "1040"
+_NR_SOURCE_FORM = "1040-NR"
 Scope = Literal["main", "d", "1", "2", "c"]
 
 
@@ -151,6 +153,40 @@ F1040_FIELDS: Final[dict[int, dict[str, FieldSpec]]] = {
 }
 _LATEST_YEAR: Final[int] = max(F1040_FIELDS)
 
+_NR_COMMON: Final[dict[str, FieldSpec]] = {
+    **_COMMON,
+    "other_income": _f(
+        r"(?:Additional|Other) income from Schedule 1(?: \(Form #?1040\))?, line 10", "8"
+    ),
+    "total_income": _f(r"This is your total effectively connected income", "9", line_fallback=True),
+    "taxable_income": _f(
+        r"(?:This is your taxable income|(?:^|\s)15\s+Taxable income\b)", "15", line_fallback=True
+    ),
+    "withheld_8805": _f(r"(?:^|\s)(?:25e|e)\s+Form\(s\) #?8805\b", "25e"),
+    "withheld_8288a": _f(r"(?:^|\s)(?:25f|f)\s+Form\(s\) 8288-A\b", "25f"),
+    "withheld_1042s": _f(r"(?:^|\s)(?:25g|g)\s+Form\(s\) 1042-S\b", "25g"),
+    "owed": _f(r"amount you owe", "37"),
+    "owed_continuation": _f(r"For details on how to pay,[^\n]*?\s+37\b", "37"),
+}
+F1040_NR_FIELDS: Final[dict[int, dict[str, FieldSpec]]] = {
+    2021: {
+        **_NR_COMMON,
+        "wages": _f(r"Wages, salaries, tips, etc\.?\s*Attach Form\(s\) W-2", "1a"),
+        "scholarship": _f(r"Scholarship and fellowship grants\.", "1b"),
+    },
+    2022: {**_NR_COMMON, **_WAGES_2023_PLUS},
+    2023: {**_NR_COMMON, **_WAGES_2023_PLUS},
+    2024: {**_NR_COMMON, **_WAGES_2023_PLUS},
+    2025: {
+        **_NR_COMMON,
+        **_WAGES_2023_PLUS,
+        "capital_gain": _f(r"Capital gain or \(loss\)", "7a"),
+        "agi": _f(r"This is your adjusted gross income", "11a", line_fallback=True),
+        "agi_carryover": _f(r"Amount from line 11a \(adjusted gross income\)", "11b"),
+    },
+}
+_LATEST_NR_YEAR: Final[int] = max(F1040_NR_FIELDS)
+
 
 # --------------------------------------------------------------------------------------------
 # Detection
@@ -158,11 +194,15 @@ _LATEST_YEAR: Final[int] = max(F1040_FIELDS)
 
 _TITLE_RE = re.compile(r"U\.S\. Individual Income Tax Return", re.IGNORECASE)
 _FORM_RE = re.compile(r"\bForm\s+1040\b(?!\s*-)", re.IGNORECASE)
+_NR_TITLE_RE = re.compile(r"U\.S\.\s+Nonresident\s+Alien\s+Income\s+Tax\s+Return\b", re.IGNORECASE)
+_NR_FORM_RE = re.compile(
+    r"^\s*(?:(?:Form|mroF)\s+)?1040\s*-\s*NR\b(?!\s*[,;])", re.IGNORECASE | re.MULTILINE
+)
 _FILING_STATUS_RE = re.compile(r"\bFiling Status\b", re.IGNORECASE)
 _AGI_RE = re.compile(r"adjusted gross income", re.IGNORECASE)
 _UNSUPPORTED_RE = re.compile(
-    r"\bForm\s+1040\s*-\s*(?:SR|NR|X)\b|U\.S\. Tax Return for Seniors"
-    r"|U\.S\. Nonresident Alien Income Tax Return|\bAmended U\.S\. Individual",
+    r"\bForm\s+1040\s*-\s*(?:SR|X)\b|U\.S\. Tax Return for Seniors"
+    r"|\bAmended U\.S\. Individual",
     re.IGNORECASE,
 )
 
@@ -170,6 +210,11 @@ _UNSUPPORTED_RE = re.compile(
 def _detect_score(text: str) -> float:
     if _UNSUPPORTED_RE.search(text):
         return 0.0
+    if _NR_FORM_RE.search(text):
+        if _NR_TITLE_RE.search(text):
+            return 0.95
+        if _AGI_RE.search(text) or re.search(r"This is your total tax", text, re.IGNORECASE):
+            return 0.6
     has_form = _FORM_RE.search(text) is not None
     has_title = _TITLE_RE.search(text) is not None
     has_status = _FILING_STATUS_RE.search(text) is not None
@@ -231,11 +276,12 @@ def _split_row(row: Row) -> list[list[Word]]:
     return [s for s in segments if s]
 
 
-def _prepare_page(page: PageText) -> PageText:
+def _prepare_page(page: PageText, *, nonresident: bool) -> PageText:
     words_out: list[Word] = []
     lines: list[str] = []
     top = 0.0
-    for row in cluster_rows(page.words):
+    # The sidebar on the official 1040-NR can start slightly above the adjacent amount row.
+    for row in cluster_rows(page.words, tol=5.0 if nonresident else None):
         for segment in _split_row(row):
             cleaned: list[Word] = []
             prev: str | None = None
@@ -258,13 +304,13 @@ def _prepare_page(page: PageText) -> PageText:
     )
 
 
-def _prepare(doc: ExtractedDoc) -> ExtractedDoc:
+def _prepare(doc: ExtractedDoc, *, nonresident: bool) -> ExtractedDoc:
     """Normalised copy of `doc` (see module docstring); coordinates are synthetic but x order and
     row membership are preserved."""
     return ExtractedDoc(
         file_sha256=doc.file_sha256,
         page_count=doc.page_count,
-        pages=tuple(_prepare_page(p) for p in doc.pages),
+        pages=tuple(_prepare_page(p, nonresident=nonresident) for p in doc.pages),
         has_text_layer=doc.has_text_layer,
     )
 
@@ -351,7 +397,11 @@ def _row_money(row: Row, hit: LabelHit, line: str) -> ParsedMoney | None:
     """
     words = row.words
     after = [i for i, w in enumerate(words) if w.x0 >= hit.label_x1 - 0.5]
-    refs = [i for i in after if words[i].text == REF_PREFIX + line]
+    refs = [
+        i
+        for i in after
+        if words[i].text == REF_PREFIX + line or (line[-1].isalpha() and words[i].text == line)
+    ]
     if not refs:
         # Margin annotations can precede the left line number, obscuring the row's lead.
         leading_x = next((w.x1 for w in words if w.x1 <= hit.label_x0 and w.text == line), None)
@@ -368,7 +418,11 @@ def _row_money(row: Row, hit: LabelHit, line: str) -> ParsedMoney | None:
                 refs.append(repeat)
     if refs:
         for word in words[refs[-1] + 1 :]:
-            money = parse_money(word.text)
+            text = word.text
+            if text.startswith("#") and _YEAR_LIKE.fullmatch(text[1:]):
+                # A year-shaped token in the amount column is money.
+                text = text[1:]
+            money = parse_money(text)
             if money is not None:
                 return money
         return None
@@ -414,6 +468,10 @@ class _Values:
     def line(self, key: str) -> str:
         return self._table[key].line
 
+    def owed(self) -> int | None:
+        amount = self.amount("owed")
+        return self.amount("owed_continuation") if amount is None else amount
+
 
 # --------------------------------------------------------------------------------------------
 # Filing status
@@ -434,8 +492,14 @@ _STATUS_LABELS: Final[tuple[tuple[str, str], ...]] = (
 _STATUS_REGEXES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
     (key, re.compile(label, re.IGNORECASE)) for key, label in _STATUS_LABELS
 )
+_NR_INDIVIDUAL_STATUSES = frozenset({"single", "mfs", "qss"})
+_NR_STATUS_REGEXES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    *((key, pattern) for key, pattern in _STATUS_REGEXES if key in _NR_INDIVIDUAL_STATUSES),
+    ("estate", re.compile(r"\bEstate\b", re.IGNORECASE)),
+    ("trust", re.compile(r"\bTrust\b", re.IGNORECASE)),
+)
 _STATUS_ROW_START = re.compile(
-    rf"^\s*(?:Filing Status\s+)?(?:{_BOX.pattern}|{_BARE_X.pattern}|"
+    rf"^\s*(?:(?:Filing(?: Status)?|Status)\s+)?(?:{_BOX.pattern}|{_BARE_X.pattern}|"
     + "|".join(label for _, label in _STATUS_LABELS)
     + ")",
     re.IGNORECASE,
@@ -447,7 +511,7 @@ def _is_marked(match: re.Match[str]) -> bool:
     return bool(groups[0] or groups[1] or (groups[2] and groups[2] != "☐"))
 
 
-def _row_statuses(line: str) -> list[str]:
+def _row_statuses(line: str, *, nonresident: bool) -> list[str]:
     """Statuses marked on one text row; several statuses may share the row (IRS layout:
     ``Filing Status [ ] Single [X] Married filing jointly [ ] Married filing separately``).
 
@@ -456,7 +520,7 @@ def _row_statuses(line: str) -> list[str]:
     if _STATUS_ROW_START.match(line) is None:
         return []
     spans: list[tuple[int, int, str]] = []
-    for key, pattern in _STATUS_REGEXES:
+    for key, pattern in _NR_STATUS_REGEXES if nonresident else _STATUS_REGEXES:
         match = pattern.search(line)
         if match is not None:
             spans.append((match.start(), match.end(), key))
@@ -464,7 +528,12 @@ def _row_statuses(line: str) -> list[str]:
     if not spans:
         return []
     boxes = [(m.start(), m.end(), _is_marked(m)) for m in _BOX.finditer(line)]
-    boxes += [(m.start(), m.end(), True) for m in _BARE_X.finditer(line)]
+    bare = (
+        []
+        if nonresident and boxes
+        else [(m.start(), m.end(), True) for m in _BARE_X.finditer(line)]
+    )
+    boxes += bare
     boxes.sort()
 
     def box_before(start: int) -> tuple[int, int, bool] | None:
@@ -474,7 +543,7 @@ def _row_statuses(line: str) -> list[str]:
         return None
 
     found: list[str] = []
-    if box_before(spans[0][0]) is not None:  # the first label has a box in front: box-first row
+    if box_before(spans[0][0]) is not None or (nonresident and bare):
         for start, _, key in spans:
             box = box_before(start)
             if box is not None and box[2]:
@@ -487,17 +556,19 @@ def _row_statuses(line: str) -> list[str]:
     return found
 
 
-def _filing_status(doc: ExtractedDoc, pages: Sequence[int]) -> tuple[str | None, str | None]:
+def _filing_status(
+    doc: ExtractedDoc, pages: Sequence[int], *, nonresident: bool
+) -> tuple[str | None, str | None]:
     """(status, problem) where problem is "none" or "multiple" when status is `None`."""
     found: list[str] = []
     for page in doc.pages:
         if page.page_number not in pages:
             continue
         for line in page.text.splitlines():
-            for key in _row_statuses(line):
+            for key in _row_statuses(line, nonresident=nonresident):
                 if key not in found:
                     found.append(key)
-    if len(found) == 1:
+    if len(found) == 1 and (not nonresident or found[0] in _NR_INDIVIDUAL_STATUSES):
         return found[0], None
     return None, "multiple" if found else "none"
 
@@ -564,40 +635,41 @@ def _refund_received(v: _Values) -> tuple[int | None, str]:
 
 
 class F1040Parser:
-    """`TaxFormParser` for software-generated Form 1040 (tax years 2022-2025)."""
+    """`TaxFormParser` for Form 1040 and Form 1040-NR."""
 
     id = "tax_1040"
-    version = "2"
+    version = "3"
     form_types: tuple[FormType, ...] = ("1040",)
 
     def detect(self, doc: ExtractedDoc) -> float:
-        """0.95 for "Form 1040" + "U.S. Individual Income Tax Return" + "Filing Status"; lower
-        for partial matches; 0.0 for 1040-SR/NR/X and anything else. Never raises."""
+        """Score resident and nonresident return headings. Never raises."""
         try:
             return _detect_score(doc.full_text)
         except (ValueError, TypeError):  # pragma: no cover - defensive, text is plain str
             return 0.0
 
     def parse(self, doc: ExtractedDoc, *, tax_year: int | None = None) -> ParsedTaxDocument:
-        """Parse a 1040 (plus attached Schedules D, 1, 2, C) into one `ParsedTaxForm`.
+        """Parse a 1040 or 1040-NR and its Schedules D, 1, 2, C into one `ParsedTaxForm`.
 
         Raises:
-            UnsupportedLayoutError: 1040-SR / 1040-NR / 1040-X.
+            UnsupportedLayoutError: 1040-SR / 1040-X.
             ParserError: tax year undeterminable or no key income or tax line could be read. Messages are generic (no document text).
         """
         if _UNSUPPORTED_RE.search(doc.full_text):
             raise UnsupportedLayoutError(
-                "This variant of Form 1040 (1040-SR, 1040-NR or an amended return) is not supported."
+                "This variant of Form 1040 (1040-SR or an amended return) is not supported."
             )
         year = require_year(doc, tax_year)
+        nonresident = _NR_FORM_RE.search(doc.full_text) is not None
+        fields, latest = (
+            (F1040_NR_FIELDS, _LATEST_NR_YEAR) if nonresident else (F1040_FIELDS, _LATEST_YEAR)
+        )
         warnings: list[str] = []
-        if year in F1040_FIELDS:
-            table = F1040_FIELDS[year]
-        else:
-            table = F1040_FIELDS[_LATEST_YEAR]
+        table = fields.get(year, fields[latest])
+        if year not in fields:
             warnings.append(f"form layout for tax year {year} not verified")
 
-        prepared = _prepare(doc)
+        prepared = _prepare(doc, nonresident=nonresident)
         pages = _classify_pages(prepared)
         if not pages.main:
             raise ParserError("The Form 1040 pages could not be located in this file.")
@@ -605,32 +677,39 @@ class F1040Parser:
 
         total_income = values.amount("total_income")
         agi = values.amount("agi")
+        if agi is None:
+            agi = values.amount("agi_carryover")
         total_tax = values.amount("total_tax")
         taxable_income = values.amount("taxable_income")
         if all(v is None for v in (total_income, agi, taxable_income, total_tax)):
             raise ParserError("The key lines of this Form 1040 could not be read.")
         income_tax = values.amount("tax")
 
-        status, problem = _filing_status(prepared, pages.main)
+        status, problem = _filing_status(prepared, pages.main, nonresident=nonresident)
 
         income_items = self._income_items(values, warnings, total_income)
-        tax_items = self._tax_items(values, total_tax)
-
-        est_items = self._estimate(
-            values,
-            year=year,
-            status=status,
-            problem=problem,
-            taxable_income=taxable_income,
-            income_tax=income_tax,
-            warnings=warnings,
-        )
-        tax_items.extend(est_items)
+        tax_items = self._tax_items(values, total_tax, nonresident=nonresident)
+        if nonresident:
+            income_items = [replace(item, source_form=_NR_SOURCE_FORM) for item in income_items]
+            tax_items = [replace(item, source_form=_NR_SOURCE_FORM) for item in tax_items]
+        else:
+            tax_items.extend(
+                self._estimate(
+                    values,
+                    year=year,
+                    status=status,
+                    problem=problem,
+                    taxable_income=taxable_income,
+                    income_tax=income_tax,
+                    warnings=warnings,
+                )
+            )
 
         self._consistency(values, warnings)
 
         form = ParsedTaxForm(
             form_type="1040",
+            form_variant=_NR_SOURCE_FORM if nonresident else None,
             tax_year=year,
             payer_name=None,
             payer_tin_last4=None,
@@ -685,6 +764,8 @@ class F1040Parser:
             )
         )
         items.extend(self._capital_gain_items(v, warnings))
+        scholarships = v.amount("scholarship")
+        items.append(_income("other", scholarships, "line 1b", "Scholarship and fellowship grants"))
 
         business = v.signed("s1_business")
         if business is None:
@@ -714,6 +795,7 @@ class F1040Parser:
                 x
                 for x in (
                     wages,
+                    scholarships,
                     v.amount("taxable_interest"),
                     v.amount("ordinary_dividends"),
                     v.amount("ira_taxable"),
@@ -754,24 +836,34 @@ class F1040Parser:
                 "Schedule D lines were not read; the capital gain is shown as long-term"
             )
         return [
-            _income("long_term_capital_gain", line7, "line 7", "Capital gain or loss"),
+            _income(
+                "long_term_capital_gain",
+                line7,
+                f"line {v.line('capital_gain')}",
+                "Capital gain or loss",
+            ),
         ]
 
     # ----- taxes ----------------------------------------------------------------------------
 
-    def _tax_items(self, v: _Values, total_tax: int | None) -> list[ParsedTaxItem]:
+    def _tax_items(
+        self, v: _Values, total_tax: int | None, *, nonresident: bool
+    ) -> list[ParsedTaxItem]:
         withheld = v.amount("withheld_total")
         if withheld is None:
             parts = [v.amount(k) for k in ("withheld_w2", "withheld_1099", "withheld_other")]
             if any(p is not None for p in parts):
                 withheld = sum(p or 0 for p in parts)
+        extra = [v.amount(k) for k in ("withheld_8805", "withheld_8288a", "withheld_1042s")]
+        if any(p is not None for p in extra):
+            withheld = (withheld or 0) + sum(p or 0 for p in extra)
         refund, refund_box = _refund_received(v)
         candidates = (
             _tax("total_federal_tax", total_tax, "line 24", "Total tax", keep_zero=True),
             _tax(
                 "federal_income_tax_withheld",
                 withheld,
-                "line 25d",
+                "lines 25d-25g" if nonresident else "line 25d",
                 "Federal income tax withheld",
                 keep_zero=True,
             ),
@@ -789,7 +881,7 @@ class F1040Parser:
                 keep_zero=True,
             ),
             _tax("refund", refund, refund_box, "Refund received", keep_zero=True),
-            _tax("amount_owed", v.amount("owed"), "line 37", "Amount you owe", keep_zero=True),
+            _tax("amount_owed", v.owed(), "line 37", "Amount you owe", keep_zero=True),
             _tax(
                 "net_investment_income_tax",
                 v.amount("s2_niit"),
@@ -893,7 +985,7 @@ class F1040Parser:
         applied = v.amount("applied")
         if overpaid is None and (refunded is not None or applied is not None):
             overpaid = (refunded or 0) + (applied or 0)  # line 34 unreadable: rebuild it
-        owed = v.amount("owed")
+        owed = v.owed()
         if (overpaid or 0) > 0 and (owed or 0) > 0:
             warnings.append("both a refund and an amount owed are printed")
         if (
