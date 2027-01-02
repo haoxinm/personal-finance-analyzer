@@ -328,7 +328,38 @@ describe("TransactionsScreen", () => {
     const bulkCalls = callsTo(fetchMock, "POST", "/api/transactions/bulk-update");
     expect(bulkCalls).toHaveLength(1);
     const body = (await bulkCalls[0]!.clone().json()) as Record<string, unknown>;
-    expect(body).toMatchObject({ transaction_ids: [1], category_key: "groceries" });
+    expect(body).toEqual({ transaction_ids: [1], category_key: "groceries", subcategory_key: "supermarket" });
+  });
+
+  it("bulk-applies a kind without an explicit category change", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await mountWithFetch((request) => {
+      if (request.url.includes("/api/taxonomy")) return jsonResponse(CATEGORIES);
+      if (request.method === "GET" && request.url.includes("/api/transactions")) {
+        return jsonResponse({ items: TRANSACTIONS, total: 2 });
+      }
+      if (request.method === "POST" && request.url.includes("/api/transactions/bulk-update")) {
+        return jsonResponse({ updated: 2 });
+      }
+      throw new Error(`unexpected fetch: ${request.method} ${request.url}`);
+    });
+
+    await screen.findByText("Corner Store");
+    await user.click(screen.getByRole("checkbox", { name: "Select transaction 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select transaction 2" }));
+    const bulkKind = screen.getByLabelText("Bulk kind");
+    const apply = screen.getByRole("button", { name: "Apply to 2" });
+    expect(bulkKind).toHaveValue("");
+    expect(apply).toBeDisabled();
+    await user.selectOptions(bulkKind, "transfer");
+    await user.click(apply);
+
+    await screen.findByText("Updated 2 transactions");
+    const bulkCalls = callsTo(fetchMock, "POST", "/api/transactions/bulk-update");
+    expect(bulkCalls).toHaveLength(1);
+    expect(await bulkCalls[0]!.clone().json()).toEqual({ transaction_ids: [1, 2], kind: "transfer" });
+    await user.click(screen.getByRole("checkbox", { name: "Select transaction 1" }));
+    expect(screen.getByLabelText("Bulk kind")).toHaveValue("");
   });
 
   it("scopes the grid to the user chosen in the switcher", async () => {
@@ -388,18 +419,24 @@ describe("TransactionsScreen", () => {
 
     await user.selectOptions(screen.getByLabelText("Bulk category"), "groceries");
     await user.selectOptions(screen.getByLabelText("Bulk subcategory"), "supermarket");
+    await user.selectOptions(screen.getByLabelText("Bulk kind"), "fee");
     await user.click(screen.getByRole("button", { name: "Apply to 1234" }));
 
     // Applying to everything matching asks first, with the count, and sends nothing yet.
     const confirm = await screen.findByRole("alertdialog", { name: "Confirm bulk update" });
     expect(confirm).toHaveTextContent("all 1,234 matching transactions");
+    expect(confirm).toHaveTextContent("category to Groceries / Supermarket and kind to fee");
     expect(callsTo(fetchMock, "POST", "/api/transactions/bulk-update")).toHaveLength(0);
 
     await user.click(within(confirm).getByRole("button", { name: "Yes, apply to 1,234" }));
     await waitFor(() => expect(screen.getByText("Updated 1234 transactions")).toBeInTheDocument());
     const bulkCalls = callsTo(fetchMock, "POST", "/api/transactions/bulk-update");
-    const body = (await bulkCalls[0]!.clone().json()) as { transaction_ids: number[] };
-    expect(body.transaction_ids).toHaveLength(1234);
+    expect(await bulkCalls[0]!.clone().json()).toEqual({
+      transaction_ids: allIds,
+      category_key: "groceries",
+      subcategory_key: "supermarket",
+      kind: "fee",
+    });
   });
 
   it("drops the selection, including select-all-matching, when a filter changes", async () => {

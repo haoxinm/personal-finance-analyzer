@@ -132,23 +132,61 @@ describe("ReviewScreen", () => {
     await waitFor(async () => {
       const body = await lastAcceptBody(fetchMock);
       expect(body).toMatchObject({ category_key: "dining", subcategory_key: "dining", create_rule: false });
+      expect(body).not.toHaveProperty("kind");
     });
     await waitFor(() => expect(screen.getByText("1 need review")).toBeInTheDocument());
     expect(screen.getByText("Grocery Store")).toBeInTheDocument();
   });
 
-  it("r accepts and creates a rule (create_rule: true)", async () => {
+  it("changes the current row's kind with Enter and restores it with Undo", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = await renderScreen({
+      transactions: [
+        makeTransaction({ id: 1, merchant_key: "market", kind: "purchase" }),
+        makeTransaction({ id: 2, merchant_key: "market", kind: "fee" }),
+      ],
+      categories: CATEGORIES,
+    });
+
+    const kind = await screen.findByRole("combobox", { name: "Kind" });
+    expect(kind).toHaveValue("purchase");
+    await user.selectOptions(kind, "transfer");
+    fireEvent.keyDown(document, { key: "j" });
+    expect(kind).toHaveValue("fee");
+    fireEvent.keyDown(document, { key: "k" });
+    expect(kind).toHaveValue("transfer");
+    fireEvent.keyDown(document, { key: "1" });
+    fireEvent.keyDown(document, { key: "Enter" });
+
+    await waitFor(async () => {
+      expect(await lastAcceptBody(fetchMock)).toMatchObject({
+        transaction_id: 1,
+        category_key: "dining",
+        subcategory_key: "dining",
+        kind: "transfer",
+        similar_ids: [2],
+      });
+    });
+    await screen.findByText("Nothing needs review");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("combobox", { name: "Kind" })).toHaveValue("purchase");
+    fireEvent.keyDown(document, { key: "j" });
+    expect(screen.getByRole("combobox", { name: "Kind" })).toHaveValue("fee");
+  });
+
+  it("r accepts and creates a rule with the selected kind", async () => {
     const { fetchMock } = await renderScreen({
       transactions: [makeTransaction({ id: 1, category_key: "groceries", subcategory_key: "groceries" })],
       categories: CATEGORIES,
     });
     await waitFor(() => expect(screen.getByText("1 need review")).toBeInTheDocument());
 
+    fireEvent.change(screen.getByRole("combobox", { name: "Kind" }), { target: { value: "refund" } });
     fireEvent.keyDown(document, { key: "r" });
 
     await waitFor(async () => {
       const body = await lastAcceptBody(fetchMock);
-      expect(body.create_rule).toBe(true);
+      expect(body).toMatchObject({ create_rule: true, kind: "refund" });
     });
     await waitFor(() => expect(screen.getByText("Nothing needs review")).toBeInTheDocument());
   });
@@ -355,7 +393,7 @@ describe("ReviewScreen", () => {
     });
     await waitFor(() => expect(screen.getByText("3 need review")).toBeInTheDocument());
     expect(
-      screen.getByLabelText("Also apply to 1 other pending transaction from this merchant"),
+      screen.getByLabelText("Also apply the category to 1 other pending transaction from this merchant"),
     ).toBeChecked();
 
     fireEvent.keyDown(document, { key: "Enter" });
@@ -373,7 +411,7 @@ describe("ReviewScreen", () => {
       ],
       categories: CATEGORIES,
     });
-    const checkbox = await screen.findByLabelText("Also apply to 1 other pending transaction from this merchant");
+    const checkbox = await screen.findByLabelText("Also apply the category to 1 other pending transaction from this merchant");
     fireEvent.click(checkbox);
     fireEvent.keyDown(document, { key: "Enter" });
 
