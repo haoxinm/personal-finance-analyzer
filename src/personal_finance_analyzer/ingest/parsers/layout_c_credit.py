@@ -54,7 +54,6 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
-    CENT_AMOUNT_PATTERN,
     Band,
     Row,
     assign_to_bands,
@@ -66,7 +65,7 @@ from personal_finance_analyzer.ingest.layout import (
     parse_money,
 )
 from personal_finance_analyzer.ingest.table_engine import (
-    TableHeader,
+    PREFIXED_FX_LINE_RE,
     build_statement,
     is_activity_end,
     scan_document,
@@ -84,13 +83,6 @@ _MERCHANT_CATEGORY_RE = re.compile(r"MERCHANT\s*CATEGORY", re.I)
 #: Generous width for the rightmost (amount) band — there is no following column to bound it,
 #: and no printed amount comes close to this many points wide.
 _AMOUNT_BAND_WIDTH = 300.0
-
-#: A continuation line carrying a foreign-currency amount for the row above it, e.g.
-#: ``"FX 125.00 EUR RATE 1.0870"`` (the rate suffix is optional).
-_FX_RE = re.compile(
-    rf"^FX\s+(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
-    r"(?:\s+RATE\s+(?P<rate>\d+(?:\.\d+)?))?$"
-)
 
 #: Section header second-cell text containing any of these words is the payments/credits
 #: section (inflow to the user; ambiguous between `payment` and `refund` on its own — A29).
@@ -171,17 +163,6 @@ def _kind_hint_for_section(section_label: str) -> KindHint:
     return "purchase"
 
 
-def _is_section_header(header: TableHeader) -> bool:
-    return (
-        header.roles
-        in {
-            ("trans_date", "description", "amount"),
-            ("trans_date", "description", "category", "amount"),
-        }
-        and header.section_label() is not None
-    )
-
-
 class LayoutCCreditParser:
     """`StatementParser` for Layout C (§2c "Layout C" — repeating column headers as section
     delimiters)."""
@@ -206,7 +187,8 @@ class LayoutCCreditParser:
             return 0.9
         try:
             if any(
-                _is_section_header(h) and "category" in h.roles for h in scan_document(doc).headers
+                h.is_sectioned_credit_header() and "category" in h.roles
+                for h in scan_document(doc).headers
             ):
                 return 0.9
         except ParserError:
@@ -224,7 +206,7 @@ class LayoutCCreditParser:
         if _MERCHANT_CATEGORY_RE.search(doc.full_text) is not None:
             scan = scan_document(doc)
             if any(
-                _is_section_header(h)
+                h.is_sectioned_credit_header()
                 and (
                     h.stack_height > 1
                     or any(
@@ -386,7 +368,7 @@ class LayoutCCreditParser:
                 )
                 continue
 
-            fx_match = _FX_RE.match(fragment)
+            fx_match = PREFIXED_FX_LINE_RE.match(fragment)
             previous = transactions[last_index_in_section]
             if fx_match is not None:
                 fx_amount = Decimal(fx_match.group("amount").replace(",", ""))

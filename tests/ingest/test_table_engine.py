@@ -120,6 +120,42 @@ def test_unsigned_amount_in_a_credit_section_is_a_credit(tmp_path: Path) -> None
     assert any("sign inferred" in w for w in parsed.warnings)
 
 
+@pytest.mark.parametrize(
+    ("continuation", "foreign_amount"),
+    [
+        ("12.50 EUR X 1.1000", (1250, "EUR", 1.1)),
+        ("12.50 EUR x .9", (1250, "EUR", 0.9)),
+        ("12.50 EUR @ 1.1000", (1250, "EUR", 1.1)),
+        ("12.50 EUR", (1250, "EUR", None)),
+        ("FX 12.50 EUR RATE 1.1000", (1250, "EUR", 1.1)),
+        ("FX 12.50 EUR", (1250, "EUR", None)),
+        ("FX 12.50 EUR RATE 1.1000 ADJUSTMENT", None),
+        ("FX 12.50 EUR X 1.1000", None),
+        ("12.50 EUR X 1.2.3", None),
+    ],
+)
+def test_foreign_currency_continuations(
+    tmp_path: Path, continuation: str, foreign_amount: tuple[int, str, float | None] | None
+) -> None:
+    widths = [12, 46, 12]
+    lines = [
+        "Statement Period: 03/01/2026 through 03/31/2026",
+        fmt(["Date", "Description", "Amount"], widths, "llr"),
+        fmt(["03/04", "SAMPLE SHOP", "13.75"], widths, "llr"),
+        fmt(["", continuation, ""], widths, "llr"),
+    ]
+    pdf = tmp_path / "fx.pdf"
+    render_lines_pdf(pdf, [lines], font_size=8, line_height=11)
+    doc = _extract(pdf)
+    parsed = build_statement(doc, scan_document(doc), parser_id="generic_table")
+    (transaction,) = parsed.transactions
+    expected_description = "SAMPLE SHOP" if foreign_amount else f"SAMPLE SHOP {continuation}"
+    assert transaction.description == expected_description
+    assert (transaction.fx_amount_minor, transaction.fx_currency, transaction.fx_rate) == (
+        foreign_amount or (None, None, None)
+    )
+
+
 @pytest.mark.parametrize("layout_id", list(_LAYOUTS))
 def test_generic_parser_reads_every_seed_shape(layout_id: str) -> None:
     doc = _doc(layout_id, "normal")

@@ -93,7 +93,11 @@ _DAY_WORD_RE = re.compile(r"^\d{1,2},?$")
 _YEAR_WORD_RE = re.compile(r"^(?:19|20)\d{2}$")
 _FX_LINE_RE = re.compile(
     rf"^(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
-    r"(?:\s*[Xx@]\s*(?P<rate>[\d.]+))?\s*$"
+    r"(?:\s*[Xx@]\s*(?P<rate>\d+(?:\.\d*)?|\.\d+))?\s*$"
+)
+PREFIXED_FX_LINE_RE = re.compile(
+    rf"^FX\s+(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
+    r"(?:\s+RATE\s+(?P<rate>\d+(?:\.\d+)?))?$"
 )
 
 # OCR repair patterns: (left, right) word pairs that are really one token.
@@ -287,6 +291,16 @@ class TableHeader:
                 if kind is not None:
                     return column.label, kind
         return None
+
+    def is_sectioned_credit_header(self) -> bool:
+        return (
+            self.roles
+            in {
+                ("trans_date", "description", "amount"),
+                ("trans_date", "description", "category", "amount"),
+            }
+            and self.section_label() is not None
+        )
 
 
 def _fragments(row: Row, *, tight: bool = False) -> list[tuple[str, float, float]]:
@@ -562,6 +576,7 @@ def _money_value(text: str) -> tuple[int, bool] | None:
 
 
 _SIDEBAR_GAP_FACTOR = 3.0
+_MONEY_COLUMN_TOLERANCE = 60.0
 
 
 def _drop_category_sidebar(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
@@ -590,12 +605,25 @@ def _table_words(rows: Sequence[Row], header: TableHeader) -> tuple[Word, ...]:
         return _drop_category_sidebar(rows, header)
     edge = header.x_max
     cut = edge + 12.0
-    if header.columns[-1].role in _MONEY_ROLES:
+    last = header.columns[-1]
+    if last.role in _MONEY_ROLES:
+        # A left-aligned section header can leave its amounts well to the right of the label.
+        sectioned_credit = header.is_sectioned_credit_header()
         return tuple(
             w
             for row in rows
             for w in row.words
-            if w.x0 <= edge or (w.x0 <= cut and is_money_token(w.text))
+            if w.x0 <= edge
+            or (
+                is_money_token(w.text)
+                and (
+                    w.x0 <= cut
+                    or (
+                        sectioned_credit
+                        and _nearest_money_col(w, (last,))[1] <= _MONEY_COLUMN_TOLERANCE
+                    )
+                )
+            )
         )
     return tuple(w for row in rows for w in row.words if w.x0 <= cut)
 
@@ -762,7 +790,7 @@ def _handle_row(row: Row, state: _PageState, scan: TableScan, *, after_data: boo
         and row.top - state.prev_bottom <= (row.bottom - row.top) + 1.0
         and row.words[0].x0 > first_x + 4.0
     ):
-        fx = _FX_LINE_RE.match(text)
+        fx = _FX_LINE_RE.match(text) or PREFIXED_FX_LINE_RE.match(text)
         if fx is not None:
             money = _money_value(fx.group("amount"))
             if money is not None:
@@ -806,7 +834,7 @@ def _read_data_row(
         idx = max((i for i, c in enumerate(cols) if word.x0 >= c.x0 - 3.0), default=0)
         if cols[idx].role != "category" and is_money_token(word.text):
             col, dist = _nearest_money_col(word, money_cols)
-            if dist <= 60.0 and col.role is not None:
+            if dist <= _MONEY_COLUMN_TOLERANCE and col.role is not None:
                 value = _money_value(word.text)
                 if value is not None:
                     amounts[col.role] = value
@@ -837,12 +865,14 @@ def _read_data_row(
         for p in parts
     )
     kind = state.section_kind
+    # Sectioned credit headers identify a layout whose amounts already carry their signs.
     if (
         kind == SECTION_CREDIT
         and amount_minor > 0
         and not (scan.has_debit_credit)
         and "amount" in amounts
         and not amounts["amount"][1]
+        and not header.is_sectioned_credit_header()
     ):
         amount_minor = -amount_minor
         note = "sign inferred from a payments/credits section: printed amount was unsigned"
