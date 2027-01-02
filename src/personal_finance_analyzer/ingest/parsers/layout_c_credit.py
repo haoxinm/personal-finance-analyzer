@@ -54,7 +54,6 @@ from personal_finance_analyzer.core.types import (
     RawTransaction,
 )
 from personal_finance_analyzer.ingest.layout import (
-    CENT_AMOUNT_PATTERN,
     Band,
     Row,
     assign_to_bands,
@@ -65,7 +64,12 @@ from personal_finance_analyzer.ingest.layout import (
     parse_date,
     parse_money,
 )
-from personal_finance_analyzer.ingest.table_engine import is_activity_end
+from personal_finance_analyzer.ingest.table_engine import (
+    PREFIXED_FX_LINE_RE,
+    build_statement,
+    is_activity_end,
+    scan_document,
+)
 
 _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
 
@@ -74,17 +78,11 @@ _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%m/%d")
 _TRANS_DATE_WORDS = ("TRANS", "DATE")
 _AMOUNT_WORD = "AMOUNT"
 _MERCHANT_CATEGORY_WORDS = ("MERCHANT", "CATEGORY")
+_MERCHANT_CATEGORY_RE = re.compile(r"MERCHANT\s*CATEGORY", re.I)
 
 #: Generous width for the rightmost (amount) band — there is no following column to bound it,
 #: and no printed amount comes close to this many points wide.
 _AMOUNT_BAND_WIDTH = 300.0
-
-#: A continuation line carrying a foreign-currency amount for the row above it, e.g.
-#: ``"FX 125.00 EUR RATE 1.0870"`` (the rate suffix is optional).
-_FX_RE = re.compile(
-    rf"^FX\s+(?P<amount>{CENT_AMOUNT_PATTERN})\s+(?P<currency>[A-Z]{{3}})"
-    r"(?:\s+RATE\s+(?P<rate>\d+(?:\.\d+)?))?$"
-)
 
 #: Section header second-cell text containing any of these words is the payments/credits
 #: section (inflow to the user; ambiguous between `payment` and `refund` on its own — A29).
@@ -170,7 +168,7 @@ class LayoutCCreditParser:
     delimiters)."""
 
     id = "layout_c_credit"
-    version = "1.1.0"
+    version = "1.2.0"
     account_type = "credit"
 
     def detect(self, doc: ExtractedDoc) -> float:
@@ -183,9 +181,18 @@ class LayoutCCreditParser:
         """
         text = doc.full_text.upper()
         has_trans_date = re.search(r"TRANS\.?\s*DATE", text) is not None
-        has_purchases_and_category = "PURCHASES" in text and "MERCHANT CATEGORY" in text
-        if has_trans_date and has_purchases_and_category:
+        if "PURCHASES" not in text or _MERCHANT_CATEGORY_RE.search(text) is None:
+            return 0.0
+        if has_trans_date and "MERCHANT CATEGORY" in text:
             return 0.9
+        try:
+            if any(
+                h.is_sectioned_credit_header() and "category" in h.roles
+                for h in scan_document(doc).headers
+            ):
+                return 0.9
+        except ParserError:
+            return 0.0
         return 0.0
 
     def parse(self, doc: ExtractedDoc) -> ParsedStatement:
@@ -196,6 +203,24 @@ class LayoutCCreditParser:
                 in this layout carry no year, so the period is mandatory).
             UnsupportedLayoutError: no Layout C column-header row was found at all.
         """
+        if _MERCHANT_CATEGORY_RE.search(doc.full_text) is not None:
+            scan = scan_document(doc)
+            if any(
+                h.is_sectioned_credit_header()
+                and (
+                    h.stack_height > 1
+                    or any(
+                        c.label.upper() in {"MERCHANTCATEGORY", "PAYMENTSANDCREDITS"}
+                        for c in h.columns
+                    )
+                )
+                for h in scan.headers
+            ):
+                parsed = build_statement(doc, scan, parser_id=self.id)
+                if parsed.account_hint.mask is None and (mask := _extract_mask(doc)) is not None:
+                    parsed = replace(parsed, account_hint=replace(parsed.account_hint, mask=mask))
+                return parsed
+
         summary = extract_period_and_balances(doc)
         if summary.period_start is None or summary.period_end is None:
             raise ParserError(
@@ -343,7 +368,7 @@ class LayoutCCreditParser:
                 )
                 continue
 
-            fx_match = _FX_RE.match(fragment)
+            fx_match = PREFIXED_FX_LINE_RE.match(fragment)
             previous = transactions[last_index_in_section]
             if fx_match is not None:
                 fx_amount = Decimal(fx_match.group("amount").replace(",", ""))

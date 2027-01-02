@@ -14,10 +14,11 @@ describe("FileDropZone", () => {
     render(<FileDropZone onFiles={onFiles} />);
 
     const pdf = new File(["%PDF-1.4"], "statement.pdf", { type: "application/pdf" });
+    const csv = new File(["Date,Amount"], "transactions.csv", { type: "text/csv" });
     const txt = new File(["hello"], "notes.txt", { type: "text/plain" });
 
     fireEvent.drop(screen.getByRole("button"), {
-      dataTransfer: { files: makeFileList([pdf, txt]) },
+      dataTransfer: { files: makeFileList([pdf, csv, txt]) },
     });
 
     expect(onFiles).toHaveBeenCalledTimes(1);
@@ -29,6 +30,7 @@ describe("FileDropZone", () => {
     render(<FileDropZone onFiles={onFiles} disabled />);
 
     const pdf = new File(["%PDF-1.4"], "statement.pdf", { type: "application/pdf" });
+    expect(fireEvent.dragOver(screen.getByRole("button"))).toBe(false);
     fireEvent.drop(screen.getByRole("button"), {
       dataTransfer: { files: makeFileList([pdf]) },
     });

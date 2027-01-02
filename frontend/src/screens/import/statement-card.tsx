@@ -14,6 +14,7 @@ import type { ImportItem } from "./types";
 
 export interface StatementCardProps {
   item: ImportItem;
+  hidden?: boolean;
   onJobEvent: (clientId: string, event: JobEvent) => void;
   onRememberChange: (remember: boolean) => void;
   onConfirm: () => void;
@@ -82,6 +83,7 @@ function parsedOutcomeText(item: ImportItem): string {
  * the four failure shapes the plan names) once the extract job finishes. */
 export function StatementCard({
   item,
+  hidden,
   onJobEvent,
   onRememberChange,
   rememberInfo,
@@ -111,7 +113,7 @@ export function StatementCard({
   const reconciliationDelta = item.statement?.reconciliation_delta_minor ?? null;
 
   return (
-    <Card>
+    <Card hidden={hidden}>
       <CardContent className="flex flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

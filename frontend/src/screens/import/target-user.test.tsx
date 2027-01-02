@@ -61,7 +61,7 @@ describe("Import upload target", () => {
     const { uploads } = await renderImport("/spending/import?user=2");
     expect(await screen.findByTestId("import-target")).toHaveTextContent("Importing for Sam");
     expect(screen.queryByLabelText("Importing for")).not.toBeInTheDocument();
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), pdf());
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), pdf());
     await waitFor(() => expect(uploads).toEqual(["2"]));
   });
 
@@ -70,17 +70,17 @@ describe("Import upload target", () => {
     const picker = await screen.findByLabelText("Importing for");
     expect(picker).toHaveValue("");
     expect(screen.queryByTestId("import-target")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Choose statement PDFs")).toBeDisabled();
+    expect(screen.getByLabelText("Choose statement PDFs or transaction CSVs")).toBeDisabled();
 
     await userEvent.selectOptions(picker, "Sam");
-    expect(screen.getByLabelText("Choose statement PDFs")).toBeEnabled();
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), pdf());
+    expect(screen.getByLabelText("Choose statement PDFs or transaction CSVs")).toBeEnabled();
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), pdf());
     await waitFor(() => expect(uploads).toEqual(["2"]));
   });
 
   it("ignores a stale legacy sticky Import user and starts at 'Choose a user…'", async () => {
     await renderImport("/spending/import?user=all", 1);
     expect(await screen.findByLabelText("Importing for")).toHaveValue("");
-    expect(screen.getByLabelText("Choose statement PDFs")).toBeDisabled();
+    expect(screen.getByLabelText("Choose statement PDFs or transaction CSVs")).toBeDisabled();
   });
 });

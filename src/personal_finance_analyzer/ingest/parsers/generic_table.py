@@ -104,7 +104,7 @@ class GenericTableParser:
     `personal_finance_analyzer.core.types.StatementParser` protocol."""
 
     id = "generic_table"
-    version = "1.1.0"
+    version = "1.2.0"
     #: Nominal default. The *actual* account type of a parsed statement is carried by
     #: `ParsedStatement.account_hint.account_type`, inferred per document (D11): this parser
     #: handles both card-style and bank-style statements, unlike a real layout parser which is

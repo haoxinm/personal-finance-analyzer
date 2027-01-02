@@ -52,7 +52,7 @@ export function HistoryEditor({ userId, history }: HistoryEditorProps) {
             description="Add balances on the Overview tab or tax forms under Income & tax, or enter a past year's net worth below."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Net worth, income, tax and spending by year</caption>
               <thead>

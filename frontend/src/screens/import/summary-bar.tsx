@@ -8,7 +8,7 @@ export interface SummaryBarProps {
   items: ImportItem[];
 }
 
-/** The "3 statements imported · 412 new transactions · 38 need review" line the plan asks for,
+/** The "3 PDFs imported · 412 new transactions · 38 need review" line for the PDF import queue,
  * plus "· 12 already present" (rows an overlapping statement had provided) and "· 1 already
  * imported" (a file dropped twice), and the next-step buttons. Renders nothing until at least one
  * statement has finished importing. The needs-review clause is shown only once at least one
@@ -31,12 +31,12 @@ export function SummaryBar({ items }: SummaryBarProps) {
   const parts: string[] = [];
   if (parsed.length > 0) {
     parts.push(
-      `${parsed.length} statement${parsed.length === 1 ? "" : "s"} imported`,
+      `${parsed.length} PDF${parsed.length === 1 ? "" : "s"} imported`,
       `${newTransactions} new transaction${newTransactions === 1 ? "" : "s"}`,
     );
     if (alreadyPresent > 0) parts.push(`${alreadyPresent} already present`);
   }
-  if (alreadyImported > 0) parts.push(`${alreadyImported} already imported`);
+  if (alreadyImported > 0) parts.push(`${alreadyImported} PDF${alreadyImported === 1 ? "" : "s"} already imported`);
   if (parsed.length > 0 && knownReviewCounts.length === parsed.length) {
     parts.push(`${needsReview} need review`);
   }

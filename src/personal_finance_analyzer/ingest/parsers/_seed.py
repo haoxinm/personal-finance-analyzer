@@ -25,7 +25,7 @@ class SeedLayoutParser:
 
     account_type = "credit"
 
-    def __init__(self, parser_id: str, fingerprint: Fingerprint, version: str = "1.1.0") -> None:
+    def __init__(self, parser_id: str, fingerprint: Fingerprint, version: str = "1.2.0") -> None:
         self.id = parser_id
         self.version = version
         self._fingerprint = fingerprint

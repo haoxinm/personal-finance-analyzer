@@ -71,7 +71,7 @@ describe("SummaryBar", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "2 statements imported · 412 new transactions",
+      "2 PDFs imported · 412 new transactions",
     );
   });
 
@@ -91,13 +91,13 @@ describe("SummaryBar", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "2 statements imported · 412 new transactions · 38 need review",
+      "2 PDFs imported · 412 new transactions · 38 need review",
     );
   });
 
   it("uses singular wording for exactly one statement/transaction", () => {
     render(<SummaryBar items={[makeParsedItem({ statement: { ...makeParsedItem().statement!, txn_count: 1 } })]} />);
-    expect(screen.getByRole("status")).toHaveTextContent("1 statement imported · 1 new transaction");
+    expect(screen.getByRole("status")).toHaveTextContent("1 PDF imported · 1 new transaction");
   });
 
   it("separates rows an overlapping statement already had, and a file dropped twice", () => {
@@ -110,13 +110,13 @@ describe("SummaryBar", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "1 statement imported · 90 new transactions · 10 already present · 1 already imported · 4 need review",
+      "1 PDF imported · 90 new transactions · 10 already present · 1 PDF already imported · 4 need review",
     );
   });
 
   it("says only 'already imported' when every file was a duplicate, and offers no review link", () => {
     render(<SummaryBar items={[makeParsedItem({ duplicate: true })]} />);
-    expect(screen.getByRole("status")).toHaveTextContent("1 already imported");
+    expect(screen.getByRole("status")).toHaveTextContent("1 PDF already imported");
     expect(screen.getByRole("status")).not.toHaveTextContent("new transaction");
     expect(screen.queryByRole("link", { name: /Review/ })).not.toBeInTheDocument();
   });

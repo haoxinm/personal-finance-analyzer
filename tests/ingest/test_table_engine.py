@@ -120,6 +120,42 @@ def test_unsigned_amount_in_a_credit_section_is_a_credit(tmp_path: Path) -> None
     assert any("sign inferred" in w for w in parsed.warnings)
 
 
+@pytest.mark.parametrize(
+    ("continuation", "foreign_amount"),
+    [
+        ("12.50 EUR X 1.1000", (1250, "EUR", 1.1)),
+        ("12.50 EUR x .9", (1250, "EUR", 0.9)),
+        ("12.50 EUR @ 1.1000", (1250, "EUR", 1.1)),
+        ("12.50 EUR", (1250, "EUR", None)),
+        ("FX 12.50 EUR RATE 1.1000", (1250, "EUR", 1.1)),
+        ("FX 12.50 EUR", (1250, "EUR", None)),
+        ("FX 12.50 EUR RATE 1.1000 ADJUSTMENT", None),
+        ("FX 12.50 EUR X 1.1000", None),
+        ("12.50 EUR X 1.2.3", None),
+    ],
+)
+def test_foreign_currency_continuations(
+    tmp_path: Path, continuation: str, foreign_amount: tuple[int, str, float | None] | None
+) -> None:
+    widths = [12, 46, 12]
+    lines = [
+        "Statement Period: 03/01/2026 through 03/31/2026",
+        fmt(["Date", "Description", "Amount"], widths, "llr"),
+        fmt(["03/04", "SAMPLE SHOP", "13.75"], widths, "llr"),
+        fmt(["", continuation, ""], widths, "llr"),
+    ]
+    pdf = tmp_path / "fx.pdf"
+    render_lines_pdf(pdf, [lines], font_size=8, line_height=11)
+    doc = _extract(pdf)
+    parsed = build_statement(doc, scan_document(doc), parser_id="generic_table")
+    (transaction,) = parsed.transactions
+    expected_description = "SAMPLE SHOP" if foreign_amount else f"SAMPLE SHOP {continuation}"
+    assert transaction.description == expected_description
+    assert (transaction.fx_amount_minor, transaction.fx_currency, transaction.fx_rate) == (
+        foreign_amount or (None, None, None)
+    )
+
+
 @pytest.mark.parametrize("layout_id", list(_LAYOUTS))
 def test_generic_parser_reads_every_seed_shape(layout_id: str) -> None:
     doc = _doc(layout_id, "normal")
@@ -302,6 +338,15 @@ def test_a_wrapped_description_starting_see_details_is_kept() -> None:
     page = PageText(1, "x", tuple(words), 50)
     scan = scan_document(ExtractedDoc("x", 1, (page,), True))
     assert [r.description for r in scan.rows] == ["ACME see details online"]
+
+
+def test_wrapped_description_beside_close_sidebar_stays_in_the_amount_table() -> None:
+    words = _row_words(100, 9, [("Date", 40), ("Description", 100), ("Amount", 280)])
+    words += _row_words(120, 9, [("01/05", 40), ("ACME", 100), ("-4.50", 314)])
+    words += _row_words(132, 9, [("RESERVATION", 100), ("Rewards", 317)])
+    page = PageText(1, "x", tuple(words), 50)
+    scan = scan_document(ExtractedDoc("x", 1, (page,), True))
+    assert [(r.description, r.amount_minor) for r in scan.rows] == [("ACME RESERVATION", -450)]
 
 
 @pytest.mark.parametrize("activity_page_only", [False, True])

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 class MockEventSource {
@@ -67,7 +68,7 @@ const STATEMENT_PARSED = {
  * dynamically importing the screen, rather than importing it (and its transitive `apiClient`)
  * once at this file's top, which would freeze in whichever `fetch` happened to be global first.
  */
-async function renderScreen(fetchMock: typeof fetch, entry = "/") {
+async function renderScreen(fetchMock: typeof fetch, entry = "/", navigation?: ReactNode) {
   vi.resetModules();
   vi.stubGlobal("fetch", fetchMock);
   const { default: ImportScreen } = await import("./index");
@@ -75,6 +76,7 @@ async function renderScreen(fetchMock: typeof fetch, entry = "/") {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        {navigation}
         <ImportScreen />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -136,6 +138,45 @@ describe("ImportScreen", () => {
     expect(fetchMock.mock.calls.some(([input]) => describeRequest(input).url.includes("/extract"))).toBe(false);
   });
 
+  it("clears the finish hint when switching people during a saved statement proposal", async () => {
+    const failed = { ...STATEMENT_AWAITING, original_name: "sample.pdf", status: "error", has_pdf: true };
+    const proposal = { issuer_id: 3, parser_id: "layout_a_credit", layout_spec_id: null, confidence: 0.9, remembered: false };
+    let releaseProposal!: () => void;
+    const heldProposal = new Promise<void>((resolve) => { releaseProposal = resolve; });
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const { url, method } = describeRequest(input);
+      if (url.includes("/api/users")) return jsonResponse([USER, { id: 2, name: "Sam", is_default: false }]);
+      if (url.includes("/api/settings")) return jsonResponse({ llm: { mode: "none" } });
+      if (url.includes("/api/issuers")) return jsonResponse([ISSUER]);
+      if (url.includes("/api/statements/7/propose") && method === "POST") {
+        await heldProposal;
+        return jsonResponse({ statement: { ...failed, status: "awaiting_extractor" }, proposal });
+      }
+      if (url.includes("/api/statements") && new URL(url).searchParams.get("user_id") === "1") return jsonResponse([failed]);
+      return jsonResponse([]);
+    });
+    await renderScreen(fetchMock, "/?user=1", <>
+      <Link to="/?user=1">Show Alex</Link>
+      <Link to="/?user=2">Show Sam</Link>
+    </>);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Finish import of sample.pdf" }));
+    expect(screen.getByTestId("finish-hint")).toHaveTextContent("Preparing the saved statement");
+    await userEvent.click(screen.getByRole("link", { name: "Show Sam" }));
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseProposal();
+      await heldProposal;
+    });
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Show Alex" }));
+    expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
+  });
+
   it.each([
     ["#imported-statements", "imported-statements-title"],
     ["#folder-imports", "folder-imports-title"],
@@ -192,7 +233,7 @@ describe("ImportScreen", () => {
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
 
     const pdf = new File(["%PDF-1.4"], "chase.pdf", { type: "application/pdf" });
-    const input = screen.getByLabelText("Choose statement PDFs");
+    const input = screen.getByLabelText("Choose statement PDFs or transaction CSVs");
     await userEvent.upload(input, pdf);
 
     await waitFor(() => expect(screen.getByText("chase.pdf")).toBeInTheDocument());
@@ -234,7 +275,7 @@ describe("ImportScreen", () => {
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
 
     const pdf = new File(["%PDF-1.4"], "scanned.pdf", { type: "application/pdf" });
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), pdf);
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), pdf);
 
     await waitFor(() =>
       expect(
@@ -285,7 +326,7 @@ describe("ImportScreen", () => {
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
 
     const pdf = new File(["%PDF-1.4"], "chase.pdf", { type: "application/pdf" });
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), pdf);
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), pdf);
     await waitFor(() => expect(screen.getByRole("button", { name: "Import" })).toBeEnabled());
 
     await userEvent.click(screen.getByRole("button", { name: "Import" }));
@@ -297,7 +338,7 @@ describe("ImportScreen", () => {
     source.onmessage?.({ data: JSON.stringify({ status: "done", progress: 1 }) });
 
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("1 statement imported · 40 new transactions"),
+      expect(screen.getByRole("status")).toHaveTextContent("1 PDF imported · 40 new transactions"),
     );
   });
 
@@ -344,7 +385,7 @@ describe("ImportScreen", () => {
     const files = ["a.pdf", "b.pdf", "c.pdf"].map(
       (name) => new File(["%PDF-1.4"], name, { type: "application/pdf" }),
     );
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), files);
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), files);
 
     await waitFor(() => expect(screen.getAllByText("Importing…")).toHaveLength(3));
     expect(screen.queryByText("Uploading…")).not.toBeInTheDocument();
@@ -386,7 +427,7 @@ describe("ImportScreen", () => {
     const files = ["a.pdf", "b.pdf", "c.pdf"].map(
       (name) => new File(["%PDF-1.4"], name, { type: "application/pdf" }),
     );
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), files);
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), files);
 
     await waitFor(() => expect(screen.getAllByText("Ready to import")).toHaveLength(2));
     expect(screen.getByText("Upload failed")).toBeInTheDocument();
@@ -422,12 +463,12 @@ describe("ImportScreen", () => {
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
 
     await userEvent.upload(
-      screen.getByLabelText("Choose statement PDFs"),
+      screen.getByLabelText("Choose statement PDFs or transaction CSVs"),
       new File(["%PDF-1.4"], "chase.pdf", { type: "application/pdf" }),
     );
 
     expect(await screen.findByText(/Already imported — 40 transactions on file/)).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("1 already imported");
+    expect(screen.getByRole("status")).toHaveTextContent("1 PDF already imported");
     expect(screen.queryByRole("button", { name: "Import" })).not.toBeInTheDocument();
   });
 
@@ -477,7 +518,7 @@ describe("ImportScreen", () => {
     await renderScreen(fetchMock);
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
     await userEvent.upload(
-      screen.getByLabelText("Choose statement PDFs"),
+      screen.getByLabelText("Choose statement PDFs or transaction CSVs"),
       new File(["%PDF-1.4"], "chase.pdf", { type: "application/pdf" }),
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "Import" })).toBeEnabled());
@@ -487,7 +528,7 @@ describe("ImportScreen", () => {
 
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
-        "1 statement imported · 31 new transactions · 9 already present · 5 need review",
+        "1 PDF imported · 31 new transactions · 9 already present · 5 need review",
       ),
     );
     // One next-step link on the card, one on the summary.
@@ -545,7 +586,7 @@ describe("ImportScreen", () => {
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
 
     const pdf = new File(["%PDF-1.4"], "fees.pdf", { type: "application/pdf" });
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), pdf);
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), pdf);
     await waitFor(() => expect(screen.getByRole("button", { name: "Import" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Import" }));
     expect(extractBodies[0]).toMatchObject({ parser_id: "layout_a_credit" });
@@ -589,7 +630,7 @@ describe("ImportScreen", () => {
     });
     await renderScreen(fetchMock);
     await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
-    await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), new File(["%PDF-1.4"], "again.pdf", { type: "application/pdf" }));
+    await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), new File(["%PDF-1.4"], "again.pdf", { type: "application/pdf" }));
 
     expect(await screen.findByTestId("parser-warning")).toHaveTextContent(
       "A previous attempt to import this statement failed: The LLM could not parse this statement: timed out",
@@ -660,7 +701,7 @@ describe("ImportScreen", () => {
       await renderScreen(fetchMock);
       await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
       const files = ["a.pdf", "b.pdf", "c.pdf"].map((name) => new File(["%PDF-1.4"], name, { type: "application/pdf" }));
-      await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), files);
+      await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), files);
       await waitFor(() => expect(screen.getAllByText("Ready to import")).toHaveLength(3));
       // Import the first one (remember is on by default).
       const cards = screen.getAllByRole("button", { name: "Import" });
@@ -726,11 +767,11 @@ describe("ImportScreen", () => {
       });
       await renderScreen(fetchMock);
       await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
-      await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), [new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" })]);
+      await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), [new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" })]);
       await userEvent.click(await screen.findByRole("button", { name: "Import" }));
       await waitFor(() => expect(MockEventSource.instances.some((i) => i.url.includes("job-201"))).toBe(true));
       // b is auto-imported at upload; its request is held in flight.
-      await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), [new File(["%PDF-1.4"], "b.pdf", { type: "application/pdf" })]);
+      await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), [new File(["%PDF-1.4"], "b.pdf", { type: "application/pdf" })]);
       await waitFor(() => expect(extracted).toEqual([201, 202]));
       // a finishes and remembers its extractor: the peer refresh must not confirm b again.
       act(() => {
@@ -763,7 +804,7 @@ describe("ImportScreen", () => {
       })()));
       await renderScreen(fetchMock);
       await waitFor(() => expect(screen.getByTestId("import-target")).toBeInTheDocument());
-      await userEvent.upload(screen.getByLabelText("Choose statement PDFs"), [new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" })]);
+      await userEvent.upload(screen.getByLabelText("Choose statement PDFs or transaction CSVs"), [new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" })]);
       expect(await screen.findByLabelText("Use layout a credit for future Chase statements")).toBeChecked();
       expect(screen.getByTestId("remember-note")).toHaveTextContent(
         "Chase currently remembers the LLM. Importing will replace it with layout a credit",

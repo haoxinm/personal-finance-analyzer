@@ -42,13 +42,15 @@ function startServer(
     }, 30_000);
 
     rl.on("line", (line) => {
-      process.stdout.write(`[server] ${line}\n`);
       const match = READY_LINE.exec(line);
       if (match) {
         clearTimeout(timeout);
         rl.close();
         const [, baseUrl, token] = match;
+        process.stdout.write(`[server] Personal Finance Analyzer is running at ${baseUrl}\n`);
         resolve({ proc, baseUrl, token });
+      } else if (!line.startsWith("Per-launch API token:")) {
+        process.stdout.write(`[server] ${line}\n`);
       }
     });
     proc.stderr.on("data", (chunk: Buffer) => process.stderr.write(`[server] ${chunk.toString()}`));
