@@ -79,9 +79,9 @@ describe("Transaction CSV import", () => {
 
     expect(await screen.findByText("CSV imported. 2 added · 1 already present")).toBeVisible();
     expect(uploads).toHaveLength(1);
-    expect(uploads[0].method).toBe("POST");
-    expect(uploads[0].headers.get("X-PFA-Token")).toBe("test-csv-token");
-    expect(uploads[0].headers.get("Content-Type")).toMatch(/^multipart\/form-data; boundary=/);
+    expect(uploads[0]?.method).toBe("POST");
+    expect(uploads[0]?.headers.get("X-PFA-Token")).toBe("test-csv-token");
+    expect(uploads[0]?.headers.get("Content-Type")).toMatch(/^multipart\/form-data; boundary=/);
     expect(append.mock.calls).toEqual([
       ["file", file], ["user_id", "2"], ["account_id", "12"], ["amount_direction", "positive_income"],
     ]);
