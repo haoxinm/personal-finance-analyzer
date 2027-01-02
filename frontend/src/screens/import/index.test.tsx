@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 class MockEventSource {
@@ -67,7 +68,7 @@ const STATEMENT_PARSED = {
  * dynamically importing the screen, rather than importing it (and its transitive `apiClient`)
  * once at this file's top, which would freeze in whichever `fetch` happened to be global first.
  */
-async function renderScreen(fetchMock: typeof fetch, entry = "/") {
+async function renderScreen(fetchMock: typeof fetch, entry = "/", navigation?: ReactNode) {
   vi.resetModules();
   vi.stubGlobal("fetch", fetchMock);
   const { default: ImportScreen } = await import("./index");
@@ -75,6 +76,7 @@ async function renderScreen(fetchMock: typeof fetch, entry = "/") {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        {navigation}
         <ImportScreen />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -134,6 +136,45 @@ describe("ImportScreen", () => {
     expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([input]) => describeRequest(input).url.includes("/api/statements/7/propose"))).toBe(true);
     expect(fetchMock.mock.calls.some(([input]) => describeRequest(input).url.includes("/extract"))).toBe(false);
+  });
+
+  it("clears the finish hint when switching people during a saved statement proposal", async () => {
+    const failed = { ...STATEMENT_AWAITING, original_name: "sample.pdf", status: "error", has_pdf: true };
+    const proposal = { issuer_id: 3, parser_id: "layout_a_credit", layout_spec_id: null, confidence: 0.9, remembered: false };
+    let releaseProposal!: () => void;
+    const heldProposal = new Promise<void>((resolve) => { releaseProposal = resolve; });
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const { url, method } = describeRequest(input);
+      if (url.includes("/api/users")) return jsonResponse([USER, { id: 2, name: "Sam", is_default: false }]);
+      if (url.includes("/api/settings")) return jsonResponse({ llm: { mode: "none" } });
+      if (url.includes("/api/issuers")) return jsonResponse([ISSUER]);
+      if (url.includes("/api/statements/7/propose") && method === "POST") {
+        await heldProposal;
+        return jsonResponse({ statement: { ...failed, status: "awaiting_extractor" }, proposal });
+      }
+      if (url.includes("/api/statements") && new URL(url).searchParams.get("user_id") === "1") return jsonResponse([failed]);
+      return jsonResponse([]);
+    });
+    await renderScreen(fetchMock, "/?user=1", <>
+      <Link to="/?user=1">Show Alex</Link>
+      <Link to="/?user=2">Show Sam</Link>
+    </>);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Finish import of sample.pdf" }));
+    expect(screen.getByTestId("finish-hint")).toHaveTextContent("Preparing the saved statement");
+    await userEvent.click(screen.getByRole("link", { name: "Show Sam" }));
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseProposal();
+      await heldProposal;
+    });
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import", exact: true })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Show Alex" }));
+    expect(await screen.findByRole("button", { name: "Import", exact: true })).toBeInTheDocument();
+    expect(screen.queryByTestId("finish-hint")).not.toBeInTheDocument();
   });
 
   it.each([

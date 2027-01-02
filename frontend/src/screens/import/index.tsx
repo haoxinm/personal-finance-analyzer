@@ -104,7 +104,10 @@ function ImportScreen() {
   // ask which user to import for (the pick is local to this screen).
   const sel = useSelectedUser();
   const dropRef = React.useRef<HTMLDivElement>(null);
-  const [finishHint, setFinishHint] = React.useState<string | null>(null);
+  const [finishHint, setFinishHint] = React.useState<{ statementId: number; text: string } | null>(null);
+  React.useLayoutEffect(() => {
+    setFinishHint(null);
+  }, [sel.selectedUserId]);
   const [openRequest, setOpenRequest] = React.useState<OpenRequest | null>(null);
   const [pickedUserId, setPickedUserId] = React.useState<number | null>(null);
   const selectedUser = users.find((user) => user.id === (sel.selectedUserId ?? pickedUserId));
@@ -329,13 +332,17 @@ function ImportScreen() {
   const finishImport = React.useCallback((statement: Statement) => {
     if (resuming.current.has(statement.id) || bulkLockedStatements.current.has(statement.id)) return;
     if (itemsRef.current.some((item) => item.statementId === statement.id)) {
-      setFinishHint("This statement is already in the import list below.");
+      setFinishHint({ statementId: statement.id, text: "This statement is already in the import list below." });
       dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
       return;
     }
     resuming.current.add(statement.id);
     dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    setFinishHint("Preparing the saved statement…");
+    setFinishHint({ statementId: statement.id, text: "Preparing the saved statement…" });
+    // A person switch clears this hint, and a later request can replace it while the proposal loads.
+    const updateHint = (text: string) => {
+      setFinishHint((current) => current?.statementId === statement.id ? { ...current, text } : current);
+    };
     void reproposeStatement(statement.id).then((response) => {
       const clientId = `resume-${statement.id}-${Date.now()}`;
       dispatch({
@@ -357,10 +364,9 @@ function ImportScreen() {
         proposal: response.proposal,
         llmConfigured: false,
       });
-      setFinishHint("Choose an issuer and extractor below, then import the saved statement.");
-      dropRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      updateHint("Choose an issuer and extractor below, then import the saved statement.");
     }).catch((error: unknown) => {
-      setFinishHint(error instanceof Error ? error.message : "Could not prepare the saved statement. Drop the PDF again to retry.");
+      updateHint(error instanceof Error ? error.message : "Could not prepare the saved statement. Drop the PDF again to retry.");
     }).finally(() => resuming.current.delete(statement.id));
   }, [dispatch]);
   // A link from elsewhere (`/spending/import#imported-statements`, `#folder-imports`): once that
@@ -456,7 +462,7 @@ function ImportScreen() {
         />
         {finishHint ? (
           <p role="status" className="text-sm text-muted-foreground" data-testid="finish-hint">
-            {finishHint}
+            {finishHint.text}
           </p>
         ) : null}
       </div>
