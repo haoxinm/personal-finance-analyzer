@@ -10,14 +10,16 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize(viewport);
-    await page.goto(process.env.E2E_BASE_URL!);
+    const baseUrl = process.env.E2E_BASE_URL;
+    if (!baseUrl) throw new Error("E2E_BASE_URL not set — global setup did not run");
+    await page.goto(baseUrl);
     for (const path of [
       "/spending", "/spending/transactions", "/spending/review", "/spending/import",
       "/spending/rules", "/spending/layout-mapper", "/tax", "/tax/estimate",
       "/tax/documents", "/tax/import", "/net-worth", "/net-worth/forecast", "/settings",
       "/does-not-exist",
     ]) {
-      await page.goto(new URL(path, process.env.E2E_BASE_URL!).toString());
+      await page.goto(new URL(path, baseUrl).toString());
       const heading = page.locator("main h1").first();
       await expect(heading, path).toBeVisible();
       if (path === "/does-not-exist") await expect(heading).toHaveText("Page not found");
