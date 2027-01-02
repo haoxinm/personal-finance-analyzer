@@ -17624,6 +17624,26 @@
             "type": "integer",
             "title": "Total Income Minor"
           },
+          "total_income_basis": {
+            "type": "string",
+            "enum": [
+              "adjusted_gross_income",
+              "taxable_income",
+              "income_items",
+              "mixed"
+            ],
+            "title": "Total Income Basis"
+          },
+          "federal_withholding_basis": {
+            "type": "string",
+            "enum": [
+              "return",
+              "source_documents",
+              "none",
+              "mixed"
+            ],
+            "title": "Federal Withholding Basis"
+          },
           "withheld": {
             "items": {
               "$ref": "#/components/schemas/TaxCategoryAmount"
@@ -17756,6 +17776,8 @@
           "income_by_category",
           "memo_by_category",
           "total_income_minor",
+          "total_income_basis",
+          "federal_withholding_basis",
           "withheld",
           "fica",
           "liability",

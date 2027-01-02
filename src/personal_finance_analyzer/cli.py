@@ -1142,7 +1142,13 @@ def _tax_sections(s: TaxYearSummary) -> list[tuple[str, list[tuple[str, str, int
         for cat, amount in s.income_by_category.items()
         if cat not in MEMO_INCOME_CATEGORIES
     ]
-    income.append(("total_income", "Total income", s.total_income_minor))
+    total_label = {
+        "adjusted_gross_income": "Total income (Form 1040 AGI)",
+        "taxable_income": "Total income (Form 1040 taxable income)",
+        "income_items": "Total income (income items)",
+        "mixed": "Total income (mixed bases)",
+    }[s.total_income_basis]
+    income.append(("total_income", total_label, s.total_income_minor))
     memo_labels: dict[str, str] = {
         **{cat: INCOME_CATEGORY_LABELS[cat] for cat in MEMO_INCOME_CATEGORIES},
         "tax_exempt": "Tax-exempt interest (memo)",

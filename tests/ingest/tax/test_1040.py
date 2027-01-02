@@ -105,6 +105,12 @@ def _edit_line(prefix: str, new_line: str) -> Callable[[list[list[str]]], list[l
 # --------------------------------------------------------------------------------------------
 
 
+def test_explicit_zero_federal_withholding_is_preserved() -> None:
+    doc = _mem_doc(edit=_replace_in(("25d ",), "11,359.", "0."))
+    (form,) = PARSER.parse(doc).forms
+    assert _amounts(form)["federal_income_tax_withheld"] == 0
+
+
 def test_parser_identity() -> None:
     assert isinstance(PARSER, TaxFormParser)
     assert PARSER.id == "tax_1040"
@@ -368,7 +374,7 @@ def test_whole_refund_applied_to_estimated_tax_is_no_refund() -> None:
         ],
     )
     (form,) = PARSER.parse(doc).forms
-    assert "refund" not in _amounts(form)
+    assert _amounts(form)["refund"] == 0
 
 
 def test_refund_consistency_warning_when_35a_and_36_do_not_add_up() -> None:

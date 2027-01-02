@@ -3,6 +3,7 @@ replace their originals (`analytics/tax_query.py`)."""
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy.orm import Session
 
 from personal_finance_analyzer.analytics.tax_estimate import run_tax_estimate
@@ -26,7 +27,9 @@ def _all(session: Session, **kw: object):  # type: ignore[no-untyped-def]
 # --- P0: a joint return is not counted twice -------------------------------------------------------
 
 
-def _joint_household(session: Session, *, link: bool) -> tuple[int, int]:
+def _joint_household(
+    session: Session, *, link: bool, return_withholding: int | None = None
+) -> tuple[int, int]:
     a, b = make_user(session, "a"), make_user(session, "b")
     add_form(
         session,
@@ -46,16 +49,19 @@ def _joint_household(session: Session, *, link: bool) -> tuple[int, int]:
         taxes={"federal_income_tax_withheld": 5_000 * D, "medicare_tax": 870 * D},
         tin="0002",
     )
-    # A's joint return already contains both W-2s
+    # A's joint return already contains both W-2s.
+    taxes = {"total_federal_tax": 20_000 * D, "total_payments": 20_000 * D, "refund": 100 * D}
+    if return_withholding is not None:
+        taxes["federal_income_tax_withheld"] = return_withholding
     add_form(
         session,
         a,
         Y,
         "1040",
         income={"salary_wages": 180_000 * D},
-        taxes={"total_federal_tax": 20_000 * D, "total_payments": 20_000 * D, "refund": 100 * D},
+        taxes=taxes,
         filing_status="mfj",
-    )
+    ).agi_minor = 180_000 * D
     if link:
         add_profile(session, a, Y, "mfj", joint_with_user_id=b)
     return a, b
@@ -66,9 +72,63 @@ def test_linked_spouse_income_is_not_added_on_top_of_the_joint_return(session: S
     s = _all(session)
     assert s.total_income_minor == 180_000 * D  # the return's figure, not 240,000
     assert s.income_basis == "return"
+    assert s.total_income_basis == "adjusted_gross_income"
+    assert s.federal_withholding_basis == "source_documents"
     assert s.withheld["federal_income_tax_withheld"] == 20_000 * D  # both W-2s' withholding
     assert s.liability["total_federal_tax"] == 20_000 * D
     assert any("already included in the joint return" in w for w in s.warnings)
+
+
+@pytest.mark.parametrize("return_withholding", [18_000 * D, 0])
+def test_joint_return_replaces_both_spouses_source_withholding(
+    session: Session, return_withholding: int
+) -> None:
+    _, b = _joint_household(session, link=True, return_withholding=return_withholding)
+    add_form(
+        session,
+        b,
+        Y,
+        "1040",
+        taxes={"federal_income_tax_withheld": return_withholding},
+        filing_status="mfj",
+    ).agi_minor = 180_000 * D
+
+    summary = _all(session)
+    assert summary.withheld["federal_income_tax_withheld"] == return_withholding
+    assert summary.federal_withholding_basis == "return"
+    assert summary.total_income_minor == 180_000 * D
+    assert summary.fica["medicare_tax"] == 2_610 * D
+
+
+@pytest.mark.parametrize(
+    ("agi", "taxable", "income", "basis"),
+    [
+        (78_000, 63_000, 78_000, "adjusted_gross_income"),
+        (0, 63_000, 0, "adjusted_gross_income"),
+        (-1_000, 0, -1_000, "adjusted_gross_income"),
+        (None, 63_000, 63_000, "taxable_income"),
+        (None, 0, 0, "taxable_income"),
+        (None, None, 85_000, "income_items"),
+    ],
+)
+def test_latest_1040_income_fields_take_priority_over_item_sums(
+    session: Session, agi: int | None, taxable: int | None, income: int, basis: str
+) -> None:
+    a, b = make_user(session, "a"), make_user(session, "b")
+    add_form(session, a, Y, "1040").agi_minor = 99_000 * D
+    add_form(session, a, Y, "w2", income={"salary_wages": 90_000 * D})
+    latest = add_form(session, a, Y, "1040", income={"salary_wages": 85_000 * D})
+    latest.agi_minor = agi * D if agi is not None else None
+    latest.taxable_income_minor = taxable * D if taxable is not None else None
+    add_form(session, b, Y, "w2", income={"salary_wages": 25_000 * D})
+
+    single = _all(session, user_ids=[a])
+    combined = _all(session)
+    assert single.total_income_minor == income * D
+    assert single.total_income_basis == basis
+    assert single.income_by_category["salary_wages"] == 85_000 * D
+    assert combined.total_income_minor == (income + 25_000) * D
+    assert combined.total_income_basis == ("income_items" if basis == "income_items" else "mixed")
 
 
 def test_without_a_link_the_documented_behaviour_is_unchanged(session: Session) -> None:
@@ -117,6 +177,32 @@ def test_per_user_rows_keep_each_users_figures_and_say_what_is_shared(session: S
     assert rows[b].total_income_minor == 60_000 * D  # B's own W-2
     assert any("joint return: its income, tax and refund cover both" in w for w in rows[a].warnings)
     assert any("also included in the joint return imported for user" in w for w in rows[b].warnings)
+
+
+@pytest.mark.parametrize("filing_status", ["mfs", "qss", None])
+def test_link_preserves_separate_returns(session: Session, filing_status: str | None) -> None:
+    a, b = make_user(session, "a"), make_user(session, "b")
+    add_profile(session, a, Y, "mfj", joint_with_user_id=b)
+    for user, wages, tax in ((a, 90_000, 12_000), (b, 60_000, 6_000)):
+        add_form(
+            session,
+            user,
+            Y,
+            "1040",
+            income={"salary_wages": wages * D},
+            taxes={"total_federal_tax": tax * D, "total_payments": (tax + 100) * D},
+            filing_status=filing_status,
+        )
+
+    summary = _all(session)
+    assert summary.total_income_minor == 150_000 * D
+    assert summary.liability["total_federal_tax"] == 18_000 * D
+    assert summary.payments_minor == 18_200 * D
+    assert summary.refund_minor == 200 * D
+    assert any("has no filing status" in w for w in summary.warnings) == (filing_status is None)
+    assert not any("already included" in w for w in summary.warnings)
+    for user_summary in run_tax_summary(session, TaxQuery(per_user=True)):
+        assert not any("joint return" in w for w in user_summary.warnings)
 
 
 # --- P0: refund and amount owed are netted ------------------------------------------------------------
@@ -317,6 +403,20 @@ def test_headline_mixed_across_users(session: Session) -> None:
     h = _all(session).headline
     assert h is not None and h.federal_basis == "mixed"
     assert h.federal_minor == 9_447 * D + 3_000 * D
+
+
+def test_headline_retains_combined_estimates_without_withholding(session: Session) -> None:
+    a, b = make_user(session, "a"), make_user(session, "b")
+    add_profile(session, a, Y, "mfj", joint_with_user_id=b)
+    for user in (a, b):
+        add_form(session, user, Y, "1099-int", income={"interest": 50_000 * D})
+
+    estimate = run_tax_estimate(session, a, Y).calc
+    summary = _all(session)
+    assert summary.headline is not None
+    assert summary.headline.federal_basis == "estimate"
+    assert summary.headline.total_minor == estimate.total_tax_minor > 0
+    assert summary.all_in_rate == round(estimate.total_tax_minor / (100_000 * D), 4)
 
 
 def test_headline_for_a_joint_household_uses_the_return_once(session: Session) -> None:

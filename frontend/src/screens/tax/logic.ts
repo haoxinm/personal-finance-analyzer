@@ -36,6 +36,28 @@ export function incomeBasisLabel(basis: TaxSummary["income_basis"]): string {
   }
 }
 
+export function totalIncomeBasisLabel(summary: TaxSummary): string {
+  switch (summary.total_income_basis) {
+    case "adjusted_gross_income":
+      return "Adjusted gross income (Form 1040)";
+    case "taxable_income":
+      return "Taxable income (Form 1040)";
+    case "mixed":
+      return "Sum across users with different income figures";
+    case "income_items":
+      return summary.income_basis === "none"
+        ? "No income documents"
+        : `Income items · ${incomeBasisLabel(summary.income_basis)}`;
+  }
+}
+
+const FEDERAL_WITHHOLDING_BASIS_LABELS: Record<TaxSummary["federal_withholding_basis"], string> = {
+  return: "Form 1040",
+  source_documents: "W-2 / 1099 source forms",
+  mixed: "Form 1040 and source forms across users",
+  none: "Not reported",
+};
+
 /** Banner text for an unusual basis, or null for the normal cases: income from the Form 1040 when
  * one is imported, otherwise from W-2 / 1099 source forms. Mismatches between the two arrive as
  * separate `warnings`. */
@@ -140,7 +162,7 @@ export function headlineBasisNote(basis: HeadlineBasis): string {
     case "estimate":
       return "No Form 1040: federal tax is the estimate computed from your source forms.";
     case "withholding":
-      return "No Form 1040 and no estimate: federal tax is only what was withheld.";
+      return "When total federal tax is unavailable, the chart shows only what was withheld.";
     case "mixed":
       return "The selected users differ: some have a return, others an estimate or withholding only.";
   }
@@ -206,6 +228,7 @@ export interface BreakdownRow {
   /** null = not reported / unknown. */
   amountMinor: number | null;
   estimate?: boolean;
+  basis?: string;
   /** Shown instead of an amount when `amountMinor` is null. */
   missingText?: string;
 }
@@ -251,7 +274,13 @@ export function taxBreakdownRows(s: TaxSummary): BreakdownGroup[] {
       rows: s.withheld.map((r) => ({
         key: r.category,
         label: r.label,
-        amountMinor: r.amount_minor,
+        amountMinor:
+          r.category === "federal_income_tax_withheld" && s.federal_withholding_basis === "none"
+            ? null
+            : r.amount_minor,
+        basis: r.category === "federal_income_tax_withheld"
+          ? FEDERAL_WITHHOLDING_BASIS_LABELS[s.federal_withholding_basis]
+          : undefined,
       })),
     },
     {
@@ -321,6 +350,7 @@ export function taxBreakdownRows(s: TaxSummary): BreakdownGroup[] {
 export interface YearPoint {
   year: number;
   income: number;
+  incomeBasisLabel: string;
   /** Total tax of the year (the headline); 0 when the year has no tax figure. */
   tax: number;
   /** Where the year's federal tax comes from; `null` when it has none. */
@@ -336,6 +366,7 @@ export function yearOverYear(summaries: readonly TaxSummary[]): YearPoint[] {
       return {
         year: s.tax_year,
         income: s.total_income_minor,
+        incomeBasisLabel: totalIncomeBasisLabel(s),
         tax: h?.totalMinor ?? 0,
         basis: h?.federalBasis ?? null,
       };

@@ -1860,6 +1860,8 @@ class TaxYearSummary(_Model):
     income_by_category: list[IncomeCategoryAmount]
     memo_by_category: list[TaxMemoAmount]
     total_income_minor: int
+    total_income_basis: Literal["adjusted_gross_income", "taxable_income", "income_items", "mixed"]
+    federal_withholding_basis: Literal["return", "source_documents", "none", "mixed"]
     withheld: list[TaxCategoryAmount]
     fica: list[TaxCategoryAmount]
     liability: list[TaxCategoryAmount]

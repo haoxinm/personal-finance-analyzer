@@ -235,7 +235,10 @@ def test_federal_withholding_falls_back_to_return_line_25d(session: Session) -> 
     assert s.withheld["federal_income_tax_withheld"] == 1_100_000
 
 
-def test_source_withholding_preferred_and_mismatch_warns(session: Session) -> None:
+@pytest.mark.parametrize("return_withholding", [1_100_000, 0])
+def test_return_withholding_preferred_and_mismatch_warns(
+    session: Session, return_withholding: int
+) -> None:
     u = _user(session)
     _form(
         session,
@@ -251,10 +254,12 @@ def test_source_withholding_preferred_and_mismatch_warns(session: Session) -> No
         2024,
         "1040",
         income={"salary_wages": 8_000_000},
-        taxes={"federal_income_tax_withheld": 1_100_000},
+        taxes={"federal_income_tax_withheld": return_withholding},
     )
     s = _one(session)
-    assert s.withheld["federal_income_tax_withheld"] == 900_000
+    assert s.withheld["federal_income_tax_withheld"] == return_withholding
+    assert s.federal_withholding_basis == "return"
+    assert s.withholding_rate == round(return_withholding / 8_000_000, 4)
     assert any("line 25d" in w for w in s.warnings)
 
 

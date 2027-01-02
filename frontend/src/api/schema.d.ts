@@ -5425,6 +5425,16 @@ export interface components {
             memo_by_category: components["schemas"]["TaxMemoAmount"][];
             /** Total Income Minor */
             total_income_minor: number;
+            /**
+             * Total Income Basis
+             * @enum {string}
+             */
+            total_income_basis: "adjusted_gross_income" | "taxable_income" | "income_items" | "mixed";
+            /**
+             * Federal Withholding Basis
+             * @enum {string}
+             */
+            federal_withholding_basis: "return" | "source_documents" | "none" | "mixed";
             /** Withheld */
             withheld: components["schemas"]["TaxCategoryAmount"][];
             /** Fica */

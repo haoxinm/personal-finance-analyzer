@@ -551,6 +551,8 @@ def _summary(s: tax_query.TaxYearSummary) -> schemas.TaxYearSummary:
             for k, v in s.memo_by_category.items()
         ],
         total_income_minor=s.total_income_minor,
+        total_income_basis=s.total_income_basis,
+        federal_withholding_basis=s.federal_withholding_basis,
         withheld=_tax_amounts(s.withheld),
         fica=_tax_amounts(s.fica),
         liability=_tax_amounts(s.liability),

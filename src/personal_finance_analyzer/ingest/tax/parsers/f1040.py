@@ -583,8 +583,7 @@ class F1040Parser:
 
         Raises:
             UnsupportedLayoutError: 1040-SR / 1040-NR / 1040-X.
-            ParserError: tax year undeterminable, or none of total income, AGI and total tax
-                could be read. Messages are generic (no document text).
+            ParserError: tax year undeterminable or no key income or tax line could be read. Messages are generic (no document text).
         """
         if _UNSUPPORTED_RE.search(doc.full_text):
             raise UnsupportedLayoutError(
@@ -607,9 +606,9 @@ class F1040Parser:
         total_income = values.amount("total_income")
         agi = values.amount("agi")
         total_tax = values.amount("total_tax")
-        if total_income is None and agi is None and total_tax is None:
-            raise ParserError("The key lines of this Form 1040 could not be read.")
         taxable_income = values.amount("taxable_income")
+        if all(v is None for v in (total_income, agi, taxable_income, total_tax)):
+            raise ParserError("The key lines of this Form 1040 could not be read.")
         income_tax = values.amount("tax")
 
         status, problem = _filing_status(prepared, pages.main)
@@ -774,6 +773,7 @@ class F1040Parser:
                 withheld,
                 "line 25d",
                 "Federal income tax withheld",
+                keep_zero=True,
             ),
             _tax(
                 "estimated_tax_payments",
@@ -788,8 +788,8 @@ class F1040Parser:
                 "Total payments",
                 keep_zero=True,
             ),
-            _tax("refund", refund, refund_box, "Refund received"),
-            _tax("amount_owed", v.amount("owed"), "line 37", "Amount you owe"),
+            _tax("refund", refund, refund_box, "Refund received", keep_zero=True),
+            _tax("amount_owed", v.amount("owed"), "line 37", "Amount you owe", keep_zero=True),
             _tax(
                 "net_investment_income_tax",
                 v.amount("s2_niit"),
